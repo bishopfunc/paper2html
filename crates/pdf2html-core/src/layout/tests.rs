@@ -52,6 +52,47 @@ fn 全幅の題名のある_2_段組みのページは題名の帯と左の段�
 }
 
 #[test]
+fn 題名のすぐ下で段の境をまたいで中央に寄せた著者の行は全幅の帯に入れる() {
+    let mut d = Doc::new();
+    d.page(595, 842);
+    d.text("A Title That Spans the Whole Page Width", 200, 60);
+    // `\and` で並べた 2 人の著者。どちらも段の境（280〜315 pt）を横切らない。
+    d.text("Alice Example", 190, 80);
+    d.text("Bob Example", 340, 80);
+    two_columns(&mut d, 100, 6, "");
+    let input = d.build();
+    let order = test_flow::reading_order(&input);
+    assert_eq!(
+        first_words(column_texts(&input, &order)),
+        vec![
+            vec![
+                "A Title That Spans the Whole Page Width".to_string(),
+                "Alice Example Bob Example".to_string(),
+            ],
+            (1..=6).map(|r| format!("L{r}")).collect(),
+            (1..=6).map(|r| format!("R{r}")).collect(),
+        ]
+    );
+}
+
+#[test]
+fn 段の外側の端にかかる行は全幅の帯のすぐ下でも左右の段に分ける() {
+    let mut d = Doc::new();
+    d.page(595, 842);
+    d.text("A Title That Spans the Whole Page Width", 200, 60);
+    // 左の段の段落の最後の短い行と、右の段の字下げした行。どちらも段の境から離れているが、左の行は段の左端にかかる。
+    d.text("Short last line", 50, 100);
+    d.text(&format!("{:x<44}", "Indented"), 325, 100);
+    two_columns(&mut d, 112, 6, "");
+    let input = d.build();
+    let order = test_flow::reading_order(&input);
+    let texts = first_words(column_texts(&input, &order));
+    assert_eq!(texts.len(), 3);
+    assert_eq!(texts[1][0], "Short last line");
+    assert_eq!(texts[2][0], "Indented");
+}
+
+#[test]
 fn 全幅のキャプションをはさむページは上の_2_段と全幅の行と下の_2_段に分ける() {
     let mut d = Doc::new();
     d.page(595, 842);

@@ -43,8 +43,8 @@ impl Ratio {
 
 /// 行を作るときの縦の重なり：背の低いほうの高さの 1/2 以上（手順 2 の 1 つめの条件）。
 pub const LINE_VERTICAL_OVERLAP: Ratio = Ratio::new(1, 2);
-/// 行の断片に足す横の隙間の上限：フォントサイズの 1.0 倍（手順 2 の 2 つめの条件）。
-pub const LINE_FRAGMENT_GAP: Ratio = Ratio::new(1, 1);
+/// 行の断片に足す横の隙間の上限：断片の基準の字形と足す字形の、フォントサイズの小さいほうの 0.8 倍（手順 2 の 2 つめの条件）。
+pub const LINE_FRAGMENT_GAP: Ratio = Ratio::new(4, 5);
 /// 空白を入れる字形の隙間：フォントサイズの 0.15 倍を超えたら（手順 2）。
 pub const SPACE_GAP: Ratio = Ratio::new(15, 100);
 /// 段の境の候補を探す範囲：ページの横幅の中央 1/3（手順 3）。
@@ -59,6 +59,10 @@ pub const LEFT_COLUMN_MIN_LINES: usize = 5;
 pub const FULL_WIDTH_ABSORB_LINES: usize = 2;
 /// 全幅の帯に入れる行間：ページの行間の中央値の 1.5 倍以下（手順 4、提案）。
 pub const FULL_WIDTH_ABSORB_SPACING: Ratio = Ratio::new(3, 2);
+/// 段の境をまたいで中央に寄せた行の断片と、段の境の候補との間の空き：本文のフォントサイズの 1.5 倍以上（手順 4）。
+pub const STRADDLE_GAP_CLEARANCE: Ratio = Ratio::new(3, 2);
+/// 段の境をまたいで中央に寄せた行の断片と、段の外側の端との間の空き：本文のフォントサイズの 2 倍以上（手順 4）。
+pub const STRADDLE_EDGE_CLEARANCE: Ratio = Ratio::new(2, 1);
 /// 段の中で断片をつなぎ直すベースラインの差：本文のフォントサイズの 0.2 倍以下（手順 5、提案）。
 pub const FRAGMENT_BASELINE_JOIN: Ratio = Ratio::new(2, 10);
 /// ヘッダーとフッターの範囲：ページの高さの 6%（手順 4、6）。

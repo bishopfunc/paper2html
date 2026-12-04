@@ -27,7 +27,7 @@ npm run fixtures   # tex/*.tex を pdflatex で 2 回組み、pdf/ に書く（s
 そのため、抽出 Worker と同じ関数（`extension/src/extract/extract.ts` の `extractDocument`）を Node で動かし、結果を JSON に保存しておく。
 
 ```sh
-node scripts/extract-fixtures.ts onecol twocol # pdf/onecol.pdf と pdf/twocol.pdf から extracted/ の JSON を作る
+node scripts/extract-fixtures.ts onecol twocol # pdf/onecol.pdf と pdf/twocol.pdf から extracted/ の JSON を作る（名前を並べたものだけ）
 node scripts/extract-fixtures.ts               # extracted/ にある JSON を、すべて作り直す
 ```
 
@@ -43,7 +43,7 @@ node scripts/extract-fixtures.ts               # extracted/ にある JSON を�
 | ソース | 中身 | 使うテスト |
 |---|---|---|
 | [basic.tex](tex/basic.tex) | 1 段組みの最小の論文 | E2E（`e2e/viewer.spec.ts`）、bench |
-| [paper.tex](tex/paper.tex) | 2 段組みの論文の形（見出し、数式、図、表、参考文献と参照） | E2E（`e2e/paper.spec.ts`）、bench |
+| [paper.tex](tex/paper.tex) | 2 段組みの論文の形（見出し、数式、図、表、参考文献と参照）。段間が本文のフォントサイズと同じ 10 pt で、著者を `\and` で横に並べる | E2E（`e2e/paper.spec.ts`）、bench、コアの単体テスト（`extracted/paper.json`） |
 | [large.tex](tex/large.tex) | 実在の論文と同じくらいの規模（10 ページ、数式 200 個、図と表 10 個） | bench |
 | [onecol.tex](tex/onecol.tex) | 1 段組みの読み順、見出しの深さ（節、小節、小小節、番号のない節）、題名、著者、概要。番号つきの箇条書き、脚注、ページ番号が見出しにならないこと | コアの単体テスト（`extracted/onecol.json`） |
 | [twocol.tex](tex/twocol.tex) | 2 段組みの読み順。全幅の題名、著者、概要、全幅の図のキャプション、偶数と奇数のページで違うヘッダー、段間に置かれたページ番号、左右の余白が違うページ、段とページをまたぐ段落、行末のハイフン | コアの単体テスト（`extracted/twocol.json`） |

@@ -250,8 +250,96 @@ fn full_width_flags(
     let mut full: Vec<bool> = lines.iter().map(|l| gap.crossed_by(&l.bbox)).collect();
     let elements = full_width_elements(input, page, lines, gap, body_size);
     mark_by_ranges(lines, &mut full, &elements);
+    mark_straddling_rows(lines, &mut full, gap, body_size);
     absorb_neighbors(input, lines, &mut full, gap, body_size);
     full
+}
+
+/// 全幅の帯のすぐ上か下から、段の境をまたいで中央に寄せた行（`\and` で並べた著者など）をたどって全幅にする（手順 4）。
+///
+/// 当てはまる行は、同じ高さの断片が段の境の候補の左と右の両方にあり、横切る断片がなく、
+/// 左右の断片がどれも段の境の候補から本文のフォントサイズの 1.5 倍以上、段の外側の端から 2 倍以上離れている行である。
+/// 2 段組みの本文の行は、段の端（左の段の左端、右の段の右端）か段の境の近く（段落の行の右端、字下げした行の左端）に
+/// かかるので当てはまらない。題名の下の著者の行は、どちらの断片も段の境を横切らず、そのままでは左右の段に分かれるため。
+fn mark_straddling_rows(lines: &[Line], full: &mut [bool], gap: XRange, body_size: i32) {
+    let left_edge = lines
+        .iter()
+        .filter(|l| side(l, gap) < 0)
+        .map(|l| l.bbox.x)
+        .min();
+    let right_edge = lines
+        .iter()
+        .filter(|l| side(l, gap) > 0)
+        .map(|l| l.bbox.right())
+        .max();
+    let (Some(left_edge), Some(right_edge)) = (left_edge, right_edge) else {
+        return;
+    };
+    let gap_clear = thresholds::STRADDLE_GAP_CLEARANCE.of(body_size);
+    let edge_clear = thresholds::STRADDLE_EDGE_CLEARANCE.of(body_size);
+    let straddles = |row: &[usize]| {
+        let mut left = false;
+        let mut right = false;
+        for &i in row {
+            let Some(l) = lines.get(i) else { return false };
+            let (x, r) = (i64::from(l.bbox.x), i64::from(l.bbox.right()));
+            match side(l, gap) {
+                s if s < 0 => {
+                    left = true;
+                    if i64::from(gap.start) - r < gap_clear || x - i64::from(left_edge) < edge_clear
+                    {
+                        return false;
+                    }
+                }
+                s if s > 0 => {
+                    right = true;
+                    if x - i64::from(gap.end) < gap_clear || i64::from(right_edge) - r < edge_clear
+                    {
+                        return false;
+                    }
+                }
+                _ => return false,
+            }
+        }
+        left && right
+    };
+    let order = by_baseline(lines);
+    let rows = rows_of(
+        lines,
+        &order,
+        thresholds::FRAGMENT_BASELINE_JOIN.of(body_size),
+    );
+    let row_full =
+        |full: &[bool], row: &[usize]| row.iter().all(|&i| full.get(i).copied().unwrap_or(false));
+    let mut marked: Vec<usize> = Vec::new();
+    for (ri, row) in rows.iter().enumerate() {
+        if !row_full(full, row) {
+            continue;
+        }
+        for down in [true, false] {
+            let mut k = ri;
+            loop {
+                let next = if down {
+                    k.checked_add(1)
+                } else {
+                    k.checked_sub(1)
+                };
+                let Some((n, r)) = next.and_then(|n| rows.get(n).map(|r| (n, r))) else {
+                    break;
+                };
+                if row_full(full, r) || !straddles(r) {
+                    break;
+                }
+                marked.extend(r.iter().copied());
+                k = n;
+            }
+        }
+    }
+    for i in marked {
+        if let Some(f) = full.get_mut(i) {
+            *f = true;
+        }
+    }
 }
 
 /// 全幅の行の縦の範囲に中心がある行と、全幅の要素の縦の範囲に中心がある行を全幅にする。

@@ -115,8 +115,10 @@ fn fragments(input: &Input, page: usize, mut glyphs: Vec<usize>) -> Vec<Line> {
             if !overlaps_enough(&rect, &base_rect) {
                 continue;
             }
+            // 隙間は、断片の基準の字形と足す字形のフォントサイズの小さいほうと比べる。
+            // 大きいほうと比べると、2 段組みの右の段の見出し（14.4 pt）が、段間 10 pt を越えて左の段の本文の行に足されるため。
             let gap = i64::from(g.x) - i64::from(o.right);
-            if gap > thresholds::LINE_FRAGMENT_GAP.of(g.size.max(base.size)) {
+            if gap > thresholds::LINE_FRAGMENT_GAP.of(g.size.min(base.size)) {
                 continue;
             }
             let overlap = vertical_overlap(&rect, &base_rect);
@@ -386,24 +388,41 @@ mod tests {
     }
 
     #[test]
-    fn 横の隙間がフォントサイズの_1_0_倍を超えたら断片を分ける() {
+    fn 横の隙間がフォントサイズの_0_8_倍を超えたら断片を分ける() {
         let mut input = empty_page();
-        // 左の段の語の右端は 85 pt。右の段の語は 11 pt 離す（10 pt の字形の 1.1 倍）。
+        // 左の段の語の右端は 85 pt。右の段の語は 9 pt 離す（10 pt の字形の 0.9 倍）。
+        // 標準の article の 2 段組みは段間が 10 pt で、本文のフォントサイズと同じなので、1.0 倍では分けられない。
         word(&mut input, "left", 65 * PT, 100 * PT);
-        word(&mut input, "right", 96 * PT, 100 * PT);
+        word(&mut input, "right", 94 * PT, 100 * PT);
         finish(&mut input);
         let (lines, _) = build_page_lines(&input, 0);
         assert_eq!(texts(&input, &lines), vec!["left", "right"]);
     }
 
     #[test]
-    fn 横の隙間がフォントサイズの_1_0_倍以下なら同じ断片に足す() {
+    fn 横の隙間がフォントサイズの_0_8_倍以下なら同じ断片に足す() {
         let mut input = empty_page();
         word(&mut input, "left", 65 * PT, 100 * PT);
-        word(&mut input, "right", 95 * PT, 100 * PT);
+        word(&mut input, "right", 93 * PT, 100 * PT);
         finish(&mut input);
         let (lines, _) = build_page_lines(&input, 0);
         assert_eq!(texts(&input, &lines), vec!["left right"]);
+    }
+
+    #[test]
+    fn 横の隙間は小さいほうのフォントサイズと比べる() {
+        let mut input = empty_page();
+        // 10 pt の本文の右端は 85 pt。10 pt 離れた 14 pt の見出しは、14 pt の 0.8 倍（11.2 pt）以内でも分ける。
+        word(&mut input, "left", 65 * PT, 100 * PT);
+        word(&mut input, "Head", 95 * PT, 100 * PT);
+        let n = input.glyphs.len();
+        for g in &mut input.glyphs[n - 4..] {
+            g.size = 14 * PT;
+            g.h = 10 * PT;
+        }
+        finish(&mut input);
+        let (lines, _) = build_page_lines(&input, 0);
+        assert_eq!(texts(&input, &lines), vec!["left", "Head"]);
     }
 
     #[test]

@@ -214,6 +214,7 @@ mod tests {
 
     const ONECOL: &str = include_str!("../../../fixtures/extracted/onecol.json");
     const TWOCOL: &str = include_str!("../../../fixtures/extracted/twocol.json");
+    const PAPER: &str = include_str!("../../../fixtures/extracted/paper.json");
 
     #[test]
     fn 一段組みの段落をソースの順に読む() {
@@ -336,5 +337,66 @@ mod tests {
             panic!("キャプションか前後の段落が見つからない");
         };
         assert!(before < at && at < after);
+    }
+
+    // paper.tex は標準の article の 2 段組みで、段間が 10 pt と本文のフォントサイズに等しい。
+    // 著者は `\and` で横に並ぶ。期待値は e2e/paper.spec.ts と同じく paper.tex のソースから書いた。
+
+    #[test]
+    fn 段間が本文のフォントサイズと同じ二段組みでも左右の段の段落を分けて読む() {
+        let out = run("paper", PAPER);
+        let html = String::from_utf8(out.html.clone()).unwrap_or_default();
+        let paragraphs: Vec<String> = elements(&html)
+            .into_iter()
+            .filter(|(n, _)| n == "p")
+            .map(|(_, t)| t)
+            .collect();
+        // 1 ページ目の左の段、1 ページ目の右の段、2 ページ目の順に並ぶ段落の書き出し（数式を含まないもの）。
+        let starts = [
+            "Cheap sensors are everywhere",
+            "Earlier notes on this problem",
+            "This section defines the average and the reset rule.",
+            "We recorded a thermometer next to a window",
+            "The reset rule lowered the error",
+            "A local average with a reset rule",
+        ];
+        let positions: Vec<Option<usize>> = starts
+            .iter()
+            .map(|s| paragraphs.iter().position(|p| p.starts_with(s)))
+            .collect();
+        assert!(positions.iter().all(Option::is_some), "{positions:?}");
+        let mut sorted = positions.clone();
+        sorted.sort();
+        assert_eq!(sorted, positions);
+    }
+
+    #[test]
+    fn 段間が本文のフォントサイズと同じ二段組みの見出しはソースの節と小節に一致する() {
+        let out = run("paper", PAPER);
+        assert_eq!(
+            headings(&out),
+            vec![
+                h("h2", "1 Introduction"),
+                h("h2", "2 Method"),
+                h("h3", "2.1 Model"),
+                h("h3", "2.2 Reset Rule"),
+                h("h2", "3 Experiments"),
+                h("h2", "4 Conclusion"),
+                h("h2", "References"),
+            ]
+        );
+    }
+
+    #[test]
+    fn 横に並べた著者は左右の段に分けずに著者にする() {
+        let out = run("paper", PAPER);
+        assert_eq!(
+            String::from_utf8_lossy(&out.title),
+            "Smoothing Noisy Sensor Readings with Local Averages"
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&out.authors),
+            "Alice Example Bob Example"
+        );
     }
 }
