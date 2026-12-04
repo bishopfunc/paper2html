@@ -1,0 +1,156 @@
+% 実在の論文と同じくらいの規模の fixture（設計書 14 章「速さ」）。bench（bench/）が変換の時間を測るのに使う。
+% 10 ページ前後の 2 段組みで、数式は 200 個（節ごとにインライン数式 14 個と別行数式 6 個を 10 節）、
+% 図と表は 10 個（ラスター画像の図 4 個、ベクターの図 3 個、booktabs の表 3 個）、参考文献は 12 個ある。
+% 規模を保つため、節の本文は \benchsection の型から節の番号を変えて組む。同じ型の段落が並ぶので、読み順と見出しの確認には使わない（e2e/ は paper.tex を使う）。
+% ラスター画像（noise-*.png）は scripts/fixtures.ts が組む前に作業用のディレクトリに作る。
+% 文章はこの fixture のために書いたもので、実在の論文から写していない。
+% npm run fixtures で fixtures/pdf/large.pdf を作り直す。
+\pdftrailerid{pdf2html-large}
+\documentclass[twocolumn]{article}
+\usepackage{amsmath}
+\usepackage{amssymb}
+\usepackage{booktabs}
+\usepackage{graphicx}
+\usepackage{tikz}
+\title{A Large Fixture for Measuring Conversion Time}
+\author{Alice Example \and Bob Example \and Carol Example}
+\date{}
+
+% 1 つの節。#1 は節の番号（1〜10）、#2 は節の題名。
+% インライン数式 14 個と別行数式 6 個（式の番号つき 5 個、番号なし 1 個）を含む。
+\newcommand{\benchsection}[2]{%
+\section{#2}
+This section studies case #1 of the running example.
+We start from a reading $x_{#1}$ and a weight $\alpha_{#1} = #1/10$, and we look at the curve $f(x) = x^2 + #1$ near the origin.
+The partial sum $\sum_{i=1}^{#1} i$ grows slowly here, so the first few steps decide most of the behavior.
+In practice the reading drifts, and the drift is what the rest of the section tries to describe in a compact form.
+We keep the notation of the earlier sections so that the results can be compared line by line~\cite{ref#1}.
+\begin{equation}
+  g_{#1}(x) = \int_{0}^{#1} e^{-t^2} \, dt + \frac{x}{#1 + 1}
+\end{equation}
+The state lives in $\mathbb{R}^{#1}$, and we measure its size with $\|v\|_2$.
+The largest eigenvalue $\lambda_{\max}$ of the update bounds how fast errors spread, and the model $p(y \mid x)$ gives the probability of each outcome.
+These four objects appear in every case, but their sizes change with the case number, which is why the tables report them separately.
+A reader who only wants the final numbers can skip to the summary at the end of the section.
+\begin{equation}
+  h_{#1} = \frac{\sqrt{a^2 + b^2}}{#1} + \frac{1}{2} \left( a - b \right)^2
+\end{equation}
+
+\subsection{Analysis of case #1}
+The square root $\sqrt{#1 + n}$ controls the width of the band in which the estimate $\hat{\theta}$ stays.
+As the number of steps grows, the limit $\lim_{n \to \infty} a_n$ exists and equals the value predicted by the first equation of this section.
+The argument follows the same pattern as before: bound the error at one step, add the bounds, and check that the sum stays finite.
+We write the two main steps as a pair of aligned lines,
+\begin{equation}
+  \begin{aligned}
+    u_{n+1} &= u_n + \alpha_{#1} (x_n - u_n) , \\
+    w_{n+1} &= w_n - \alpha_{#1}^2 (w_n - u_n) .
+  \end{aligned}
+\end{equation}
+The cost of one update is $\mathcal{O}(n \log n)$ for a window of that many readings.
+Whenever $x \in A$ holds, the update simplifies, and the tail decays like $e^{-x^2}$.
+We use this fact in the next case as well, so it is worth remembering.
+\begin{equation}
+  S_{#1} = \sum_{k=1}^{n} \frac{1}{k^2} \le \frac{\pi^2}{6}
+\end{equation}
+Combining the bounds gives a single estimate that holds for every step of case #1.
+\begin{equation}
+  \left| \hat{\theta}_{n} - \theta \right| \le \frac{C_{#1}}{\sqrt{n}}
+\end{equation}
+The constant in this estimate depends only on the case number and the weight, not on the readings themselves.
+\[
+  r_{#1} = \frac{\| u_n - w_n \|_2}{1 + \| u_n \|_2}
+\]
+The summary of case #1 is that the estimate converges at the usual rate and that the constant grows mildly with the case number.
+}
+
+% ラスター画像の図。#1 は画像の番号（a〜d）、#2 はキャプション。
+\newcommand{\rasterfigure}[2]{%
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\columnwidth]{noise-#1.png}
+  \caption{#2}
+\end{figure}
+}
+
+% ベクターの図。#1 は曲線をずらす量、#2 はキャプション。
+\newcommand{\vectorfigure}[2]{%
+\begin{figure}[t]
+  \centering
+  \begin{tikzpicture}[x=0.65cm, y=0.8cm]
+    \draw[->] (0,0) -- (10.6,0);
+    \node[below=14pt] at (5,0) {step};
+    \draw[->] (0,0) -- (0,2.8) node[above right] {value};
+    \foreach \s in {0,...,10} {
+      \fill ({\s}, {1.2 + sin(\s * 36 + #1 * 20)}) circle (1.5pt);
+      \node[below] at ({\s}, 0) {\s};
+    }
+    \draw[domain=0:10, samples=41, smooth] plot (\x, {1.2 + sin(\x * 36 + #1 * 20)});
+  \end{tikzpicture}
+  \caption{#2}
+\end{figure}
+}
+
+% booktabs の表。#1 は表の値をずらす量、#2 はキャプション。
+\newcommand{\benchtable}[2]{%
+\begin{table}[t]
+  \centering
+  \caption{#2}
+  \begin{tabular}{lrrr}
+    \toprule
+    Case & Error & Delay & Steps \\
+    \midrule
+    First & 1.#1 & 4 & 120 \\
+    Second & 0.#1 & 3 & 240 \\
+    Third & 2.#1 & 5 & 360 \\
+    Fourth & 1.#1 & 2 & 480 \\
+    Fifth & 0.#1 & 1 & 600 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+}
+
+\begin{document}
+\maketitle
+\begin{abstract}
+This document exists only to measure how long the conversion takes.
+It has ten sections with the same structure, two hundred formulas, ten figures and tables, and a list of references, so that its size is close to a typical conference paper.
+\end{abstract}
+
+\benchsection{1}{Introduction}
+\rasterfigure{a}{A raster image of smooth stripes with mild noise, used as the first photograph-like figure.}
+\benchsection{2}{Background}
+\vectorfigure{2}{A vector plot of the value against the step for the second case.}
+\benchsection{3}{Setting}
+\benchtable{3}{Errors and delays for the third case.}
+\benchsection{4}{Model}
+\rasterfigure{b}{A raster image of rings with mild noise, used as the second photograph-like figure.}
+\benchsection{5}{Estimation}
+\vectorfigure{5}{A vector plot of the value against the step for the fifth case.}
+\benchsection{6}{Experiments}
+\benchtable{6}{Errors and delays for the sixth case.}
+\benchsection{7}{Ablation}
+\rasterfigure{c}{A raster image of a checkerboard with mild noise, used as the third photograph-like figure.}
+\benchsection{8}{Discussion}
+\vectorfigure{8}{A vector plot of the value against the step for the eighth case.}
+\benchsection{9}{Limitations}
+\benchtable{9}{Errors and delays for the ninth case.}
+\benchsection{10}{Conclusion}
+\rasterfigure{d}{A raster image of a diagonal gradient with mild noise, used as the fourth photograph-like figure.}
+
+\begin{thebibliography}{99}
+\bibitem{ref1} A. Example. Smoothing readings over a window. Notes on Small Devices, 1(1):1--4, 2020.
+\bibitem{ref2} B. Example. Weights that fade with time. Notes on Small Devices, 1(2):5--8, 2020.
+\bibitem{ref3} C. Example. Settings for small sensors. Notes on Small Devices, 1(3):9--12, 2020.
+\bibitem{ref4} D. Example. Models of drifting values. Notes on Small Devices, 2(1):1--6, 2021.
+\bibitem{ref5} E. Example. Estimating a moving mean. Notes on Small Devices, 2(2):7--10, 2021.
+\bibitem{ref6} F. Example. Experiments with kitchen scales. Notes on Small Devices, 2(3):11--15, 2021.
+\bibitem{ref7} G. Example. Removing one step at a time. Notes on Small Devices, 3(1):1--3, 2022.
+\bibitem{ref8} H. Example. Discussing noisy displays. Notes on Small Devices, 3(2):4--9, 2022.
+\bibitem{ref9} I. Example. Limits of simple filters. Notes on Small Devices, 3(3):10--14, 2022.
+\bibitem{ref10} J. Example. Concluding remarks on smoothing. Notes on Small Devices, 4(1):1--5, 2023.
+\bibitem{ref11} K. Example. A survey of averaging rules. Notes on Small Devices, 4(2):6--20, 2023.
+\bibitem{ref12} L. Example. Thresholds chosen from noise. Notes on Small Devices, 4(3):21--25, 2023.
+\end{thebibliography}
+
+\end{document}
