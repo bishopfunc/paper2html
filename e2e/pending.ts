@@ -15,13 +15,13 @@ export const PENDING: Readonly<Record<Feature, string | false>> = {
   /** 2 段組みの読み順と段落（設計書 7 章「段組みと読み順の復元」）。 */
   readingOrder: false,
   /** 数式の KaTeX での描画と「TeX をコピー」（設計書 7 章「数式の TeX 化」）。 */
-  math: 'コアの数式の判定と TeX の組み立て（math.rs）が仮の実装',
+  math: 'コアの数式の TeX のうち、fixtures の paper.pdf の 1 つが KaTeX で描けず画像になる（統合で調べる）',
   /** 図の範囲とキャプション（設計書 7 章「図と画像の最適化」）。 */
-  figures: 'コアの図の範囲（figures.rs）が仮の実装',
+  figures: false,
   /** HTML の表（設計書 7 章「表」）。 */
-  tables: 'コアの表の範囲と HTML の表（tables.rs）が仮の実装',
+  tables: false,
   /** 参考文献と、引用、図、表、数式、節への参照のリンク（設計書 7 章「参考文献と相互参照のリンク」）。 */
-  references: 'コアの参考文献と相互参照（refs.rs）が仮の実装',
+  references: false,
 };
 
 /**
