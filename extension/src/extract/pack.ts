@@ -129,6 +129,11 @@ export class ExtractBuilder {
     this.paths.push(r.x, r.y, r.w, r.h);
   }
 
+  /** これまでに足した ImageRef の数（次の ImageRef の id にする）。 */
+  imageCount(): number {
+    return this.images.length / IMAGE_FIELDS;
+  }
+
   addImage(i: ImageUnits): void {
     if (this.images.length / IMAGE_FIELDS >= MAX_IMAGES) throw new LimitError('images', MAX_IMAGES);
     if (this.open !== null && this.images.length / IMAGE_FIELDS - this.open.imageStart >= MAX_IMAGES_PER_PAGE) {

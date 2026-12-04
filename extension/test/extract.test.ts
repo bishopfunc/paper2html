@@ -1,12 +1,12 @@
-// 抽出 Worker の字形の分け方、座標の丸め、フォントの判定、並べ方（設計書 5 章「座標の決まり」「受け渡しの型の作り方」、
-// 6 章「`extracted` の並べ方」）。pdf.js の結果を真似た入力から作る。
+// 抽出 Worker の座標の丸め、字形の文字列、フォントの判定、並べ方（設計書 5 章「座標の決まり」「受け渡しの型の作り方」、
+// 6 章「`extracted` の並べ方」）。
 
 import { describe, expect, it } from 'vitest';
-import { addTextItem } from '../src/extract/extract.ts';
+import { DEFAULT_ASCENT, DEFAULT_DESCENT, fontMetrics } from '../src/extract/extract.ts';
 import { classifyFont, fontName, truncateUtf8 } from '../src/extract/fonts.ts';
 import { ExtractBuilder } from '../src/extract/pack.ts';
-import { asMatrix, multiply, toUnits, type Matrix } from '../src/extract/round.ts';
-import { splitText } from '../src/extract/text.ts';
+import { asMatrix, multiply, rectUnits, toUnits, type Matrix } from '../src/extract/round.ts';
+import { glyphTextKind, truncateGlyphText } from '../src/extract/text.ts';
 import { FONT_BOLD, FONT_ITALIC, MathClass, PAGE, PAGE_FIELDS } from '../src/shared/layout.ts';
 import { MAX_COORD_ABS } from '../src/shared/limits.ts';
 
@@ -31,6 +31,20 @@ describe('toUnits', () => {
   });
 });
 
+describe('rectUnits', () => {
+  it('左上と右下の pt を、左上の角と 0 以上の幅と高さの整数にする', () => {
+    expect(rectUnits(300, 220, 100, 200)).toEqual({ x: 6400, y: 12800, w: 12800, h: 1280 });
+  });
+
+  it('幅と高さを 2^24 までに収める', () => {
+    expect(rectUnits(-1e9, 0, 1e9, 1)).toEqual({ x: -MAX_COORD_ABS, y: 0, w: MAX_COORD_ABS, h: 64 });
+  });
+
+  it('有限でない値があれば null にする', () => {
+    expect(rectUnits(0, 0, Number.NaN, 1)).toBeNull();
+  });
+});
+
 describe('multiply', () => {
   it('pdf.js の Util.transform と同じ順に掛ける', () => {
     expect(multiply(VIEWPORT, [10, 0, 0, 10, 72, 700])).toEqual([10, 0, 0, -10, 72, 142]);
@@ -40,39 +54,36 @@ describe('multiply', () => {
 describe('asMatrix', () => {
   it('6 つの有限の数でなければ null にする', () => {
     expect(asMatrix([1, 0, 0, 1, 0, 0])).toEqual([1, 0, 0, 1, 0, 0]);
+    expect(asMatrix(new Float32Array([2, 0, 0, 2, 1, 1]))).toEqual([2, 0, 0, 2, 1, 1]);
     expect(asMatrix([Number.POSITIVE_INFINITY, 0, 0, 10, 0, 0])).toBeNull();
     expect(asMatrix([1, 0, 0, Number.NaN, 0, 0])).toBeNull();
     expect(asMatrix([1, 0, 0, 1, 0])).toBeNull();
     expect(asMatrix([1, 0, 0, 1, 0, '0'])).toBeNull();
+    expect(asMatrix('100000')).toBeNull();
+    expect(asMatrix(null)).toBeNull();
   });
 });
 
-describe('splitText', () => {
-  it('コードポイントで分け、サロゲートペアの文字を割らない', () => {
-    expect(splitText('a𝐱b').pieces.map((p) => p.text)).toEqual(['a', '𝐱', 'b']);
+describe('glyphTextKind', () => {
+  it('空白だけの文字列は space、空の文字列は empty にする', () => {
+    expect(glyphTextKind(' ')).toBe('space');
+    expect(glyphTextKind(' ')).toBe('space');
+    expect(glyphTextKind('')).toBe('empty');
   });
 
-  it('結合文字は直前の文字と同じ字形に入れる', () => {
-    expect(splitText('éx').pieces.map((p) => p.text)).toEqual(['é', 'x']);
+  it('結合文字で始まる文字列は combining、ほかは base にする', () => {
+    expect(glyphTextKind('́')).toBe('combining');
+    expect(glyphTextKind('a')).toBe('base');
+    expect(glyphTextKind('fi')).toBe('base');
+    expect(glyphTextKind('𝐱')).toBe('base');
   });
+});
 
-  it('先頭の結合文字は、それだけで 1 つの字形にする', () => {
-    expect(splitText('́a').pieces.map((p) => p.text)).toEqual(['́', 'a']);
-  });
-
-  it('空白は字形にせず、その分の位置だけ進める', () => {
-    const r = splitText('ab cd');
-    expect(r.pieces.map((p) => [p.text, p.position])).toEqual([
-      ['a', 0],
-      ['b', 1],
-      ['c', 3],
-      ['d', 4],
-    ]);
-    expect(r.units).toBe(5);
-  });
-
-  it('コードポイントが 8 個を超える字形は先頭の 8 個に切り詰める', () => {
-    expect(splitText(`a${'́'.repeat(10)}`).pieces[0]?.text).toBe(`a${'́'.repeat(7)}`);
+describe('truncateGlyphText', () => {
+  it('コードポイントで 8 個までに切り詰め、サロゲートペアの文字を割らない', () => {
+    expect(truncateGlyphText(`a${'́'.repeat(10)}`)).toBe(`a${'́'.repeat(7)}`);
+    expect(truncateGlyphText('𝐱'.repeat(9))).toBe('𝐱'.repeat(8));
+    expect(truncateGlyphText('fi')).toBe('fi');
   });
 });
 
@@ -111,58 +122,27 @@ describe('fontName', () => {
   });
 });
 
-describe('addTextItem', () => {
-  function build(item: Parameters<typeof addTextItem>[1]) {
-    const b = new ExtractBuilder();
-    b.addFont('CMR10', 0, MathClass.None);
-    b.beginPage(0, 38080, 53888);
-    addTextItem(b, item, VIEWPORT);
-    b.endPage();
-    return b.build();
-  }
-
-  it('連なりの幅を文字数で割り、アセントとディセンダから高さと深さを求める', () => {
-    const out = build({
-      str: 'ab',
-      transform: [10, 0, 0, 10, 72, 700],
-      width: 10,
-      fontId: 0,
-      style: { ascent: 0.75, descent: -0.25 },
-    });
-    expect(Array.from(out.glyphs)).toEqual([
-      72 * 64, 142 * 64, 5 * 64, 480, 160, 0, 640,
-      77 * 64, 142 * 64, 5 * 64, 480, 160, 0, 640,
-    ]);
-    expect(new TextDecoder().decode(out.strings)).toBe('abCMR10');
-    expect(Array.from(out.offsets)).toEqual([0, 1, 2, 7]);
+describe('fontMetrics', () => {
+  it('pdf.js のフォントのアセントとディセンダを使う', () => {
+    expect(fontMetrics({ ascent: 0.694, descent: -0.194 })).toEqual({ ascent: 0.694, descent: -0.194 });
   });
 
-  it('水平でない文字は字形にせず skipped に数える', () => {
-    const out = build({ str: 'ab', transform: [0, 10, -10, 0, 72, 700], width: 10, fontId: 0, style: undefined });
-    expect(out.glyphs.length).toBe(0);
-    expect(out.pages[PAGE.SKIPPED]).toBe(2);
+  it('アセントかディセンダがないフォントでは、アセントを 0.75、ディセンダを -0.25 とする', () => {
+    expect(DEFAULT_ASCENT).toBe(0.75);
+    expect(DEFAULT_DESCENT).toBe(-0.25);
+    expect(fontMetrics(null)).toEqual({ ascent: 0.75, descent: -0.25 });
+    expect(fontMetrics({ ascent: 0.7 })).toEqual({ ascent: 0.75, descent: -0.25 });
   });
 
-  it('有限でない値を含む字形は skipped に数える', () => {
-    const out = build({ str: 'a', transform: [10, 0, 0, 10, Number.NaN, 700], width: 5, fontId: 0, style: undefined });
-    expect(out.glyphs.length).toBe(0);
-    expect(out.pages[PAGE.SKIPPED]).toBe(1);
-  });
-
-  it('ディセンダが正か、アセントが負のフォントでは、アセントを 0.75、ディセンダを -0.25 とする', () => {
-    for (const style of [
+  it('ディセンダが正か、アセントが負か、高さが 0 のフォントでは、既定の値にする', () => {
+    for (const f of [
       { ascent: 0.8, descent: 0.1 },
       { ascent: -0.1, descent: -0.5 },
+      { ascent: 0, descent: 0 },
+      { ascent: Number.NaN, descent: -0.2 },
     ]) {
-      const out = build({ str: 'a', transform: [8, 0, 0, 8, 0, 0], width: 4, fontId: 0, style });
-      expect([out.glyphs[3], out.glyphs[4]]).toEqual([384, 128]);
+      expect(fontMetrics(f)).toEqual({ ascent: 0.75, descent: -0.25 });
     }
-  });
-
-  it('styles に値がなければ、アセントを 0.75、ディセンダを -0.25 とする', () => {
-    const out = build({ str: 'a', transform: [8, 0, 0, 8, 0, 0], width: 4, fontId: 0, style: undefined });
-    expect(out.glyphs[3]).toBe(384);
-    expect(out.glyphs[4]).toBe(128);
   });
 });
 
@@ -192,5 +172,22 @@ describe('ExtractBuilder', () => {
     b.addGlyph({ text: '𝐱', x: 0, y: 0, w: 1, h: 1, depth: 0, fontId: 0, size: 1 });
     b.endPage();
     expect(Array.from(b.build().offsets)).toEqual([0, 2, 6, 7]);
+  });
+
+  it('ImageRef の id には、それまでに足した ImageRef の数を使う', () => {
+    const b = new ExtractBuilder();
+    b.beginPage(0, 1, 1);
+    expect(b.imageCount()).toBe(0);
+    b.addImage({ id: 0, x: 0, y: 0, w: 1, h: 1, pixelWidth: 1, pixelHeight: 1 });
+    expect(b.imageCount()).toBe(1);
+  });
+
+  it('1 ページの画像が 500 を超えたら images-per-page の上限のエラーにする', () => {
+    const b = new ExtractBuilder();
+    b.beginPage(0, 1, 1);
+    for (let i = 0; i < 500; i += 1) b.addImage({ id: i, x: 0, y: 0, w: 1, h: 1, pixelWidth: 1, pixelHeight: 1 });
+    expect(() => {
+      b.addImage({ id: 500, x: 0, y: 0, w: 1, h: 1, pixelWidth: 1, pixelHeight: 1 });
+    }).toThrow(expect.objectContaining({ item: 'images-per-page', limit: 500 }));
   });
 });
