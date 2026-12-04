@@ -1,5 +1,6 @@
 <!doctype html>
 <!-- viewer のページ（設計書 9 章「画面と UI」）。インラインのスクリプトとスタイルは CSP で動かないので置かない（設計書 12 章）。 -->
+<!-- viewer 自身の要素の ID は viewer- で始め、コアの ID の接頭辞（sec-、fig-、tab-、eq-、bib-）を使わない（設計書 5 章）。 -->
 <html lang="ja">
   <head>
     <meta charset="utf-8" />
@@ -8,7 +9,18 @@
     <script type="module" src="./main.ts"></script>
   </head>
   <body>
-    <header class="topbar">
+    <header id="viewer-topbar" class="topbar">
+      <button
+        id="viewer-toc-toggle"
+        type="button"
+        class="button topbar-toc-toggle"
+        aria-expanded="false"
+        aria-controls="viewer-toc"
+        data-testid="viewer-toc-toggle"
+        hidden
+      >
+        目次
+      </button>
       <div class="topbar-text">
         <h1 id="viewer-title" class="topbar-title" data-testid="viewer-title"></h1>
         <p id="viewer-authors" class="topbar-authors" data-testid="viewer-authors"></p>
@@ -19,11 +31,11 @@
     <section id="viewer-error" class="error" role="alert" data-testid="viewer-error" hidden>
       <p id="viewer-error-message" class="error-message"></p>
       <div class="error-actions">
-        <button id="viewer-error-open-original" type="button" class="button" hidden>元の PDF を開く</button>
-        <button id="viewer-error-open-details" type="button" class="button" hidden>拡張の詳細を開く</button>
+        <button id="viewer-error-open-original" type="button" class="button button-primary" hidden>元の PDF を開く</button>
+        <button id="viewer-error-open-details" type="button" class="button button-primary" hidden>拡張の詳細を開く</button>
       </div>
     </section>
-    <div class="layout">
+    <div id="viewer-layout" class="layout">
       <nav id="viewer-toc" class="toc" aria-label="目次" data-testid="viewer-toc" hidden></nav>
       <main id="viewer-article" class="article" data-testid="viewer-article"></main>
     </div>

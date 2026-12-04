@@ -1,7 +1,8 @@
 // PDF を取得する（設計書 7 章「ワンクリック変換」の 4、7、6 章「上限」）。
 // バイト数を Content-Length と受け取った量の両方で確かめ、先頭の 1024 バイトに `%PDF-` がなければその場で取得をやめる。
+// 取得の制限時間（60 秒）を過ぎたら AbortController で取得をやめ、ネットワークの失敗にする（13 章）。
 
-import { MAX_PDF_BYTES, PDF_HEADER_SEARCH_BYTES } from '../shared/limits.ts';
+import { FETCH_TIMEOUT_MS, MAX_PDF_BYTES, PDF_HEADER_SEARCH_BYTES } from '../shared/limits.ts';
 import { parseSrc } from './src.ts';
 
 /** 取得の失敗の種類（設計書 13 章の行）。 */
@@ -20,8 +21,11 @@ export class FetchError extends Error {
 
 export interface FetchPdfOptions {
   fetch: typeof fetch;
-  signal?: AbortSignal;
   maxBytes?: number;
+  /** 取得の制限時間（ミリ秒）。応答の本体を読み終えるまでを含む。 */
+  timeoutMs?: number;
+  setTimeout?: (fn: () => void, ms: number) => unknown;
+  clearTimeout?: (handle: unknown) => void;
 }
 
 const MAGIC = [0x25, 0x50, 0x44, 0x46, 0x2d]; // %PDF-
@@ -76,12 +80,34 @@ function prefix(chunks: readonly Uint8Array[], n: number): Uint8Array {
 
 /** src の PDF を取得する。失敗したら FetchError を投げる。 */
 export async function fetchPdf(src: URL, options: FetchPdfOptions): Promise<Uint8Array> {
-  const maxBytes = options.maxBytes ?? MAX_PDF_BYTES;
-  const init: RequestInit = { referrerPolicy: 'no-referrer' };
-  if (options.signal !== undefined) init.signal = options.signal;
+  const setTimer = options.setTimeout ?? ((fn: () => void, ms: number) => globalThis.setTimeout(fn, ms));
+  const clearTimer =
+    options.clearTimeout ??
+    ((h: unknown) => {
+      globalThis.clearTimeout(h as ReturnType<typeof globalThis.setTimeout>);
+    });
+  const abort = new AbortController();
+  const timer = setTimer(() => {
+    // 中断すると、待っている fetch か reader.read が拒否され、ネットワークの失敗になる。
+    abort.abort();
+  }, options.timeoutMs ?? FETCH_TIMEOUT_MS);
+  try {
+    return await fetchWithSignal(src, options.fetch, options.maxBytes ?? MAX_PDF_BYTES, abort.signal);
+  } finally {
+    clearTimer(timer);
+  }
+}
+
+async function fetchWithSignal(
+  src: URL,
+  fetchFn: typeof fetch,
+  maxBytes: number,
+  signal: AbortSignal,
+): Promise<Uint8Array> {
+  const init: RequestInit = { referrerPolicy: 'no-referrer', signal };
   let response: Response;
   try {
-    response = await options.fetch(src.href, init);
+    response = await fetchFn(src.href, init);
   } catch {
     throw new FetchError('network');
   }

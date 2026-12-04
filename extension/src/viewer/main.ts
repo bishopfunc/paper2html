@@ -1,8 +1,6 @@
-// viewer の入口。PDF を取得し、抽出 Worker で受け渡しの型にし、WASM で変換し、KaTeX で数式を描いて差し込む
-// （設計書 3 章、7 章「ワンクリック変換」、9 章、13 章）。
-//
-// 上部のバー、目次、状態の行、エラーの状態の見た目と操作は、設計書 9 章で作り込む（今は最小の形）。
-// 図と、画像にする表と数式の描画（renderRegion）は、設計書 7 章「描き方」で実装する。
+// viewer の入口。PDF を取得し、抽出 Worker で受け渡しの型にし、WASM で変換し、KaTeX で数式を描いて差し込み、
+// 図と画像にする表と数式を画面に近づいたときに描く（設計書 3 章、7 章「ワンクリック変換」「描き方」、9 章、13 章）。
+// 画面に依らない処理は、各モジュール（fetch-pdf、worker-client、document-view、regions、copy-tex、toc-toggle）に分け、単体テストで確かめる。
 
 import 'katex/dist/katex.min.css';
 import 'katex/contrib/copy-tex';
@@ -10,14 +8,16 @@ import './tokens.css';
 import './viewer.css';
 import init, { convert } from '../../pkg/pdf2html_wasm.js';
 import { parseConvertFailure, type ConvertOutput } from '../shared/convert.ts';
-import { FETCH_TIMEOUT_MS } from '../shared/limits.ts';
-import { SECTION_ID } from '../shared/html-allowlist.ts';
+import type { Extracted } from '../shared/layout.ts';
 import type { PdfjsResources } from '../shared/messages.ts';
-import { checkHtml } from './check-html.ts';
+import { createCopyTex } from './copy-tex.ts';
+import { buildArticle, buildToc } from './document-view.ts';
 import { errorMessage, type ViewerError } from './errors.ts';
 import { FetchError, fetchPdf } from './fetch-pdf.ts';
-import { COPY_TEX_LABEL, renderMath } from './render-math.ts';
+import { createViewportObserver, RegionRenderer, type RegionTarget } from './regions.ts';
+import { figureDisplayWidth } from './render-size.ts';
 import { parseSrc } from './src.ts';
+import { setupTocToggle } from './toc-toggle.ts';
 import { ExtractClient, ExtractError } from './worker-client.ts';
 
 function byId<T extends HTMLElement>(id: string, type: new () => T): T {
@@ -27,14 +27,17 @@ function byId<T extends HTMLElement>(id: string, type: new () => T): T {
 }
 
 const ui = {
+  topbar: byId('viewer-topbar', HTMLElement),
   title: byId('viewer-title', HTMLElement),
   authors: byId('viewer-authors', HTMLElement),
+  tocToggle: byId('viewer-toc-toggle', HTMLButtonElement),
   openOriginal: byId('viewer-open-original', HTMLButtonElement),
   status: byId('viewer-status', HTMLElement),
   error: byId('viewer-error', HTMLElement),
   errorMessage: byId('viewer-error-message', HTMLElement),
   errorOpenOriginal: byId('viewer-error-open-original', HTMLButtonElement),
   errorOpenDetails: byId('viewer-error-open-details', HTMLButtonElement),
+  layout: byId('viewer-layout', HTMLElement),
   toc: byId('viewer-toc', HTMLElement),
   article: byId('viewer-article', HTMLElement),
 };
@@ -59,6 +62,9 @@ function openInNewTab(url: URL): void {
 
 function showError(error: ViewerError, src: URL | null): void {
   setStatus(null);
+  // エラーの状態では上部のバーと本文の場所を出さない（設計書 9 章「エラーの状態」）。
+  ui.topbar.hidden = true;
+  ui.layout.hidden = true;
   ui.error.hidden = false;
   ui.errorMessage.textContent = errorMessage(error);
   ui.errorOpenOriginal.hidden = src === null;
@@ -74,34 +80,46 @@ function resources(): PdfjsResources {
   };
 }
 
+function fromFetchError(e: FetchError): ViewerError {
+  switch (e.kind) {
+    case 'http':
+      return { kind: 'http', status: e.status ?? 0 };
+    case 'too-large':
+      return { kind: 'too-large' };
+    case 'not-pdf':
+      return { kind: 'not-pdf' };
+    case 'downgrade':
+      return { kind: 'downgrade' };
+    case 'invalid-redirect':
+    case 'network':
+      return { kind: 'network' };
+  }
+}
+
+function fromExtractError(e: ExtractError): ViewerError {
+  // 失敗の種類を足したら、ここで tsc が漏れを知らせる（default を書かない）。
+  switch (e.kind) {
+    case 'password':
+      return { kind: 'password' };
+    case 'limit':
+      return e.limitItem !== undefined && e.limit !== undefined
+        ? { kind: 'limit', item: e.limitItem, limit: e.limit }
+        : { kind: 'parse' };
+    case 'parse':
+    case 'render':
+    case 'timeout':
+      return { kind: 'parse' };
+  }
+}
+
 function toViewerError(e: unknown): ViewerError {
   if (e instanceof ViewerFailure) return e.error;
-  if (e instanceof FetchError) {
-    switch (e.kind) {
-      case 'http':
-        return { kind: 'http', status: e.status ?? 0 };
-      case 'too-large':
-        return { kind: 'too-large' };
-      case 'not-pdf':
-        return { kind: 'not-pdf' };
-      case 'downgrade':
-        return { kind: 'downgrade' };
-      case 'invalid-redirect':
-      case 'network':
-        return { kind: 'network' };
-    }
-  }
-  if (e instanceof ExtractError) {
-    if (e.kind === 'password') return { kind: 'password' };
-    if (e.kind === 'limit' && e.limitItem !== undefined && e.limit !== undefined) {
-      return { kind: 'limit', item: e.limitItem, limit: e.limit };
-    }
-    return { kind: 'parse' };
-  }
+  if (e instanceof FetchError) return fromFetchError(e);
+  if (e instanceof ExtractError) return fromExtractError(e);
   return { kind: 'wasm' };
 }
 
-function runConvert(data: Awaited<ReturnType<ExtractClient['extract']>>): ConvertOutput {
+function runConvert(data: Extracted): ConvertOutput {
   try {
     return convert(
       data.pages,
@@ -125,45 +143,6 @@ function runConvert(data: Awaited<ReturnType<ExtractClient['extract']>>): Conver
   }
 }
 
-function buildToc(output: ConvertOutput): void {
-  const list = document.createElement('ol');
-  for (const entry of output.toc) {
-    if (!SECTION_ID.test(entry.id)) continue;
-    const item = document.createElement('li');
-    const link = document.createElement('a');
-    link.href = `#${entry.id}`;
-    link.textContent = entry.number === '' ? entry.text : `${entry.number} ${entry.text}`;
-    item.append(link);
-    list.append(item);
-  }
-  ui.toc.replaceChildren(list);
-  ui.toc.hidden = list.childElementCount === 0;
-}
-
-const copyTimers = new WeakMap<HTMLButtonElement, ReturnType<typeof setTimeout>>();
-
-function copyTex(tex: string, button: HTMLButtonElement): void {
-  navigator.clipboard.writeText(tex).then(
-    () => {
-      // コピーした結果は画面に見えないので、短い間だけ知らせる（設計書 9 章「表示の状態」）。
-      // 続けて押されても元の文言に戻すよう、戻す文言は固定にし、前のタイマーを止める。
-      const previous = copyTimers.get(button);
-      if (previous !== undefined) clearTimeout(previous);
-      button.textContent = 'コピーしました';
-      copyTimers.set(
-        button,
-        setTimeout(() => {
-          button.textContent = COPY_TEX_LABEL;
-        }, 1500),
-      );
-    },
-    () => {
-      // クリップボードに書けなかったことは画面の文言では示さず、コンソールにだけ出す（TeX の中身は出さない）。
-      console.warn('pdf2html: TeX をクリップボードに書けなかった');
-    },
-  );
-}
-
 /** 本文と数式を差し込んだあと、最初の描画が終わるまで待つ（設計書 7 章「ワンクリック変換」の 9）。 */
 function afterFirstPaint(): Promise<void> {
   return new Promise((resolve) => {
@@ -171,6 +150,35 @@ function afterFirstPaint(): Promise<void> {
       setTimeout(resolve, 0);
     });
   });
+}
+
+/** 図と画像にする表と数式を、画面に近づいたときに描き始める。描くものがなくなったら Worker を止める。 */
+function startRegions(targets: RegionTarget[], client: ExtractClient): RegionRenderer {
+  const renderer = new RegionRenderer(targets, {
+    render: (request) => client.renderRegion(request),
+    createObserver: createViewportObserver,
+    createObjectURL: (blob) => URL.createObjectURL(blob),
+    revokeObjectURL: (url) => {
+      URL.revokeObjectURL(url);
+    },
+    displayWidth: (target) =>
+      target.kind === 'figure'
+        ? figureDisplayWidth(target.rect.w, ui.article.clientWidth)
+        : target.frame.getBoundingClientRect().width,
+    devicePixelRatio: () => window.devicePixelRatio,
+    onIdle: () => {
+      // 描いていない図と画像にする数式がなくなったら、Worker を止めて PDF の写しを手放す（設計書 6 章）。
+      client.release();
+    },
+  });
+  window.addEventListener('pagehide', () => {
+    renderer.dispose();
+    client.release();
+  });
+  // 抽出のあと、ここまでの待ちの間に開き直しが失敗していたら、onUnavailable は renderer がないので届いていない。
+  if (client.isUnavailable()) renderer.failAll();
+  else renderer.start();
+  return renderer;
 }
 
 async function run(): Promise<void> {
@@ -196,55 +204,61 @@ async function run(): Promise<void> {
   });
 
   // PDF の取得と並行して、抽出 Worker の起動とコアの WASM の初期化を始める（設計書 7 章の 8）。
+  let renderer: RegionRenderer | null = null;
   const client = new ExtractClient({
     createWorker: () => new Worker(new URL('../extract/worker.ts', import.meta.url), { type: 'module' }),
+    // 作り直した Worker が開き直せなければ、まだ描いていない図をすべて失敗の文言にする（設計書 6 章）。
+    onUnavailable: () => {
+      renderer?.failAll();
+    },
   });
   const wasmReady = init();
   // 取得か抽出が先に失敗したときに、WASM の初期化の失敗が処理されない拒否として残らないようにする。
   wasmReady.catch(() => undefined);
+  const copyTex = createCopyTex({ writeText: (text) => navigator.clipboard.writeText(text) });
   try {
     if (src.protocol === 'file:' && !(await chrome.extension.isAllowedFileSchemeAccess())) {
       throw new ViewerFailure({ kind: 'file-access' });
     }
     setStatus('PDF を取得しています');
-    const abort = new AbortController();
-    const timer = setTimeout(() => {
-      abort.abort();
-    }, FETCH_TIMEOUT_MS);
-    let bytes: Uint8Array;
-    try {
-      bytes = await fetchPdf(src, { fetch: globalThis.fetch.bind(globalThis), signal: abort.signal });
-    } finally {
-      clearTimeout(timer);
-    }
+    const bytes = await fetchPdf(src, { fetch: globalThis.fetch.bind(globalThis) });
     performance.mark('pdf2html:fetched');
+    performance.measure('pdf2html:fetch', { start: 0, end: 'pdf2html:fetched' });
 
     setStatus('文字を取り出しています');
-    // 移した ArrayBuffer は viewer の手元から消えるので、写しを移す（設計書 6 章）。
-    const data = await client.extract(bytes.slice().buffer, resources());
+    const data = await client.extract(bytes, resources());
 
     setStatus('HTML を組み立てています');
     await wasmReady;
     const output = runConvert(data);
-    const fragment = checkHtml(output.html, document);
-    if (fragment === null) throw new ViewerFailure({ kind: 'wasm' });
 
     setStatus('数式を描画しています');
-    const { failed } = renderMath(fragment, output.math, copyTex);
+    const article = buildArticle(output, document, (tex, button) => {
+      void copyTex(tex, button);
+    });
+    if (article === null) throw new ViewerFailure({ kind: 'wasm' });
 
+    // 題名、著者、目次は PDF から来た生の文字列なので、textContent と DOM のプロパティで入れる（設計書 5 章）。
     ui.title.textContent = output.title;
     ui.authors.textContent = output.authors;
+    ui.authors.hidden = output.authors === '';
     if (output.title !== '') document.title = output.title;
-    buildToc(output);
-    ui.article.replaceChildren(fragment);
+    const toc = buildToc(output.toc, document);
+    if (toc !== null) {
+      ui.toc.replaceChildren(toc);
+      ui.toc.hidden = false;
+      ui.tocToggle.hidden = false;
+      setupTocToggle(ui.tocToggle, ui.toc);
+    }
+    ui.article.replaceChildren(article.fragment);
     setStatus(null);
     await afterFirstPaint();
     performance.measure('pdf2html:convert', { start: 0, end: performance.now() });
     performance.measure('pdf2html:after-fetch', { start: 'pdf2html:fetched', end: performance.now() });
-    // 図と画像にする数式の描画は、まだない（設計書 7 章「描き方」で実装する）。描くものがなければ Worker を止める。
-    if (output.figures.length === 0 && failed.length === 0) client.terminate();
+    // 図と画像にする数式の描画は、変換の 1 秒に含めない（設計書 7 章「描き方」、U4）。
+    renderer = startRegions(article.targets, client);
   } catch (e) {
-    client.terminate();
+    client.release();
     showError(toViewerError(e), src);
   }
 }
