@@ -18,10 +18,10 @@
 //! | 5 | [`order::reading_order`] | 同 5、6 | コアの文字の流れ |
 //! | 6 | [`figures::find_figures`]、[`tables::find_tables`] | 同 7、7 章「図の範囲」「表の範囲」 | 図・表・参考文献 |
 //! | 7 | [`figures::remove_region_glyphs`] | 同 7 | 図・表・参考文献 |
-//! | 8 | [`paragraph::group_blocks`]（中で [`math::find_display`]） | 同 8、9、7 章「別行数式とインライン数式」 | コアの文字の流れ、数式 |
-//! | 9 | [`headings::detect`]、[`headings::front_matter`] | 7 章「目次と見出し」 | コアの文字の流れ |
-//! | 10 | [`math::find_inline`]、[`math::assemble`]、[`paragraph::inlines`] | 7 章「数式の TeX 化」、「段組みと読み順の復元」の 10 | 数式、コアの文字の流れ |
-//! | 11 | [`tables::build_table`] | 7 章「HTML の表にする条件」 | 図・表・参考文献 |
+//! | 8 | [`tables::build_table`]（図と表は段落より先に Document に入れる） | 7 章「HTML の表にする条件」 | 図・表・参考文献 |
+//! | 9 | [`paragraph::group_blocks`]（中で [`math::find_display`]） | 同 8、9、7 章「別行数式とインライン数式」 | コアの文字の流れ、数式 |
+//! | 10 | [`headings::detect`]、[`headings::front_matter`]、[`headings::assign_ids`] | 7 章「目次と見出し」 | コアの文字の流れ |
+//! | 11 | [`math::find_inline`]、[`math::assemble`]、[`paragraph::inlines`]（段落、表のセル、キャプションごと） | 7 章「数式の TeX 化」、「段組みと読み順の復元」の 10 | 数式、コアの文字の流れ |
 //! | 12 | [`refs::link`] | 7 章「参考文献と相互参照のリンク」 | 図・表・参考文献 |
 //! | 13 | [`html::render_document`]、[`output::build`] | 5 章「変換の出力」「HTML のエスケープと許可するタグ」 | 土台 |
 //!
@@ -59,7 +59,7 @@ pub use types::Input;
 
 use types::{
     Block, Document, DraftBlock, ExcludedCounts, FigureItem, FigureKind, Heading, IdKind, Inline,
-    MathItem, Region, Section, TableContent, TableItem,
+    MathItem, Region, Section, TableCell, TableContent, TableItem, TableRow,
 };
 
 /// 上限を超えた項目（設計書 6 章「上限」、13 章）。viewer がエラーの文言の括弧の中に出す。
@@ -176,196 +176,265 @@ pub fn convert(input: &Input) -> Result<ConvertOutput, ConvertError> {
     let table_regions = tables::find_tables(input, &order, &figure_regions, body_size);
     let mut all_regions: Vec<Region> = figure_regions.clone();
     all_regions.extend(table_regions.iter().cloned());
-    let in_regions = figures::remove_region_glyphs(input, &mut order, &all_regions);
+    let removed = figures::remove_region_glyphs(input, &mut order, &all_regions);
+    let (removed_figures, removed_tables) =
+        removed.split_at(figure_regions.len().min(removed.len()));
 
-    let mut excluded = ExcludedCounts {
-        skipped_by_extractor: input
-            .pages
-            .iter()
-            .map(|p| u64::from(p.skipped))
-            .fold(0u64, u64::saturating_add),
-        outside_page: order.outside.len() as u64,
-        furniture: order.furniture.len() as u64,
-        in_regions,
-    };
-
-    let drafts = paragraph::group_blocks(input, &order, &figure_regions, &table_regions, body_size);
-    let headings_found = headings::detect(input, &drafts, body_size);
-    let front = headings::front_matter(input, &drafts, &headings_found, body_size);
-
-    let mut doc = Document {
-        title: Vec::new(),
-        authors: Vec::new(),
-        abstract_blocks: Vec::new(),
-        sections: Vec::new(),
-        math: Vec::new(),
-        figures: Vec::new(),
-        tables: Vec::new(),
-        references: Vec::new(),
-        glyph_count: input.glyphs.len() as u64,
-        excluded,
+    let mut b = Builder {
+        input,
+        body_size,
+        doc: Document {
+            title: Vec::new(),
+            authors: Vec::new(),
+            abstract_blocks: Vec::new(),
+            sections: Vec::new(),
+            math: Vec::new(),
+            figures: Vec::new(),
+            tables: Vec::new(),
+            references: Vec::new(),
+            glyph_count: input.glyphs.len() as u64,
+            excluded: ExcludedCounts {
+                skipped_by_extractor: input
+                    .pages
+                    .iter()
+                    .map(|p| u64::from(p.skipped))
+                    .fold(0u64, u64::saturating_add),
+                outside_page: order.outside.len() as u64,
+                furniture: order.furniture.len() as u64,
+                in_regions: removed_figures
+                    .iter()
+                    .copied()
+                    .fold(0u64, u64::saturating_add),
+            },
+        },
     };
 
     // 図と表を Document に入れ、DraftBlock の位置から Block に写す表を作る。
     let mut figure_block = Vec::with_capacity(figure_regions.len());
     for region in &figure_regions {
-        let caption = caption_inlines(input, region);
-        figure_block.push(Block::Figure(doc.figures.len()));
-        doc.figures.push(FigureItem {
-            kind: FigureKind::Figure,
-            id: region
-                .number
-                .as_ref()
-                .and_then(|n| number_id(IdKind::Figure, n)),
-            alt: caption_text(input, region),
-            caption,
-            region: region.clone(),
-        });
+        figure_block.push(b.push_figure(FigureKind::Figure, IdKind::Figure, region));
     }
     let mut table_block = Vec::with_capacity(table_regions.len());
-    for region in &table_regions {
-        let caption = caption_inlines(input, region);
-        let id = region
-            .number
-            .as_ref()
-            .and_then(|n| number_id(IdKind::Table, n));
-        match tables::build_table(input, region, body_size) {
-            TableContent::Cells { columns, rows } => {
-                table_block.push(Block::Table(doc.tables.len()));
-                doc.tables.push(TableItem {
-                    id,
-                    caption,
-                    columns,
-                    rows,
-                });
-            }
+    for (k, region) in table_regions.iter().enumerate() {
+        let block = match tables::build_table(input, region, body_size) {
+            TableContent::Cells { columns, rows } => b.push_table(region, columns, rows),
             TableContent::Image => {
-                table_block.push(Block::Figure(doc.figures.len()));
-                doc.figures.push(FigureItem {
-                    kind: FigureKind::TableImage,
-                    id,
-                    alt: caption_text(input, region),
-                    caption,
-                    region: region.clone(),
-                });
+                // 画像にする表の範囲の字形だけを、除いた字形として数える（設計書 5 章「コアの型」）。
+                let n = removed_tables.get(k).copied().unwrap_or(0);
+                b.doc.excluded.in_regions = b.doc.excluded.in_regions.saturating_add(n);
+                b.push_figure(FigureKind::TableImage, IdKind::Table, region)
             }
-        }
+        };
+        table_block.push(block);
     }
 
-    let mut ordinal = 0usize;
+    let drafts = paragraph::group_blocks(input, &order, &figure_regions, &table_regions, body_size);
+    let headings_found = headings::detect(input, &drafts, body_size);
+    let front = headings::front_matter(input, &drafts, &headings_found, body_size);
+
+    // 題名、著者、概要に選んだブロックは、見出しにも本文の節にも出さない（FrontMatter の約束）。
+    let in_front = |i: usize| {
+        front.title == Some(i)
+            || front.abstract_heading == Some(i)
+            || front.authors.contains(&i)
+            || front.abstract_blocks.contains(&i)
+    };
+    let body_headings: Vec<(usize, &types::HeadingInfo)> = headings_found
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| !in_front(*i))
+        .filter_map(|(i, h)| h.as_ref().map(|h| (i, h)))
+        .collect();
+    let refs: Vec<&types::HeadingInfo> = body_headings.iter().map(|(_, h)| *h).collect();
+    let ids = headings::assign_ids(&refs);
+
     let mut current = Section {
         heading: None,
         blocks: Vec::new(),
     };
     for (i, draft) in drafts.iter().enumerate() {
-        if front.title == Some(i) {
+        if front.title == Some(i) || front.authors.contains(&i) {
             if let DraftBlock::Lines(g) = draft {
-                doc.title = paragraph::group_text(input, g);
+                let text = paragraph::group_text(input, g);
+                if front.title == Some(i) {
+                    b.doc.title = text;
+                } else {
+                    if !b.doc.authors.is_empty() {
+                        b.doc.authors.extend_from_slice(b", ");
+                    }
+                    b.doc.authors.extend_from_slice(&text);
+                }
             }
             continue;
         }
-        if front.authors.contains(&i) {
-            if let DraftBlock::Lines(g) = draft {
-                if !doc.authors.is_empty() {
-                    doc.authors.extend_from_slice(b", ");
-                }
-                doc.authors
-                    .extend_from_slice(&paragraph::group_text(input, g));
+        if front.abstract_heading == Some(i) {
+            continue;
+        }
+        let is_abstract = front.abstract_blocks.contains(&i);
+        // body_headings は FrontMatter のブロックを含まないので、概要のブロックは見出しにならない。
+        if let Some(k) = body_headings.iter().position(|(j, _)| *j == i) {
+            let (Some((_, h)), Some(id)) = (body_headings.get(k), ids.get(k)) else {
+                continue;
+            };
+            let finished = core::mem::replace(
+                &mut current,
+                Section {
+                    heading: Some(Heading {
+                        level: h.level,
+                        number: h.number.clone(),
+                        text: h.text.clone(),
+                        id: id.clone(),
+                    }),
+                    blocks: Vec::new(),
+                },
+            );
+            if finished.heading.is_some() || !finished.blocks.is_empty() {
+                b.doc.sections.push(finished);
             }
             continue;
         }
         let block = match draft {
-            DraftBlock::Lines(g) => {
-                if let Some(Some(h)) = headings_found.get(i) {
-                    ordinal += 1;
-                    let text = paragraph::group_text(input, g);
-                    let finished = core::mem::replace(
-                        &mut current,
-                        Section {
-                            heading: Some(Heading {
-                                level: h.level,
-                                id: headings::section_id(h.number.as_deref(), None, ordinal),
-                                number: h.number.clone(),
-                                text,
-                            }),
-                            blocks: Vec::new(),
-                        },
-                    );
-                    if finished.heading.is_some() || !finished.blocks.is_empty() {
-                        doc.sections.push(finished);
-                    }
-                    continue;
-                }
-                let spans = math::find_inline(input, g, body_size);
-                let mut placed = Vec::with_capacity(spans.len());
-                for span in spans {
-                    let index = doc.math.len();
-                    let tex = math::assemble(input, &span, false, body_size).ok();
-                    if tex.is_none() {
-                        excluded.in_regions =
-                            excluded.in_regions.saturating_add(span.glyphs.len() as u64);
-                    }
-                    doc.math.push(MathItem {
-                        display: false,
-                        tex,
-                        span,
-                        id: None,
-                    });
-                    placed.push(index);
-                }
-                let refs: Vec<(usize, &types::MathSpan)> = placed
-                    .iter()
-                    .filter_map(|&k| doc.math.get(k).map(|m| (k, &m.span)))
-                    .collect();
-                Block::Paragraph(paragraph::inlines(input, g, &refs))
-            }
-            DraftBlock::DisplayMath(span) => {
-                let index = doc.math.len();
-                let tex = math::assemble(input, span, true, body_size).ok();
-                if tex.is_none() {
-                    excluded.in_regions =
-                        excluded.in_regions.saturating_add(span.glyphs.len() as u64);
-                }
-                doc.math.push(MathItem {
-                    display: true,
-                    tex,
-                    id: span
-                        .number
-                        .as_ref()
-                        .and_then(|n| number_id(IdKind::Equation, n)),
-                    span: span.clone(),
-                });
-                Block::DisplayMath(index)
-            }
+            DraftBlock::Lines(g) => Block::Paragraph(b.inline_content(g)),
+            DraftBlock::DisplayMath(span) => b.push_display_math(span),
             DraftBlock::Figure(k) => match figure_block.get(*k) {
-                Some(b) => b.clone(),
+                Some(block) => block.clone(),
                 None => continue,
             },
             DraftBlock::Table(k) => match table_block.get(*k) {
-                Some(b) => b.clone(),
+                Some(block) => block.clone(),
                 None => continue,
             },
         };
-        if front.abstract_blocks.contains(&i) {
-            doc.abstract_blocks.push(block);
+        if is_abstract {
+            b.doc.abstract_blocks.push(block);
         } else {
             current.blocks.push(block);
         }
     }
     if current.heading.is_some() || !current.blocks.is_empty() {
-        doc.sections.push(current);
+        b.doc.sections.push(current);
     }
-    doc.excluded = excluded;
 
+    let mut doc = b.doc;
     refs::link(&mut doc);
 
     let html = html::render_document(&doc);
     output::build(&doc, html, body_size)
 }
 
+/// [`convert`] が Document を組み立てる途中の状態。数式を足すたびに `doc.math` と除いた字形の数を一緒に直す。
+struct Builder<'a> {
+    input: &'a Input,
+    body_size: i32,
+    doc: Document,
+}
+
+impl Builder<'_> {
+    /// 行の列のインライン数式を TeX にし、[`Inline`] の列にする（段落、表のセル、キャプションで使う）。
+    fn inline_content(&mut self, group: &types::LineGroup) -> Vec<Inline> {
+        let spans = math::find_inline(self.input, group, self.body_size);
+        let mut placed = Vec::with_capacity(spans.len());
+        for span in spans {
+            placed.push(self.push_math(span, false));
+        }
+        let refs: Vec<(usize, &types::MathSpan)> = placed
+            .iter()
+            .filter_map(|&k| self.doc.math.get(k).map(|m| (k, &m.span)))
+            .collect();
+        paragraph::inlines(self.input, group, &refs)
+    }
+
+    /// 数式を組み立てて `doc.math` に足し、その位置を返す。組み立てに失敗した数式の字形は除いた字形に数える。
+    fn push_math(&mut self, span: types::MathSpan, display: bool) -> usize {
+        let index = self.doc.math.len();
+        let tex = math::assemble(self.input, &span, display, self.body_size).ok();
+        if tex.is_none() {
+            self.doc.excluded.in_regions = self
+                .doc
+                .excluded
+                .in_regions
+                .saturating_add(span.glyphs.len() as u64);
+        }
+        let id = if display {
+            span.number
+                .as_ref()
+                .and_then(|n| number_id(IdKind::Equation, n))
+        } else {
+            None
+        };
+        self.doc.math.push(MathItem {
+            display,
+            tex,
+            span,
+            id,
+        });
+        index
+    }
+
+    fn push_display_math(&mut self, span: &types::MathSpan) -> Block {
+        Block::DisplayMath(self.push_math(span.clone(), true))
+    }
+
+    fn caption(&mut self, region: &Region) -> (Vec<Inline>, Vec<u8>) {
+        let group = types::LineGroup {
+            page: region.page,
+            lines: region.caption.clone(),
+        };
+        let text = paragraph::group_text(self.input, &group);
+        (self.inline_content(&group), text)
+    }
+
+    fn push_figure(&mut self, kind: FigureKind, id_kind: IdKind, region: &Region) -> Block {
+        let (caption, alt) = self.caption(region);
+        let index = self.doc.figures.len();
+        self.doc.figures.push(FigureItem {
+            kind,
+            id: region.number.as_ref().and_then(|n| number_id(id_kind, n)),
+            caption,
+            alt,
+            region: region.clone(),
+        });
+        Block::Figure(index)
+    }
+
+    fn push_table(
+        &mut self,
+        region: &Region,
+        columns: u32,
+        rows: Vec<types::DraftTableRow>,
+    ) -> Block {
+        let (caption, _) = self.caption(region);
+        let mut out_rows = Vec::with_capacity(rows.len());
+        for row in rows {
+            let mut cells = Vec::with_capacity(row.cells.len());
+            for cell in row.cells {
+                cells.push(TableCell {
+                    colspan: cell.colspan,
+                    content: self.inline_content(&cell.group),
+                });
+            }
+            out_rows.push(TableRow {
+                header: row.header,
+                cells,
+            });
+        }
+        let index = self.doc.tables.len();
+        self.doc.tables.push(TableItem {
+            id: region
+                .number
+                .as_ref()
+                .and_then(|n| number_id(IdKind::Table, n)),
+            caption,
+            columns,
+            rows: out_rows,
+        });
+        Block::Table(index)
+    }
+}
+
 /// 図、表、数式の番号から ID を作る（設計書 7 章「図、表、数式、節への参照」）。
 /// 英小文字にし、`.` を `-` にする。英数字と `.` の外の文字を含めば `None`。
-/// 重なったときの `--2` の付け方は、図・表・参考文献の担当が [`refs::link`] とあわせて実装する。
+/// 重なったときの `--2` の付け方（[`types::Id::with_suffix`]）は、図・表・参考文献の担当が [`refs::link`] とあわせて実装する。
 pub fn number_id(kind: IdKind, number: &[u8]) -> Option<types::Id> {
     let mut rest = Vec::with_capacity(number.len());
     for &b in number {
@@ -378,22 +447,6 @@ pub fn number_id(kind: IdKind, number: &[u8]) -> Option<types::Id> {
         }
     }
     types::Id::new(kind, &rest)
-}
-
-fn caption_text(input: &Input, region: &Region) -> Vec<u8> {
-    let group = types::LineGroup {
-        page: region.page,
-        lines: region.caption.clone(),
-    };
-    paragraph::group_text(input, &group)
-}
-
-fn caption_inlines(input: &Input, region: &Region) -> Vec<Inline> {
-    let group = types::LineGroup {
-        page: region.page,
-        lines: region.caption.clone(),
-    };
-    paragraph::inlines(input, &group, &[])
 }
 
 #[cfg(test)]

@@ -62,7 +62,7 @@ pub struct Stats {
     pub glyphs: u64,
     /// 除いた字形の数（抽出 Worker が Glyph にしなかったものを含む）。
     pub excluded: u64,
-    /// 段落の数。
+    /// 段落の数（概要の段落を含む）。
     pub paragraphs: u64,
     /// 見出しの数。
     pub headings: u64,
@@ -102,7 +102,8 @@ pub struct ConvertOutput {
 fn em1000(v: i32, body_size: i32) -> i32 {
     let body = i64::from(body_size.max(1));
     let r = i64::from(v).saturating_mul(1000) / body;
-    i32::try_from(r).unwrap_or(i32::MAX)
+    // 負の値を正の上限に化けさせないよう、i32 の範囲に収める。
+    i32::try_from(r.clamp(i64::from(i32::MIN), i64::from(i32::MAX))).unwrap_or(0)
 }
 
 fn count(n: usize) -> u64 {
@@ -151,6 +152,11 @@ pub fn build(doc: &Document, html: Vec<u8>, body_size: i32) -> Result<ConvertOut
         })
         .collect::<Vec<_>>();
     let mut toc = Vec::new();
+    for b in &doc.abstract_blocks {
+        if matches!(b, crate::types::Block::Paragraph(_)) {
+            stats.paragraphs = stats.paragraphs.saturating_add(1);
+        }
+    }
     for s in &doc.sections {
         for b in &s.blocks {
             if matches!(b, crate::types::Block::Paragraph(_)) {
@@ -207,4 +213,16 @@ pub fn total_bytes(out: &ConvertOutput) -> usize {
             .saturating_add(t.text.len());
     }
     n
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn 負の値は_i32_の下限に収め正の上限にしない() {
+        assert_eq!(em1000(i32::MIN, 1), i32::MIN);
+        assert_eq!(em1000(-640, 640), -1000);
+        assert_eq!(em1000(i32::MAX, 1), i32::MAX);
+    }
 }

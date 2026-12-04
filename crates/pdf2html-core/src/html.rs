@@ -439,19 +439,28 @@ fn write_inlines(w: &mut HtmlWriter, inlines: &[Inline]) {
 
 fn write_table(w: &mut HtmlWriter, t: &TableItem) {
     w.open(Tag::Table, &[Attr::TestId(TestId::Table)]);
-    let mut section_open: Option<bool> = None;
+    // 見出しの行は先頭にまとめる約束（TableItem::rows）だが、本文の行のあとに見出しの行が来ても
+    // `<thead>` を 2 つ作らないよう、`<tbody>` を開いたあとの行はすべて本文の行として書く。
+    let mut in_head = false;
+    let mut in_body = false;
     for row in &t.rows {
-        if section_open != Some(row.header) {
-            if section_open.is_some() {
+        let header = row.header && !in_body;
+        if header && !in_head {
+            w.open(Tag::Thead, &[]);
+            in_head = true;
+        }
+        if !header && !in_body {
+            if in_head {
                 w.close();
+                in_head = false;
             }
-            w.open(if row.header { Tag::Thead } else { Tag::Tbody }, &[]);
-            section_open = Some(row.header);
+            w.open(Tag::Tbody, &[]);
+            in_body = true;
         }
         w.open(Tag::Tr, &[]);
         for cell in &row.cells {
             let span = cell.colspan.clamp(1, t.columns.max(1));
-            let tag = if row.header { Tag::Th } else { Tag::Td };
+            let tag = if header { Tag::Th } else { Tag::Td };
             if span > 1 {
                 w.open(tag, &[Attr::Colspan(span)]);
             } else {
@@ -462,7 +471,7 @@ fn write_table(w: &mut HtmlWriter, t: &TableItem) {
         }
         w.close();
     }
-    if section_open.is_some() {
+    if in_head || in_body {
         w.close();
     }
     w.close();
@@ -476,8 +485,10 @@ fn write_block(w: &mut HtmlWriter, doc: &Document, block: &Block) {
             w.close();
         }
         Block::DisplayMath(i) => {
-            let item = doc.math.get(*i);
-            match item.and_then(|m| m.id.as_ref()) {
+            let Some(item) = doc.math.get(*i) else {
+                return;
+            };
+            match &item.id {
                 Some(id) => w.open(Tag::Div, &[Attr::Class(Class::Equation), Attr::Id(id)]),
                 None => w.open(Tag::Div, &[Attr::Class(Class::Equation)]),
             }
@@ -490,7 +501,7 @@ fn write_block(w: &mut HtmlWriter, doc: &Document, block: &Block) {
                 ],
             );
             w.close();
-            if let Some(number) = item.and_then(|m| m.span.number.as_ref()) {
+            if let Some(number) = &item.span.number {
                 w.open(Tag::Span, &[Attr::Class(Class::EquationNumber)]);
                 w.text(b"(");
                 w.text(number);

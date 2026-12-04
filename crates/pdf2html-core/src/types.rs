@@ -412,6 +412,15 @@ impl Id {
         Id(v)
     }
 
+    /// 同じ ID が先に出ていたときに、後ろに `--n` を付けた ID を作る（設計書 7 章「節の ID と目次」
+    /// 「図、表、数式、節への参照」。`-n` にしないのは、`fig-1-2` のような番号の ID と重ならないようにするため）。
+    pub fn with_suffix(&self, n: usize) -> Id {
+        let mut v = self.0.clone();
+        v.extend_from_slice(b"--");
+        v.extend_from_slice(n.to_string().as_bytes());
+        Id(v)
+    }
+
     /// ID のバイト列（接頭辞を含む）。
     pub fn as_bytes(&self) -> &[u8] {
         &self.0
@@ -488,16 +497,25 @@ pub struct HeadingInfo {
     pub level: u8,
     /// 見出しの番号（`3.2`、`A` など）。番号のない見出しでは `None`。
     pub number: Option<Vec<u8>>,
+    /// 見出しの文字列（番号を除いた生の UTF-8）。
+    pub text: Vec<u8>,
+    /// 番号のない見出しのうち、名前の一覧（`Abstract`、`References` など）に当たったときの、ID に使う名前
+    /// （`references` など。`[a-z]` だけ）。当たらなければ `None`。
+    pub name: Option<Vec<u8>>,
 }
 
 /// 題名、著者、概要の位置（[`crate::headings::front_matter`] の出力）。値は `DraftBlock` の列の中の位置。
+///
+/// ここに入れたブロックは、[`crate::headings::detect`] の結果によらず、本文の節にも見出しにも出さない。
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct FrontMatter {
     /// 題名のブロック。
     pub title: Option<usize>,
     /// 著者のブロック。
     pub authors: Vec<usize>,
-    /// 概要のブロック。
+    /// 概要の見出し（`Abstract`）のブロック。本文にも概要にも出さない（概要の節の見出しは viewer が出さない）。
+    pub abstract_heading: Option<usize>,
+    /// 概要のブロック。段落として概要の節に入れる。
     pub abstract_blocks: Vec<usize>,
 }
 
@@ -626,8 +644,26 @@ pub struct TableItem {
     pub caption: Vec<Inline>,
     /// 列の数。
     pub columns: u32,
-    /// 行。
+    /// 行。見出しの行（`header` が真）は先頭にまとめる。
     pub rows: Vec<TableRow>,
+}
+
+/// [`crate::tables::build_table`] が作る、セルの中身がまだ行の列のままの表の行。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DraftTableRow {
+    /// 見出しの行（`<thead>`）か。見出しの行は先頭にまとめる。
+    pub header: bool,
+    /// セル。
+    pub cells: Vec<DraftTableCell>,
+}
+
+/// [`DraftTableRow`] のセル。中身の字形の番号を残し、呼び出し側が数式を TeX にできるようにする。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DraftTableCell {
+    /// 1 以上で、表の列の数以下。
+    pub colspan: u32,
+    /// セルの中の字形の行（空のセルでは行が空）。
+    pub group: LineGroup,
 }
 
 /// [`crate::tables::build_table`] の結果。
@@ -637,8 +673,9 @@ pub enum TableContent {
     Cells {
         /// 列の数。
         columns: u32,
-        /// 行（セルの中身はまだ文字列だけ）。
-        rows: Vec<TableRow>,
+        /// 行。セルの中身は、`lib.rs` の流れで [`crate::math::find_inline`]、[`crate::math::assemble`]、
+        /// [`crate::paragraph::inlines`] を通して [`Inline`] にする。
+        rows: Vec<DraftTableRow>,
     },
     /// セルの境界を見分けられないので画像にする。
     Image,

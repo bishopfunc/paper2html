@@ -242,11 +242,12 @@ fn check_html(html: &str) -> Result<String, String> {
             }
             i = end + 1;
         } else {
-            if bytes[i] == b'>' {
+            let next = html[i..].find('<').map_or(bytes.len(), |n| n + i);
+            let text = &html[i..next];
+            if text.contains('>') {
                 return Err("テキストに > がある".into());
             }
-            let next = html[i..].find('<').map_or(bytes.len(), |n| n + i);
-            texts.push_str(&html[i..next]);
+            texts.push_str(text);
             i = next;
         }
     }
@@ -279,31 +280,128 @@ fn arb_doc() -> impl Strategy<Value = Document> {
         prop::collection::vec(prop::collection::vec(arb_inline(), 0..4), 0..4),
         prop::collection::vec(any::<String>(), 0..3),
         any::<String>(),
+        (any::<String>(), any::<bool>(), 0u32..5, any::<bool>()),
     )
-        .prop_map(|(paragraphs, headings, label)| {
-            let mut doc = empty_doc();
-            for (i, h) in headings.iter().enumerate() {
-                doc.sections.push(Section {
-                    heading: Some(Heading {
-                        level: (i % 4) as u8,
-                        number: Some(h.clone().into_bytes()),
-                        text: h.clone().into_bytes(),
-                        id: Id::numbered(IdKind::Section, b"u-", i),
-                    }),
-                    blocks: paragraphs.iter().cloned().map(Block::Paragraph).collect(),
+        .prop_map(
+            |(paragraphs, headings, label, (s, header_last, colspan, with_id))| {
+                let mut doc = empty_doc();
+                doc.abstract_blocks.push(Block::Paragraph(vec![text(&s)]));
+                doc.math.push(MathItem {
+                    display: true,
+                    tex: None,
+                    span: MathSpan {
+                        number: Some(s.clone().into_bytes()),
+                        ..MathSpan::default()
+                    },
+                    id: if with_id {
+                        Id::new(IdKind::Equation, b"1")
+                    } else {
+                        None
+                    },
                 });
-            }
-            doc.references.push(Reference {
-                id: Id::numbered(IdKind::Bib, b"", 1),
-                label: label.into_bytes(),
-                body: vec![text("x")],
-            });
-            doc.sections.push(Section {
-                heading: None,
-                blocks: vec![Block::References(vec![0])],
-            });
-            doc
-        })
+                doc.figures.push(FigureItem {
+                    kind: FigureKind::Figure,
+                    region: Region::default(),
+                    id: None,
+                    caption: vec![text(&s)],
+                    alt: s.clone().into_bytes(),
+                });
+                let cell = |c: u32| TableCell {
+                    colspan: c,
+                    content: vec![text(&s)],
+                };
+                let mut rows = vec![
+                    TableRow {
+                        header: true,
+                        cells: vec![cell(colspan)],
+                    },
+                    TableRow {
+                        header: false,
+                        cells: vec![cell(1), cell(colspan)],
+                    },
+                ];
+                if header_last {
+                    rows.reverse();
+                }
+                doc.tables.push(TableItem {
+                    id: None,
+                    caption: vec![text(&s)],
+                    columns: 2,
+                    rows,
+                });
+                for (i, h) in headings.iter().enumerate() {
+                    let mut blocks: Vec<Block> =
+                        paragraphs.iter().cloned().map(Block::Paragraph).collect();
+                    blocks.push(Block::DisplayMath(0));
+                    blocks.push(Block::Figure(0));
+                    blocks.push(Block::Table(0));
+                    // 範囲外の番号でも、壊れた HTML を書かない。
+                    blocks.push(Block::DisplayMath(9));
+                    blocks.push(Block::Figure(9));
+                    doc.sections.push(Section {
+                        heading: Some(Heading {
+                            level: (i % 4) as u8,
+                            number: Some(h.clone().into_bytes()),
+                            text: h.clone().into_bytes(),
+                            id: Id::numbered(IdKind::Section, b"u-", i),
+                        }),
+                        blocks,
+                    });
+                }
+                doc.references.push(Reference {
+                    id: Id::numbered(IdKind::Bib, b"", 1),
+                    label: label.into_bytes(),
+                    body: vec![text("x")],
+                });
+                doc.sections.push(Section {
+                    heading: None,
+                    blocks: vec![Block::References(vec![0])],
+                });
+                doc
+            },
+        )
+}
+
+#[test]
+fn 本文の行のあとの見出しの行は_thead_を_2_つ作らず本文の行として書く() {
+    let mut doc = empty_doc();
+    let cell = |s: &str| TableCell {
+        colspan: 1,
+        content: vec![text(s)],
+    };
+    doc.tables.push(TableItem {
+        id: None,
+        caption: Vec::new(),
+        columns: 1,
+        rows: vec![
+            TableRow {
+                header: true,
+                cells: vec![cell("h")],
+            },
+            TableRow {
+                header: false,
+                cells: vec![cell("a")],
+            },
+            TableRow {
+                header: true,
+                cells: vec![cell("h2")],
+            },
+        ],
+    });
+    doc.sections.push(Section {
+        heading: None,
+        blocks: vec![Block::Table(0)],
+    });
+    assert_eq!(
+        String::from_utf8(render_document(&doc)).expect("UTF-8"),
+        "<section><figure><table data-testid=\"viewer-table\"><thead><tr><th>h</th></tr></thead>\
+<tbody><tr><td>a</td></tr><tr><td>h2</td></tr></tbody></table></figure></section>"
+    );
+}
+
+#[test]
+fn 検査はテキストの途中にある_gt_を見つける() {
+    assert!(check_html("<p>a>b</p>").is_err());
 }
 
 proptest! {

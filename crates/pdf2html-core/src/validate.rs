@@ -143,11 +143,14 @@ fn check_glyphs(input: &Input) -> Result<(), ConvertError> {
         if bytes.is_empty() {
             return Err(ConvertError::InvalidInput(InvalidInput::TextSpan));
         }
-        let count = match codepoints(bytes) {
-            Some(c) => c,
-            None => return Err(ConvertError::InvalidInput(InvalidInput::TextUtf8)),
-        };
-        if bytes.len() > limits::MAX_GLYPH_TEXT_BYTES || count > limits::MAX_GLYPH_TEXT_CODEPOINTS {
+        // 長さの上限を先に確かめ、長い文字列を UTF-8 として読み通さない。
+        // 上限の項目は「1 文字の長さ」で、利用者にはコードポイントの数（8 個）を示す。
+        let too_long = bytes.len() > limits::MAX_GLYPH_TEXT_BYTES
+            || match codepoints(bytes) {
+                Some(c) => c > limits::MAX_GLYPH_TEXT_CODEPOINTS,
+                None => return Err(ConvertError::InvalidInput(InvalidInput::TextUtf8)),
+            };
+        if too_long {
             return Err(limit(
                 LimitItem::GlyphText,
                 limits::MAX_GLYPH_TEXT_CODEPOINTS,

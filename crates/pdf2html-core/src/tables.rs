@@ -23,8 +23,10 @@ pub fn find_tables(
 /// 表の範囲の字形から、HTML の表を作るか、画像にするかを決める。
 ///
 /// - 入力：検査済みの `input`、表の範囲 `region`、本文のフォントサイズ。
-/// - 出力：[`TableContent::Cells`]（セルの中身は `Inline::Text` だけ。セルの中の数式は呼び出し側が
-///   [`crate::math`] で TeX にする）か、[`TableContent::Image`]。
+/// - 出力：[`TableContent::Cells`] か [`TableContent::Image`]。
+///   セルの中身は字形の行（[`crate::types::DraftTableCell::group`]）のまま返し、数式を TeX にして
+///   [`crate::types::Inline`] にするのは呼び出し側（`lib.rs` の流れ）が行う。
+///   見出しの行は先頭にまとめる。
 ///   `colspan` は 1 以上で、`columns` 以下にする（設計書 5 章「HTML のエスケープと許可するタグ」）。
 ///
 /// 設計書 7 章「HTML の表にする条件」で実装する（今は仮の実装で、いつも画像にする）。

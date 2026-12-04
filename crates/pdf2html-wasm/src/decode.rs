@@ -84,12 +84,22 @@ fn rect(data: &[i32], i: usize, fields: usize, base: usize) -> Rect {
 }
 
 /// 区切りの位置を確かめ、`usize` にして返す。
-fn offsets(raw: &Raw<'_>, strings: usize) -> Result<Vec<usize>, DecodeError> {
-    let expected = strings
+///
+/// 文字列の合計のバイト数と、字形と Font の 1 つずつの文字列のバイト数も、上限と比べる。
+/// 大きなバイト列を、コアの検査より先に複製しないため。
+fn offsets(raw: &Raw<'_>, n_glyphs: usize, n_fonts: usize) -> Result<Vec<usize>, DecodeError> {
+    let expected = n_glyphs
+        .saturating_add(n_fonts)
         .checked_add(1)
         .ok_or(DecodeError::Invalid("offsets"))?;
     if raw.offsets.len() != expected {
         return Err(DecodeError::Invalid("offsets-length"));
+    }
+    let max_total = n_glyphs
+        .saturating_mul(limits::MAX_GLYPH_TEXT_BYTES)
+        .saturating_add(n_fonts.saturating_mul(limits::MAX_FONT_NAME_BYTES));
+    if raw.strings.len() > max_total {
+        return Err(DecodeError::Invalid("strings-length"));
     }
     let text =
         core::str::from_utf8(raw.strings).map_err(|_| DecodeError::Invalid("strings-utf8"))?;
@@ -105,6 +115,24 @@ fn offsets(raw: &Raw<'_>, strings: usize) -> Result<Vec<usize>, DecodeError> {
     }
     if prev != raw.strings.len() {
         return Err(DecodeError::Invalid("offsets-end"));
+    }
+    for (i, pair) in out.windows(2).enumerate() {
+        let len = match pair {
+            [a, b] => b.saturating_sub(*a),
+            _ => 0,
+        };
+        if i < n_glyphs && len > limits::MAX_GLYPH_TEXT_BYTES {
+            return Err(DecodeError::Limit(
+                LimitItem::GlyphText,
+                limits::MAX_GLYPH_TEXT_CODEPOINTS as u64,
+            ));
+        }
+        if i >= n_glyphs && len > limits::MAX_FONT_NAME_BYTES {
+            return Err(DecodeError::Limit(
+                LimitItem::FontName,
+                limits::MAX_FONT_NAME_BYTES as u64,
+            ));
+        }
     }
     Ok(out)
 }
@@ -156,7 +184,7 @@ pub fn decode(raw: Raw<'_>) -> Result<Input, DecodeError> {
         LimitItem::Fonts,
         "fonts-length",
     )?;
-    let offs = offsets(&raw, n_glyphs.saturating_add(n_fonts))?;
+    let offs = offsets(&raw, n_glyphs, n_fonts)?;
 
     let mut pages = Vec::with_capacity(n_pages);
     for i in 0..n_pages {
@@ -357,6 +385,36 @@ mod tests {
         let mut f = fixture();
         f.offsets.pop();
         assert_eq!(decode(raw(&f)), Err(DecodeError::Invalid("offsets-length")));
+    }
+
+    #[test]
+    fn 文字列の合計が字形と_font_の上限の和を超えたら拒む() {
+        let mut f = fixture();
+        f.strings = vec![b'a'; 2 * 32 + 128 + 1];
+        f.offsets = vec![0, 1, 2, f.strings.len() as i32];
+        assert_eq!(decode(raw(&f)), Err(DecodeError::Invalid("strings-length")));
+    }
+
+    #[test]
+    fn 字形の文字列が_32_バイトを超えたら上限のエラーにする() {
+        let mut f = fixture();
+        f.strings = [vec![b'a'; 33], b"bCMMI10".to_vec()].concat();
+        f.offsets = vec![0, 33, 34, 40];
+        assert_eq!(
+            decode(raw(&f)),
+            Err(DecodeError::Limit(LimitItem::GlyphText, 8))
+        );
+    }
+
+    #[test]
+    fn フォント名が_128_バイトを超えたら上限のエラーにする() {
+        let mut f = fixture();
+        f.strings = [b"ab".to_vec(), vec![b'F'; 129]].concat();
+        f.offsets = vec![0, 1, 2, 131];
+        assert_eq!(
+            decode(raw(&f)),
+            Err(DecodeError::Limit(LimitItem::FontName, 128))
+        );
     }
 
     #[test]

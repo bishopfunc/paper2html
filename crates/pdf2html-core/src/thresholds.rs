@@ -16,8 +16,9 @@ pub struct Ratio {
 }
 
 impl Ratio {
-    /// 比を作る。
+    /// 比を作る。分母が 0 以下なら、定数の評価のときにコンパイルが止まる。
     pub const fn new(num: i64, den: i64) -> Ratio {
+        assert!(den > 0, "分母は 0 より大きくする");
         Ratio { num, den }
     }
 

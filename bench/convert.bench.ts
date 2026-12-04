@@ -9,7 +9,10 @@ import { join } from 'node:path';
 import { expect, test } from '../e2e/fixtures.ts';
 
 const TARGET_MS = 1000;
-const pdfs = readdirSync(join(import.meta.dirname, '..', 'fixtures', 'pdf')).filter((f) => f.endsWith('.pdf'));
+const pdfs = readdirSync(join(import.meta.dirname, '..', 'fixtures', 'pdf'))
+  .filter((f) => f.endsWith('.pdf'))
+  .sort();
+if (pdfs.length === 0) throw new Error('fixtures/pdf/ に PDF がありません。npm run fixtures で作ってください。');
 
 for (const pdf of pdfs) {
   test(`${pdf} の変換が、取得を終えてから 1 秒以内に終わる`, async ({ page, viewerUrl }, testInfo) => {
