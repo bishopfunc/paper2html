@@ -68,7 +68,8 @@ pub(crate) fn build(
     display: bool,
     body: Coord,
 ) -> Result<Tree, MathError> {
-    if span.glyphs.len() > limits::MAX_MATH_GLYPHS {
+    // Rule も字形と同じく組み立ての手間を増やすので、合わせて上限で数える（設計書 6 章「上限」）。
+    if span.glyphs.len().saturating_add(span.rules.len()) > limits::MAX_MATH_GLYPHS {
         return Err(MathError::TooManyGlyphs);
     }
     let glyphs: Vec<G<'_>> = span

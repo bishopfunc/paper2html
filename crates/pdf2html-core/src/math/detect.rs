@@ -220,9 +220,12 @@ fn footnote_marks(glyphs: &[G<'_>], baseline: Coord, body: Coord) -> Vec<bool> {
 }
 
 /// 行の中で対になる閉じ括弧の位置。
+/// 対の括弧を探す範囲の上限（字形の数）。細工した長い行で、括弧ごとに行の終わりまで探さないため。
+const PAREN_SEARCH: usize = 64;
+
 fn matching_close(glyphs: &[G<'_>], open: usize) -> Option<usize> {
     let mut depth = 0usize;
-    for (k, g) in glyphs.iter().enumerate().skip(open) {
+    for (k, g) in glyphs.iter().enumerate().skip(open).take(PAREN_SEARCH) {
         if is_open(g) {
             depth += 1;
         } else if is_close(g) {
@@ -397,8 +400,14 @@ fn operator_runs(glyphs: &[G<'_>]) -> Vec<(usize, usize)> {
 fn expand(glyphs: &[G<'_>], math: &mut [bool], footnote: &[bool], body: Coord) {
     let n = glyphs.len();
     let near = thresholds::MATH_EXPAND_GAP.of(body);
-    let runs = operator_runs(glyphs);
-    let run_of = |k: usize| runs.iter().copied().find(|&(s, e)| s <= k && k < e);
+    // 位置ごとの、演算子の名前の続きの範囲（細工した長い行でも 1 回の走査で引けるように、先に表にする）。
+    let mut run_at: Vec<Option<(usize, usize)>> = vec![None; n];
+    for (rs, re) in operator_runs(glyphs) {
+        for slot in run_at.iter_mut().take(re).skip(rs) {
+            *slot = Some((rs, re));
+        }
+    }
+    let run_of = |k: usize| run_at.get(k).copied().flatten();
     let expandable = |k: usize| {
         glyphs.get(k).is_some_and(|g| {
             !footnote.get(k).copied().unwrap_or(false)
@@ -406,42 +415,43 @@ fn expand(glyphs: &[G<'_>], math: &mut [bool], footnote: &[bool], body: Coord) {
         })
     };
     let mut added = vec![false; n];
-    let mut changed = true;
-    while changed {
-        changed = false;
-        for k in 0..n {
-            if !math[k] {
-                continue;
+    // 左から右へ 1 回、右から左へ 1 回たどれば、数式の字形から外へ向かう続きはすべて入る。
+    // 変わらなくなるまで繰り返す書き方にしないのは、細工した長い行で、字形の数の 2 乗の時間がかかるため。
+    let mut k = 0;
+    while k + 1 < n {
+        let j = k + 1;
+        if math[k]
+            && !math[j]
+            && expandable(j)
+            && let (Some(a), Some(b)) = (glyphs.get(k), glyphs.get(j))
+            && gap(a, b) <= near
+        {
+            let (s, e) = run_of(j).unwrap_or((j, j + 1));
+            for m in s..e {
+                math[m] = true;
+                added[m] = true;
             }
-            // 右へ。
-            let j = k + 1;
-            if j < n
-                && !math[j]
-                && expandable(j)
-                && let (Some(a), Some(b)) = (glyphs.get(k), glyphs.get(j))
-                && gap(a, b) <= near
-            {
-                let (s, e) = run_of(j).unwrap_or((j, j + 1));
-                for m in s..e {
-                    math[m] = true;
-                    added[m] = true;
-                }
-                changed = true;
+            k = e.saturating_sub(1).max(j);
+            continue;
+        }
+        k += 1;
+    }
+    let mut k = n;
+    while k > 1 {
+        k -= 1;
+        let j = k - 1;
+        if math[k]
+            && !math[j]
+            && expandable(j)
+            && let (Some(a), Some(b)) = (glyphs.get(j), glyphs.get(k))
+            && gap(a, b) <= near
+        {
+            let (s, e) = run_of(j).unwrap_or((j, j + 1));
+            for m in s..e {
+                math[m] = true;
+                added[m] = true;
             }
-            // 左へ。
-            if k >= 1
-                && !math[k - 1]
-                && expandable(k - 1)
-                && let (Some(a), Some(b)) = (glyphs.get(k - 1), glyphs.get(k))
-                && gap(a, b) <= near
-            {
-                let (s, e) = run_of(k - 1).unwrap_or((k - 1, k));
-                for m in s..e {
-                    math[m] = true;
-                    added[m] = true;
-                }
-                changed = true;
-            }
+            k = s + 1;
         }
     }
     // 広げて入れた括弧のうち、対になる括弧が同じ数式にないものを、端から外す。
@@ -481,6 +491,7 @@ fn balanced_open(glyphs: &[G<'_>], open: usize, end: usize) -> bool {
 fn balanced_close(glyphs: &[G<'_>], start: usize, close: usize) -> bool {
     let mut depth = 0usize;
     let mut k = close + 1;
+    let start = start.max((close + 1).saturating_sub(PAREN_SEARCH));
     while k > start {
         k -= 1;
         if let Some(g) = glyphs.get(k) {
