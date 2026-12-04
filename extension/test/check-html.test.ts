@@ -50,6 +50,13 @@ describe('checkHtml（セキュリティ）', () => {
     ).toBeNull();
   });
 
+  it('href を a のほかで、colspan を td と th のほかで使う html を拒む', () => {
+    expect(checkHtml('<p href="#sec-1">a</p>', document)).toBeNull();
+    expect(
+      checkHtml('<table><tbody><tr><td><p colspan="1">a</p></td><td>b</td></tr></tbody></table>', document),
+    ).toBeNull();
+  });
+
   it('コメントを含む html を拒む', () => {
     expect(checkHtml('<p>a</p><!-- x -->', document)).toBeNull();
   });

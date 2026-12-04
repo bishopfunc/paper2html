@@ -45,35 +45,43 @@ export class ExtractClient {
         globalThis.clearTimeout(h as ReturnType<typeof globalThis.setTimeout>);
       });
     return new Promise<Extracted>((resolve, reject) => {
+      let timer: unknown;
+      let settled = false;
+      const finish = (result: { ok: Extracted } | { error: ExtractError }): void => {
+        if (settled) return;
+        settled = true;
+        if (timer !== undefined) clearTimer(timer);
+        this.worker.removeEventListener('message', onMessage);
+        this.worker.removeEventListener('messageerror', onError);
+        this.worker.removeEventListener('error', onError);
+        if ('ok' in result) resolve(result.ok);
+        else reject(result.error);
+      };
       const onMessage = (event: MessageEvent<unknown>): void => {
         const message = parseWorkerResponse(event.data, new Set());
         if (message === null) return;
         if (message.type === 'extracted') {
-          done();
-          resolve(message.data);
-        } else if (message.type === 'failed' && message.requestId === undefined) {
-          done();
-          reject(new ExtractError(message.kind, message.limitItem, message.limit));
+          finish({ ok: message.data });
+        } else if (message.type === 'failed') {
+          finish({ error: new ExtractError(message.kind, message.limitItem, message.limit) });
         }
       };
       const onError = (): void => {
-        done();
-        reject(new ExtractError('parse'));
-      };
-      const timer = setTimer(() => {
-        done();
-        // 応答を返さなくなった Worker を止める（設計書 6 章：圧縮爆弾や重い path への備え）。
-        this.worker.terminate();
-        reject(new ExtractError('timeout'));
-      }, this.options.timeoutMs ?? EXTRACT_TIMEOUT_MS);
-      const done = (): void => {
-        clearTimer(timer);
-        this.worker.removeEventListener('message', onMessage);
-        this.worker.removeEventListener('error', onError);
+        finish({ error: new ExtractError('parse') });
       };
       this.worker.addEventListener('message', onMessage);
+      this.worker.addEventListener('messageerror', onError);
       this.worker.addEventListener('error', onError);
-      this.worker.postMessage({ type: 'extract', pdf, resources }, [pdf]);
+      timer = setTimer(() => {
+        // 応答を返さなくなった Worker を止める（設計書 6 章：圧縮爆弾や重い path への備え）。
+        this.worker.terminate();
+        finish({ error: new ExtractError('timeout') });
+      }, this.options.timeoutMs ?? EXTRACT_TIMEOUT_MS);
+      try {
+        this.worker.postMessage({ type: 'extract', pdf, resources }, [pdf]);
+      } catch {
+        finish({ error: new ExtractError('parse') });
+      }
     });
   }
 

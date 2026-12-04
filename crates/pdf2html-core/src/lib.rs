@@ -18,10 +18,10 @@
 //! | 5 | [`order::reading_order`] | 同 5、6 | コアの文字の流れ |
 //! | 6 | [`figures::find_figures`]、[`tables::find_tables`] | 同 7、7 章「図の範囲」「表の範囲」 | 図・表・参考文献 |
 //! | 7 | [`figures::remove_region_glyphs`] | 同 7 | 図・表・参考文献 |
-//! | 8 | [`tables::build_table`]（図と表は段落より先に Document に入れる） | 7 章「HTML の表にする条件」 | 図・表・参考文献 |
+//! | 8 | [`tables::build_table`]（図と表は段落より先に Document に入れる。キャプションと表のセルのインライン数式も、ここで 11 の関数で組み立てる） | 7 章「HTML の表にする条件」 | 図・表・参考文献 |
 //! | 9 | [`paragraph::group_blocks`]（中で [`math::find_display`]） | 同 8、9、7 章「別行数式とインライン数式」 | コアの文字の流れ、数式 |
 //! | 10 | [`headings::detect`]、[`headings::front_matter`]、[`headings::assign_ids`] | 7 章「目次と見出し」 | コアの文字の流れ |
-//! | 11 | [`math::find_inline`]、[`math::assemble`]、[`paragraph::inlines`]（段落、表のセル、キャプションごと） | 7 章「数式の TeX 化」、「段組みと読み順の復元」の 10 | 数式、コアの文字の流れ |
+//! | 11 | [`math::find_inline`]、[`math::assemble`]、[`paragraph::inlines`]（段落ごと） | 7 章「数式の TeX 化」、「段組みと読み順の復元」の 10 | 数式、コアの文字の流れ |
 //! | 12 | [`refs::link`] | 7 章「参考文献と相互参照のリンク」 | 図・表・参考文献 |
 //! | 13 | [`html::render_document`]、[`output::build`] | 5 章「変換の出力」「HTML のエスケープと許可するタグ」 | 土台 |
 //!
@@ -242,7 +242,7 @@ pub fn convert(input: &Input) -> Result<ConvertOutput, ConvertError> {
     let body_headings: Vec<(usize, &types::HeadingInfo)> = headings_found
         .iter()
         .enumerate()
-        .filter(|(i, _)| !in_front(*i))
+        .filter(|(i, _)| !in_front(*i) && matches!(drafts.get(*i), Some(DraftBlock::Lines(_))))
         .filter_map(|(i, h)| h.as_ref().map(|h| (i, h)))
         .collect();
     let refs: Vec<&types::HeadingInfo> = body_headings.iter().map(|(_, h)| *h).collect();

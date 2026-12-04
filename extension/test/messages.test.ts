@@ -37,6 +37,17 @@ describe('parseWorkerRequest（セキュリティ）', () => {
     expect(parseWorkerRequest({ type: 'extract', pdf: new ArrayBuffer(8), resources }, ORIGIN)).toBeNull();
   });
 
+  it('資源の URL に認証情報、クエリ文字列、フラグメントがある extract を捨てる', () => {
+    for (const cMapUrl of [
+      'chrome-extension://u:p@abc/pdfjs/cmaps/',
+      `${ORIGIN}/pdfjs/cmaps/?x=/`,
+      `${ORIGIN}/pdfjs/cmaps/#/`,
+    ]) {
+      const resources = { ...RESOURCES, cMapUrl };
+      expect(parseWorkerRequest({ type: 'extract', pdf: new ArrayBuffer(8), resources }, ORIGIN)).toBeNull();
+    }
+  });
+
   it('許可リストにない type を捨てる', () => {
     expect(parseWorkerRequest({ type: 'eval', code: '1' }, ORIGIN)).toBeNull();
     expect(parseWorkerRequest('extract', ORIGIN)).toBeNull();
@@ -83,6 +94,16 @@ describe('parseWorkerResponse（セキュリティ）', () => {
         parseWorkerResponse({ type: 'regionRendered', requestId: 1, kind: 'figure', index: 0, blob }, new Set([1])),
       ).toBeNull();
     }
+  });
+
+  it('render の failed は送った要求の ID を持つときだけ受け取り、ほかの failed は要求の ID を持てない', () => {
+    expect(parseWorkerResponse({ type: 'failed', kind: 'render', requestId: 3 }, new Set([3]))).toEqual({
+      type: 'failed',
+      kind: 'render',
+      requestId: 3,
+    });
+    expect(parseWorkerResponse({ type: 'failed', kind: 'render' }, new Set([3]))).toBeNull();
+    expect(parseWorkerResponse({ type: 'failed', kind: 'parse', requestId: 3 }, new Set([3]))).toBeNull();
   });
 
   it('上限の項目と値のない limit の failed を捨てる', () => {

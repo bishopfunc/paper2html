@@ -29,17 +29,21 @@ export function multiply(m1: Matrix, m2: Matrix): Matrix {
   ];
 }
 
+function isFiniteNumber(v: unknown): v is number {
+  return typeof v === 'number' && Number.isFinite(v);
+}
+
 /** 数の列を Matrix にする。6 つの有限の数でなければ null。 */
 export function asMatrix(v: readonly unknown[]): Matrix | null {
   if (v.length !== 6) return null;
   const [a, b, c, d, e, f] = v;
   if (
-    typeof a !== 'number' ||
-    typeof b !== 'number' ||
-    typeof c !== 'number' ||
-    typeof d !== 'number' ||
-    typeof e !== 'number' ||
-    typeof f !== 'number'
+    !isFiniteNumber(a) ||
+    !isFiniteNumber(b) ||
+    !isFiniteNumber(c) ||
+    !isFiniteNumber(d) ||
+    !isFiniteNumber(e) ||
+    !isFiniteNumber(f)
   ) {
     return null;
   }

@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { addTextItem } from '../src/extract/extract.ts';
 import { classifyFont, fontName, truncateUtf8 } from '../src/extract/fonts.ts';
 import { ExtractBuilder } from '../src/extract/pack.ts';
-import { multiply, toUnits, type Matrix } from '../src/extract/round.ts';
+import { asMatrix, multiply, toUnits, type Matrix } from '../src/extract/round.ts';
 import { splitText } from '../src/extract/text.ts';
 import { FONT_BOLD, FONT_ITALIC, MathClass, PAGE, PAGE_FIELDS } from '../src/shared/layout.ts';
 import { MAX_COORD_ABS } from '../src/shared/limits.ts';
@@ -34,6 +34,16 @@ describe('toUnits', () => {
 describe('multiply', () => {
   it('pdf.js の Util.transform と同じ順に掛ける', () => {
     expect(multiply(VIEWPORT, [10, 0, 0, 10, 72, 700])).toEqual([10, 0, 0, -10, 72, 142]);
+  });
+});
+
+describe('asMatrix', () => {
+  it('6 つの有限の数でなければ null にする', () => {
+    expect(asMatrix([1, 0, 0, 1, 0, 0])).toEqual([1, 0, 0, 1, 0, 0]);
+    expect(asMatrix([Number.POSITIVE_INFINITY, 0, 0, 10, 0, 0])).toBeNull();
+    expect(asMatrix([1, 0, 0, Number.NaN, 0, 0])).toBeNull();
+    expect(asMatrix([1, 0, 0, 1, 0])).toBeNull();
+    expect(asMatrix([1, 0, 0, 1, 0, '0'])).toBeNull();
   });
 });
 
@@ -137,6 +147,16 @@ describe('addTextItem', () => {
     const out = build({ str: 'a', transform: [10, 0, 0, 10, Number.NaN, 700], width: 5, fontId: 0, style: undefined });
     expect(out.glyphs.length).toBe(0);
     expect(out.pages[PAGE.SKIPPED]).toBe(1);
+  });
+
+  it('ディセンダが正か、アセントが負のフォントでは、アセントを 0.75、ディセンダを -0.25 とする', () => {
+    for (const style of [
+      { ascent: 0.8, descent: 0.1 },
+      { ascent: -0.1, descent: -0.5 },
+    ]) {
+      const out = build({ str: 'a', transform: [8, 0, 0, 8, 0, 0], width: 4, fontId: 0, style });
+      expect([out.glyphs[3], out.glyphs[4]]).toEqual([384, 128]);
+    }
   });
 
   it('styles に値がなければ、アセントを 0.75、ディセンダを -0.25 とする', () => {

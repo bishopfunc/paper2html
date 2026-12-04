@@ -99,6 +99,18 @@ describe('fetchPdf（セキュリティ）', () => {
     await expect(fetchPdf(SRC, { fetch: queuedFetch([r]) })).rejects.toMatchObject({ kind: 'downgrade' });
   });
 
+  it('リダイレクトの先が許さないスキームなら invalid-redirect にし、本体を取り消す', async () => {
+    let cancelled = false;
+    const body = new ReadableStream<Uint8Array>({
+      cancel() {
+        cancelled = true;
+      },
+    });
+    const r = response(body, { url: 'ftp://example.com/a.pdf' });
+    await expect(fetchPdf(SRC, { fetch: queuedFetch([r]) })).rejects.toMatchObject({ kind: 'invalid-redirect' });
+    expect(cancelled).toBe(true);
+  });
+
   it('fetch が投げたら network にする', async () => {
     const failing = (() => Promise.reject(new TypeError('Failed to fetch'))) as typeof fetch;
     await expect(fetchPdf(SRC, { fetch: failing })).rejects.toMatchObject({ kind: 'network' });

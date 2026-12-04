@@ -52,7 +52,14 @@ export function addTextItem(builder: ExtractBuilder, item: TextItemInput, viewpo
   }
   let ascent = item.style?.ascent ?? DEFAULT_ASCENT;
   let descent = item.style?.descent ?? DEFAULT_DESCENT;
-  if (!Number.isFinite(ascent) || !Number.isFinite(descent) || ascent - descent <= 0) {
+  // アセントが負か、ディセンダが正のフォントでは、高さか深さが負になって字形がすべて捨てられるので、既定の値にする。
+  if (
+    !Number.isFinite(ascent) ||
+    !Number.isFinite(descent) ||
+    ascent < 0 ||
+    descent > 0 ||
+    ascent - descent <= 0
+  ) {
     ascent = DEFAULT_ASCENT;
     descent = DEFAULT_DESCENT;
   }

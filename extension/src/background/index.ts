@@ -8,7 +8,7 @@ chrome.action.onClicked.addListener((tab) => {
 
 async function openViewer(tab: chrome.tabs.Tab): Promise<void> {
   const fileAccessAllowed =
-    tab.url === undefined ? await chrome.extension.isAllowedFileSchemeAccess() : true;
+    tab.url === undefined || tab.url === '' ? await chrome.extension.isAllowedFileSchemeAccess() : true;
   const url = viewerUrlFor(tab.url, chrome.runtime.getURL('viewer.html'), fileAccessAllowed);
   if (url === null) return;
   const props: chrome.tabs.CreateProperties = { url, index: tab.index + 1 };

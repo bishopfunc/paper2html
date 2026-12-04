@@ -85,30 +85,39 @@ fn rect(data: &[i32], i: usize, fields: usize, base: usize) -> Rect {
 
 /// 区切りの位置を確かめ、`usize` にして返す。
 ///
-/// 文字列の合計のバイト数と、字形と Font の 1 つずつの文字列のバイト数も、上限と比べる。
-/// 大きなバイト列を、コアの検査より先に複製しないため。
+/// 位置の範囲と順と、字形と Font の 1 つずつの文字列のバイト数を、バイト列を UTF-8 として読む前に確かめる。
+/// どの文字列も上限以下で末尾がバイト列の長さと合えば、合計も上限の和以下になるので、
+/// 大きなバイト列を読み通さずに済む。
 fn offsets(raw: &Raw<'_>, n_glyphs: usize, n_fonts: usize) -> Result<Vec<usize>, DecodeError> {
     let expected = n_glyphs
-        .saturating_add(n_fonts)
-        .checked_add(1)
+        .checked_add(n_fonts)
+        .and_then(|n| n.checked_add(1))
         .ok_or(DecodeError::Invalid("offsets"))?;
     if raw.offsets.len() != expected {
         return Err(DecodeError::Invalid("offsets-length"));
     }
-    let max_total = n_glyphs
-        .saturating_mul(limits::MAX_GLYPH_TEXT_BYTES)
-        .saturating_add(n_fonts.saturating_mul(limits::MAX_FONT_NAME_BYTES));
-    if raw.strings.len() > max_total {
-        return Err(DecodeError::Invalid("strings-length"));
-    }
-    let text =
-        core::str::from_utf8(raw.strings).map_err(|_| DecodeError::Invalid("strings-utf8"))?;
     let mut out = Vec::with_capacity(raw.offsets.len());
     let mut prev = 0usize;
     for (i, &o) in raw.offsets.iter().enumerate() {
         let o = non_negative(o, "offsets-range")?;
-        if (i == 0 && o != 0) || o < prev || o > raw.strings.len() || !text.is_char_boundary(o) {
+        if (i == 0 && o != 0) || o < prev || o > raw.strings.len() {
             return Err(DecodeError::Invalid("offsets-order"));
+        }
+        if i > 0 {
+            let len = o - prev;
+            // i 番目の位置は、i - 1 番目の文字列の終わり。
+            if i <= n_glyphs && len > limits::MAX_GLYPH_TEXT_BYTES {
+                return Err(DecodeError::Limit(
+                    LimitItem::GlyphText,
+                    limits::MAX_GLYPH_TEXT_CODEPOINTS as u64,
+                ));
+            }
+            if i > n_glyphs && len > limits::MAX_FONT_NAME_BYTES {
+                return Err(DecodeError::Limit(
+                    LimitItem::FontName,
+                    limits::MAX_FONT_NAME_BYTES as u64,
+                ));
+            }
         }
         prev = o;
         out.push(o);
@@ -116,23 +125,10 @@ fn offsets(raw: &Raw<'_>, n_glyphs: usize, n_fonts: usize) -> Result<Vec<usize>,
     if prev != raw.strings.len() {
         return Err(DecodeError::Invalid("offsets-end"));
     }
-    for (i, pair) in out.windows(2).enumerate() {
-        let len = match pair {
-            [a, b] => b.saturating_sub(*a),
-            _ => 0,
-        };
-        if i < n_glyphs && len > limits::MAX_GLYPH_TEXT_BYTES {
-            return Err(DecodeError::Limit(
-                LimitItem::GlyphText,
-                limits::MAX_GLYPH_TEXT_CODEPOINTS as u64,
-            ));
-        }
-        if i >= n_glyphs && len > limits::MAX_FONT_NAME_BYTES {
-            return Err(DecodeError::Limit(
-                LimitItem::FontName,
-                limits::MAX_FONT_NAME_BYTES as u64,
-            ));
-        }
+    let text =
+        core::str::from_utf8(raw.strings).map_err(|_| DecodeError::Invalid("strings-utf8"))?;
+    if out.iter().any(|&o| !text.is_char_boundary(o)) {
+        return Err(DecodeError::Invalid("offsets-order"));
     }
     Ok(out)
 }
@@ -388,11 +384,24 @@ mod tests {
     }
 
     #[test]
-    fn 文字列の合計が字形と_font_の上限の和を超えたら拒む() {
+    fn 字形が_1_つだけで_33_バイトの文字列でも上限のエラーにする() {
         let mut f = fixture();
-        f.strings = vec![b'a'; 2 * 32 + 128 + 1];
-        f.offsets = vec![0, 1, 2, f.strings.len() as i32];
-        assert_eq!(decode(raw(&f)), Err(DecodeError::Invalid("strings-length")));
+        f.glyphs.truncate(layout::GLYPH_FIELDS);
+        f.pages[page::GLYPH_COUNT] = 1;
+        f.fonts.clear();
+        f.strings = vec![b'a'; 33];
+        f.offsets = vec![0, 33];
+        assert_eq!(
+            decode(raw(&f)),
+            Err(DecodeError::Limit(LimitItem::GlyphText, 8))
+        );
+    }
+
+    #[test]
+    fn 区切りの末尾がバイト列の長さと合わなければ拒む() {
+        let mut f = fixture();
+        f.strings.extend_from_slice(&[b'x'; 10]);
+        assert_eq!(decode(raw(&f)), Err(DecodeError::Invalid("offsets-end")));
     }
 
     #[test]

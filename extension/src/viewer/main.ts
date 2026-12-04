@@ -16,7 +16,7 @@ import type { PdfjsResources } from '../shared/messages.ts';
 import { checkHtml } from './check-html.ts';
 import { errorMessage, type ViewerError } from './errors.ts';
 import { FetchError, fetchPdf } from './fetch-pdf.ts';
-import { renderMath } from './render-math.ts';
+import { COPY_TEX_LABEL, renderMath } from './render-math.ts';
 import { parseSrc } from './src.ts';
 import { ExtractClient, ExtractError } from './worker-client.ts';
 
@@ -137,18 +137,31 @@ function buildToc(output: ConvertOutput): void {
     list.append(item);
   }
   ui.toc.replaceChildren(list);
-  ui.toc.hidden = output.toc.length === 0;
+  ui.toc.hidden = list.childElementCount === 0;
 }
 
+const copyTimers = new WeakMap<HTMLButtonElement, ReturnType<typeof setTimeout>>();
+
 function copyTex(tex: string, button: HTMLButtonElement): void {
-  void navigator.clipboard.writeText(tex).then(() => {
-    // コピーした結果は画面に見えないので、短い間だけ知らせる（設計書 9 章「表示の状態」）。
-    const label = button.textContent;
-    button.textContent = 'コピーしました';
-    setTimeout(() => {
-      button.textContent = label;
-    }, 1500);
-  });
+  navigator.clipboard.writeText(tex).then(
+    () => {
+      // コピーした結果は画面に見えないので、短い間だけ知らせる（設計書 9 章「表示の状態」）。
+      // 続けて押されても元の文言に戻すよう、戻す文言は固定にし、前のタイマーを止める。
+      const previous = copyTimers.get(button);
+      if (previous !== undefined) clearTimeout(previous);
+      button.textContent = 'コピーしました';
+      copyTimers.set(
+        button,
+        setTimeout(() => {
+          button.textContent = COPY_TEX_LABEL;
+        }, 1500),
+      );
+    },
+    () => {
+      // クリップボードに書けなかったことは画面の文言では示さず、コンソールにだけ出す（TeX の中身は出さない）。
+      console.warn('pdf2html: TeX をクリップボードに書けなかった');
+    },
+  );
 }
 
 /** 本文と数式を差し込んだあと、最初の描画が終わるまで待つ（設計書 7 章「ワンクリック変換」の 9）。 */
@@ -162,6 +175,9 @@ function afterFirstPaint(): Promise<void> {
 
 async function run(): Promise<void> {
   const params = new URLSearchParams(location.search);
+  ui.errorOpenDetails.addEventListener('click', () => {
+    void chrome.tabs.create({ url: `chrome://extensions/?id=${chrome.runtime.id}` });
+  });
   if (params.get('reason') === 'file-access') {
     showError({ kind: 'file-access' }, null);
     return;
@@ -178,15 +194,14 @@ async function run(): Promise<void> {
   ui.errorOpenOriginal.addEventListener('click', () => {
     openInNewTab(src);
   });
-  ui.errorOpenDetails.addEventListener('click', () => {
-    void chrome.tabs.create({ url: `chrome://extensions/?id=${chrome.runtime.id}` });
-  });
 
   // PDF の取得と並行して、抽出 Worker の起動とコアの WASM の初期化を始める（設計書 7 章の 8）。
   const client = new ExtractClient({
     createWorker: () => new Worker(new URL('../extract/worker.ts', import.meta.url), { type: 'module' }),
   });
   const wasmReady = init();
+  // 取得か抽出が先に失敗したときに、WASM の初期化の失敗が処理されない拒否として残らないようにする。
+  wasmReady.catch(() => undefined);
   try {
     if (src.protocol === 'file:' && !(await chrome.extension.isAllowedFileSchemeAccess())) {
       throw new ViewerFailure({ kind: 'file-access' });
@@ -215,7 +230,7 @@ async function run(): Promise<void> {
     if (fragment === null) throw new ViewerFailure({ kind: 'wasm' });
 
     setStatus('数式を描画しています');
-    renderMath(fragment, output.math, copyTex);
+    const { failed } = renderMath(fragment, output.math, copyTex);
 
     ui.title.textContent = output.title;
     ui.authors.textContent = output.authors;
@@ -227,7 +242,7 @@ async function run(): Promise<void> {
     performance.measure('pdf2html:convert', { start: 0, end: performance.now() });
     performance.measure('pdf2html:after-fetch', { start: 'pdf2html:fetched', end: performance.now() });
     // 図と画像にする数式の描画は、まだない（設計書 7 章「描き方」で実装する）。描くものがなければ Worker を止める。
-    if (output.figures.length === 0 && output.math.every((m) => m.tex !== null)) client.terminate();
+    if (output.figures.length === 0 && failed.length === 0) client.terminate();
   } catch (e) {
     client.terminate();
     showError(toViewerError(e), src);

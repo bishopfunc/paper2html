@@ -2,7 +2,7 @@
 // 外部のコマンドは、PATH の絶対パスのディレクトリだけから探し、絶対パスで呼ぶ。
 // 作業フォルダに置かれた同じ名前の実行ファイルを先に実行しないため。
 
-import { accessSync, constants, readFileSync } from 'node:fs';
+import { accessSync, constants, readFileSync, statSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
 
 export const repoRoot = join(import.meta.dirname, '..');
@@ -20,7 +20,8 @@ export function which(name: string): string | null {
     const candidate = join(dir, name);
     try {
       accessSync(candidate, constants.X_OK);
-      return candidate;
+      // 同じ名前のディレクトリは実行の権限（検索の権限）を持つので、ファイルに限る。
+      if (statSync(candidate).isFile()) return candidate;
     } catch {
       // 次のディレクトリを探す。
     }

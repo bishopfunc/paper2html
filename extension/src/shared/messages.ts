@@ -139,6 +139,7 @@ function parseResources(v: unknown, origin: string): PdfjsResources | null {
     }
     // chrome-extension: の URL の origin は実行環境によって "null" になるので、スキームとホストから比べる。
     if (`${url.protocol}//${url.host}` !== origin) return null;
+    if (url.username !== '' || url.password !== '' || url.search !== '' || url.hash !== '') return null;
     out[key] = url.href;
   }
   const { cMapUrl, standardFontDataUrl, wasmUrl, workerSrc } = out;
@@ -273,9 +274,12 @@ export function parseWorkerResponse(
       const { kind, requestId, limitItem, limit } = data;
       if (typeof kind !== 'string' || !FAILURE_KINDS.includes(kind)) return null;
       const out: FailedResponse = { type: 'failed', kind: kind as FailureKind };
-      if (requestId !== undefined) {
+      // 描画の失敗だけが要求の ID を持ち、ほかの失敗（extract と open）は持たない。
+      if (kind === 'render') {
         if (!isIndex(requestId) || !pending.has(requestId)) return null;
         out.requestId = requestId;
+      } else if (requestId !== undefined) {
+        return null;
       }
       if (kind === 'limit') {
         if (typeof limitItem !== 'string' || !isIndex(limit)) return null;

@@ -26,8 +26,9 @@ describe('parseSrc（セキュリティ）', () => {
   it('src がないか、空か、長さが上限を超えれば拒む', () => {
     expect(parseSrc(null)).toBeNull();
     expect(parseSrc('')).toBeNull();
-    const long = `https://example.com/${'a'.repeat(MAX_SRC_LENGTH)}`;
-    expect(parseSrc(long)).toBeNull();
+    const base = 'https://example.com/';
+    expect(parseSrc(base + 'a'.repeat(MAX_SRC_LENGTH - base.length))).not.toBeNull();
+    expect(parseSrc(base + 'a'.repeat(MAX_SRC_LENGTH - base.length + 1))).toBeNull();
   });
 
   it('URL として解析できなければ拒む', () => {

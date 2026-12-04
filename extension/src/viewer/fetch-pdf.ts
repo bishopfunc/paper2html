@@ -45,6 +45,35 @@ function concat(chunks: Uint8Array[], total: number): Uint8Array {
   return out;
 }
 
+/** 本体を読む前に分かる失敗。なければ null。 */
+function earlyFailure(src: URL, response: Response, maxBytes: number): FetchError | null {
+  // リダイレクトのあとの URL も src と同じ検査にかけ、https から http に変わったら取得をやめる（提案）。
+  if (response.url !== '') {
+    const final = parseSrc(response.url);
+    if (final === null) return new FetchError('invalid-redirect');
+    if (src.protocol === 'https:' && final.protocol === 'http:') return new FetchError('downgrade');
+  }
+  if (!response.ok) return new FetchError('http', response.status);
+  const length = response.headers.get('Content-Length');
+  if (length !== null && /^\d+$/.test(length) && Number(length) > maxBytes) {
+    return new FetchError('too-large');
+  }
+  return null;
+}
+
+/** chunks の先頭から最大 n バイトだけをつなぐ。 */
+function prefix(chunks: readonly Uint8Array[], n: number): Uint8Array {
+  const out = new Uint8Array(n);
+  let at = 0;
+  for (const c of chunks) {
+    if (at >= n) break;
+    const take = c.subarray(0, n - at);
+    out.set(take, at);
+    at += take.length;
+  }
+  return out.subarray(0, at);
+}
+
 /** src の PDF を取得する。失敗したら FetchError を投げる。 */
 export async function fetchPdf(src: URL, options: FetchPdfOptions): Promise<Uint8Array> {
   const maxBytes = options.maxBytes ?? MAX_PDF_BYTES;
@@ -56,16 +85,11 @@ export async function fetchPdf(src: URL, options: FetchPdfOptions): Promise<Uint
   } catch {
     throw new FetchError('network');
   }
-  // リダイレクトのあとの URL も src と同じ検査にかけ、https から http に変わったら取得をやめる（提案）。
-  if (response.url !== '') {
-    const final = parseSrc(response.url);
-    if (final === null) throw new FetchError('invalid-redirect');
-    if (src.protocol === 'https:' && final.protocol === 'http:') throw new FetchError('downgrade');
-  }
-  if (!response.ok) throw new FetchError('http', response.status);
-  const length = response.headers.get('Content-Length');
-  if (length !== null && /^\d+$/.test(length) && Number(length) > maxBytes) {
-    throw new FetchError('too-large');
+  const early = earlyFailure(src, response, maxBytes);
+  if (early !== null) {
+    // 本体を読まずにやめるときも、受信を続けないように本体を取り消す。
+    await response.body?.cancel().catch(() => undefined);
+    throw early;
   }
   const body = response.body;
   if (body === null) throw new FetchError('not-pdf');
@@ -86,7 +110,7 @@ export async function fetchPdf(src: URL, options: FetchPdfOptions): Promise<Uint
       total += result.value.length;
       if (total > maxBytes) throw new FetchError('too-large');
       if (!headerChecked && total >= PDF_HEADER_SEARCH_BYTES) {
-        if (!hasPdfHeader(concat(chunks, total).subarray(0, PDF_HEADER_SEARCH_BYTES))) {
+        if (!hasPdfHeader(prefix(chunks, PDF_HEADER_SEARCH_BYTES))) {
           throw new FetchError('not-pdf');
         }
         headerChecked = true;

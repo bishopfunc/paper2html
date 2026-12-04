@@ -32,22 +32,6 @@ pub fn front_matter(
     FrontMatter::default()
 }
 
-/// 番号を ID の残りの部分にする。英小文字にし、`.` を `-` にする。英数字と `.` の外の文字を含めば `None`
-/// （`crate::number_id` と同じ決まり）。
-fn number_part(number: &[u8]) -> Option<Vec<u8>> {
-    let mut rest = Vec::with_capacity(number.len());
-    for &b in number {
-        if b == b'.' {
-            rest.push(b'-');
-        } else if b.is_ascii_alphanumeric() {
-            rest.push(b.to_ascii_lowercase());
-        } else {
-            return None;
-        }
-    }
-    Some(rest)
-}
-
 /// 見出しの列に、節の ID を出てきた順に付ける（設計書 7 章「節の ID と目次」）。
 ///
 /// - 番号のある見出しは番号から（`3.2` は `sec-3-2`）、名前の一覧の見出しは名前から（`sec-references`）作る。
@@ -64,8 +48,7 @@ pub fn assign_ids(headings: &[&HeadingInfo]) -> Vec<Id> {
         let from_number = h
             .number
             .as_deref()
-            .and_then(number_part)
-            .and_then(|rest| Id::new(IdKind::Section, &rest));
+            .and_then(|n| crate::number_id(IdKind::Section, n));
         let from_name = || h.name.as_deref().and_then(|n| Id::new(IdKind::Section, n));
         let base = match from_number.or_else(from_name) {
             Some(id) => id,

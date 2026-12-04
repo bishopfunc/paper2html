@@ -16,12 +16,11 @@ test.describe('viewer', () => {
 
   test('変換の時間を performance.measure で記録する', async ({ page, viewerUrl }) => {
     await page.goto(viewerUrl('basic.pdf'));
-    await expect(page.getByTestId('viewer-paragraph').first()).toBeVisible();
 
-    const names = await page.evaluate(() =>
-      performance.getEntriesByType('measure').map((m) => m.name),
-    );
-    expect(names).toEqual(expect.arrayContaining(['pdf2html:convert', 'pdf2html:after-fetch']));
+    // measure は最初の描画を待ってから記録するので、本文が出たあとも記録されるまで待つ。
+    await expect
+      .poll(() => page.evaluate(() => performance.getEntriesByType('measure').map((m) => m.name)))
+      .toEqual(expect.arrayContaining(['pdf2html:convert', 'pdf2html:after-fetch']));
   });
 
   test('src が許さないスキームなら、取得せずにエラーを出し、「元の PDF を開く」を出さない', async ({

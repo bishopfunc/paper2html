@@ -54,13 +54,20 @@ export const test = base.extend<Fixtures, WorkerFixtures>({
     { scope: 'worker' },
   ],
 
-  context: async ({ pdfOrigin }, use) => {
+  // playwright.config.ts の use（ロケール、タイムゾーン、配色、動きを減らす設定、画面の大きさ）を、
+  // 持続的なコンテキストにも渡す（docs/dev/e2e.md「環境をそろえる」）。
+  context: async ({ pdfOrigin, locale, timezoneId, colorScheme, reducedMotion, viewport }, use) => {
     if (!existsSync(join(distDir, 'manifest.json'))) {
       throw new Error('dist/ がありません。npm run e2e（npm run build を含む）で流してください。');
     }
     const context = await chromium.launchPersistentContext('', {
       channel: 'chromium',
       args: [`--disable-extensions-except=${distDir}`, `--load-extension=${distDir}`],
+      ...(locale === undefined ? {} : { locale }),
+      ...(timezoneId === undefined ? {} : { timezoneId }),
+      colorScheme,
+      reducedMotion,
+      viewport,
     });
     const blocked: string[] = [];
     await context.route('**/*', async (route) => {

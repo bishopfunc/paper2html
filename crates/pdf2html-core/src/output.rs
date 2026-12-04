@@ -220,6 +220,37 @@ mod tests {
     use super::*;
 
     #[test]
+    fn 概要の段落も段落の数に数える() {
+        use crate::types::{Block, ExcludedCounts, Inline, Section};
+        let para = || {
+            Block::Paragraph(vec![Inline::Text {
+                text: b"a".to_vec(),
+                bold: false,
+                italic: false,
+            }])
+        };
+        let doc = Document {
+            title: Vec::new(),
+            authors: Vec::new(),
+            abstract_blocks: vec![para()],
+            sections: vec![Section {
+                heading: None,
+                blocks: vec![para(), para()],
+            }],
+            math: Vec::new(),
+            figures: Vec::new(),
+            tables: Vec::new(),
+            references: Vec::new(),
+            glyph_count: 0,
+            excluded: ExcludedCounts::default(),
+        };
+        assert_eq!(
+            build(&doc, Vec::new(), 640).map(|o| o.stats.paragraphs),
+            Ok(3)
+        );
+    }
+
+    #[test]
     fn 負の値は_i32_の下限に収め正の上限にしない() {
         assert_eq!(em1000(i32::MIN, 1), i32::MIN);
         assert_eq!(em1000(-640, 640), -1000);

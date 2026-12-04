@@ -19,6 +19,9 @@ export function katexOptions(display: boolean): katex.KatexOptions {
   };
 }
 
+/** 「TeX をコピー」のボタンの文言（設計書 10 章「用語」）。 */
+export const COPY_TEX_LABEL = 'TeX をコピー';
+
 /** 描いた結果。failed は TeX がないか KaTeX が例外を投げた数式の番号（画像にするもの）。 */
 export interface MathRenderResult {
   failed: number[];
@@ -56,7 +59,7 @@ export function renderMath(
       const button = doc.createElement('button');
       button.type = 'button';
       button.className = 'copy-tex';
-      button.textContent = 'TeX をコピー';
+      button.textContent = COPY_TEX_LABEL;
       button.addEventListener('click', () => {
         onCopy(tex, button);
       });

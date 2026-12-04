@@ -3,6 +3,11 @@
 
 import { ALLOWED_TAGS, isAllowedAttribute } from '../shared/html-allowlist.ts';
 
+/**
+ * 表の列の数の見積もり：行の中のセルの数の最大値。
+ * 表の担当への約束：すべての行に結合したセルがある表では列の数より小さくなり、colspan を拒みうる。
+ * そういう表を HTML の表にするときは、この見積もりを列の数の決め方に合わせて直す。
+ */
 function maxCellsInRow(table: Element): number {
   let max = 0;
   for (const row of table.querySelectorAll('tr')) {
@@ -27,6 +32,8 @@ export function checkHtml(html: string, doc: Document): DocumentFragment | null 
     if (node.namespaceURI !== 'http://www.w3.org/1999/xhtml' || !ALLOWED_TAGS.has(tag)) return null;
     for (const attr of node.attributes) {
       if (!isAllowedAttribute(attr.name, attr.value)) return null;
+      if (attr.name === 'href' && tag !== 'a') return null;
+      if (attr.name === 'colspan' && tag !== 'td' && tag !== 'th') return null;
       if (attr.name === 'colspan') {
         const table = node.closest('table');
         if (table === null || Number(attr.value) > maxCellsInRow(table)) return null;
