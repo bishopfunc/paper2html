@@ -1,0 +1,101 @@
+% 2 段組みの読み順と見出しの確認用（設計書 14 章「読み順と段落」「見出しと目次」）。
+% 全幅の題名、著者、Abstract の見出しと概要、全幅の図のキャプション、twoside で偶数と奇数のページで違うヘッダー、
+% ページ番号、左右の余白が違うページ（段間が中央からずれる）、段とページをまたぐ段落を含む。
+% 段落の先頭は「Paragraph 番号」で始め、テストが最初の 5 語を照合できるようにする。
+% コアの単体テスト（crates/pdf2html-core/tests/fixtures.rs）が、抽出した fixtures/extracted/twocol.json を使う。
+% ページを小さくするのは、抽出した JSON を小さく保つため。ヘッダーを偶数と奇数のページでそれぞれ 2 ページ以上に出すため、5 ページ以上にする。
+\pdftrailerid{pdf2html-twocol}
+\documentclass[10pt,twocolumn,twoside]{article}
+\usepackage[paperwidth=480pt,paperheight=400pt,top=40pt,bottom=44pt,inner=30pt,outer=42pt,
+  headheight=10pt,headsep=18pt,footskip=30pt,columnsep=18pt]{geometry}
+\usepackage{fancyhdr}
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[LE]{\small Even Page Header}
+\fancyhead[RO]{\small Odd Page Header}
+\fancyfoot[C]{\thepage}
+\renewcommand{\headrulewidth}{0pt}
+\newcounter{para}
+\newcommand{\para}{\stepcounter{para}Paragraph \arabic{para} begins here}
+\newcommand{\filler}{and continues in the same column until the column ends.
+Readers of a two column paper finish the left column before they move to the right column,
+and a converter must keep that order even when the baselines of both columns are aligned.
+Words such as self-supervised keep their hyphen when they appear in the middle of a line.}
+\begin{document}
+\twocolumn[
+  \begin{center}
+    {\LARGE\bfseries Reading Order in Two Columns\par}
+    \vspace{8pt}
+    {\large Alice Example \qquad Bob Example\par}
+    \vspace{8pt}
+    {\bfseries Abstract\par}
+  \end{center}
+  {\small This fixture checks the reading order of a two column paper. The title, the authors and
+  the abstract span the whole width of the page, while the body text is set in two columns.
+  The headers differ on even and odd pages and must not appear in the body.\par}
+  \vspace{12pt}
+]
+\thispagestyle{plain}
+
+\section{Introduction}
+\para{} \filler
+
+\para{} \filler
+
+\para{} \filler
+
+\section{Related Work}
+\para{} \filler
+
+\para{} \filler
+
+\subsection{Layout Analysis}
+\para{} \filler
+
+\para{} \filler
+
+\begin{figure*}[t]
+  \centering
+  \fbox{\parbox{0.8\textwidth}{\centering Placeholder drawing for the wide figure}}
+  \caption{A wide figure whose caption spans both columns of the page.}
+\end{figure*}
+
+\subsection{Text Extraction}
+\para{} \filler
+
+\para{} \filler
+
+\section{Method}
+\para{} \filler
+
+\para{} \filler
+
+\para{} \filler
+
+\subsection{Columns}
+\para{} \filler
+
+\para{} \filler
+
+\subsection{Headers}
+\para{} \filler
+
+\para{} \filler
+
+\section{Experiments}
+\para{} \filler
+
+\para{} \filler
+
+\para{} \filler
+
+\para{} \filler
+
+\section{Conclusion}
+\para{} \filler
+
+\para{} \filler
+
+\para{} \filler
+
+\end{document}

@@ -509,8 +509,8 @@ pub struct HeadingInfo {
 /// ここに入れたブロックは、[`crate::headings::detect`] の結果によらず、本文の節にも見出しにも出さない。
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct FrontMatter {
-    /// 題名のブロック。
-    pub title: Option<usize>,
+    /// 題名のブロック（上から順）。題名の行が字下げなどで 2 つ以上のブロックに分かれることがあるため、列にする。
+    pub title: Vec<usize>,
     /// 著者のブロック。
     pub authors: Vec<usize>,
     /// 概要の見出し（`Abstract`）のブロック。本文にも概要にも出さない（概要の節の見出しは viewer が出さない）。

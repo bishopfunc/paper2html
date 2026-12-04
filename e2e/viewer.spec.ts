@@ -7,8 +7,9 @@ test.describe('viewer', () => {
   test('テスト用 PDF の URL で開くと、本文の語が段落に表示される', async ({ page, viewerUrl }) => {
     await page.goto(viewerUrl('basic.pdf'));
 
+    // 概要も段落なので、最初の段落ではなく、本文の語を含む段落を探す。
     const paragraphs = page.getByTestId('viewer-paragraph');
-    await expect(paragraphs.first()).toContainText('quick brown fox');
+    await expect(paragraphs.filter({ hasText: 'quick brown fox' })).toHaveCount(1);
     await expect(page.getByTestId('viewer-status')).toBeHidden();
     await expect(page.getByTestId('viewer-error')).toBeHidden();
     await expect(page.getByRole('button', { name: '元の PDF', exact: true })).toBeVisible();
