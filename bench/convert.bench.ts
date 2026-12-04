@@ -7,10 +7,13 @@
 
 import type { CDPSession, Page } from '@playwright/test';
 import { expect, fixturePdfNames, test } from '../e2e/fixtures.ts';
-import { TARGET_MS, median, readEnv } from './options.ts';
+import { TARGET_MS, benchTitle, median, readEnv } from './options.ts';
 
 const { runs: RUNS, pdfs: localPdfs } = readEnv(process.env);
-const targets = [...fixturePdfNames().map((name) => ({ name, label: name })), ...localPdfs];
+const targets = [...fixturePdfNames().map((name) => ({ name, label: name })), ...localPdfs].map((t) => ({
+  name: t.name,
+  title: benchTitle(t),
+}));
 if (targets.length === 0) throw new Error('fixtures/pdf/ に PDF がありません。npm run fixtures で作ってください。');
 
 test.use({ extraPdfs: Object.fromEntries(localPdfs.map((p) => [p.name, p.path])) });
@@ -58,7 +61,7 @@ async function chromiumVersion(cdp: CDPSession): Promise<string> {
 const ms = (v: number): string => `${v.toFixed(1)} ms`;
 
 for (const target of targets) {
-  test(`${target.label} の変換が、取得を終えてから 1 秒以内に終わる（${String(RUNS)} 回の中央値）`, async ({
+  test(`${target.title} の変換が、取得を終えてから 1 秒以内に終わる（${String(RUNS)} 回の中央値）`, async ({
     page,
     viewerUrl,
   }, testInfo) => {
@@ -69,7 +72,9 @@ for (const target of targets) {
       lines.push(line);
       console.log(line);
     };
-    log(`${target.label}（${await chromiumVersion(await page.context().newCDPSession(page))}）`);
+    const cdp = await page.context().newCDPSession(page);
+    log(`${target.title}（${await chromiumVersion(cdp)}）`);
+    await cdp.detach();
 
     const results: Run[] = [];
     for (let i = 0; i < RUNS; i += 1) {
@@ -94,7 +99,7 @@ for (const target of targets) {
     }
     testInfo.annotations.push({ type: 'bench', description: lines.join('\n') });
 
-    expect(center, `${target.label} の取得のあとの時間の中央値が ${String(TARGET_MS)} ms を超えた`).toBeLessThanOrEqual(
+    expect(center, `${target.title} の取得のあとの時間の中央値が ${String(TARGET_MS)} ms を超えた`).toBeLessThanOrEqual(
       TARGET_MS,
     );
   });

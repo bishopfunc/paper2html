@@ -1,10 +1,20 @@
 // npm run bench の引数と、入口から bench へ渡す環境変数の検査（設計書 14 章「速さ」、docs/dev/security.md）。
 
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdtempSync, mkdirSync, rmSync, truncateSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { DEFAULT_RUNS, ENV_PDFS, ENV_RUNS, median, parseArgs, printable, readEnv } from './options.ts';
+import {
+  DEFAULT_RUNS,
+  ENV_PDFS,
+  ENV_RUNS,
+  MAX_PDF_BYTES,
+  benchTitle,
+  median,
+  parseArgs,
+  printable,
+  readEnv,
+} from './options.ts';
 
 let dir: string;
 
@@ -44,6 +54,26 @@ describe('parseArgs', () => {
     expect(() => parseArgs(['--runs'], dir)).toThrow('--runs の後ろに回数を渡してください');
   });
 
+  it('--runs は 1 と 50 を受け付ける', () => {
+    expect(parseArgs(['--runs', '1'], dir).runs).toBe(1);
+    expect(parseArgs(['--runs', '50'], dir).runs).toBe(50);
+  });
+
+  it('PDF は 20 個まで受け付け、21 個目からは拒む', () => {
+    expect(parseArgs(Array<string>(20).fill('paper.pdf'), dir).pdfs).toHaveLength(20);
+    expect(() => parseArgs(Array<string>(21).fill('paper.pdf'), dir)).toThrow('PDF は 20 個までにしてください');
+  });
+
+  it('100 MB ちょうどの PDF は受け付け、それを超える PDF は拒む', () => {
+    // 中身は先頭だけ書き、残りは truncate で伸ばす（穴のあるファイルなので速く作れる）。
+    writeFileSync(join(dir, 'limit.pdf'), '%PDF-1.5\n');
+    truncateSync(join(dir, 'limit.pdf'), MAX_PDF_BYTES);
+    writeFileSync(join(dir, 'big.pdf'), '%PDF-1.5\n');
+    truncateSync(join(dir, 'big.pdf'), MAX_PDF_BYTES + 1);
+    expect(parseArgs(['limit.pdf'], dir).pdfs).toHaveLength(1);
+    expect(() => parseArgs(['big.pdf'], dir)).toThrow(/^PDF が上限の 100 MB を超えています/);
+  });
+
   it('知らないオプションを拒む', () => {
     expect(() => parseArgs(['--grep', 'x'], dir)).toThrow('知らないオプションです: --grep');
   });
@@ -53,6 +83,13 @@ describe('parseArgs', () => {
     expect(() => parseArgs(['folder.pdf'], dir)).toThrow(/^PDF のパスがファイルではありません/);
     expect(() => parseArgs(['notes.pdf'], dir)).toThrow(/^PDF ではありません/);
     expect(() => parseArgs(['too-late.pdf'], dir)).toThrow(/^PDF ではありません/);
+  });
+
+  it('読む権限のないファイルを、パスを printable にした文言で拒む', () => {
+    const name = 'locked\u202E.pdf';
+    writeFileSync(join(dir, name), '%PDF-1.5\n');
+    chmodSync(join(dir, name), 0o000);
+    expect(() => parseArgs([name], dir)).toThrow(`PDF を読めません: ${join(dir, 'locked?.pdf')}`);
   });
 });
 
@@ -80,9 +117,24 @@ describe('readEnv', () => {
     expect(() => readEnv({ [ENV_PDFS]: JSON.stringify(notPdf) })).toThrow(/^PDF ではありません/);
   });
 
-  it('配列でない値を拒む', () => {
-    expect(() => readEnv({ [ENV_PDFS]: '{}' })).toThrow(`${ENV_PDFS} の形が違います`);
-    expect(() => readEnv({ [ENV_PDFS]: '[1]' })).toThrow(`${ENV_PDFS} の形が違います`);
+  it('配列でない値と、JSON として読めない値を拒む', () => {
+    for (const text of ['{}', '[1]', '[', 'null']) {
+      expect(() => readEnv({ [ENV_PDFS]: text }), text).toThrow(`${ENV_PDFS} の形が違います`);
+    }
+  });
+
+  it('同じ name が 2 つある値を拒む', () => {
+    const pdfs = [
+      { name: 'local-1.pdf', label: 'a.pdf', path: join(dir, 'paper.pdf') },
+      { name: 'local-1.pdf', label: 'b.pdf', path: join(dir, 'late.pdf') },
+    ];
+    expect(() => readEnv({ [ENV_PDFS]: JSON.stringify(pdfs) })).toThrow(
+      `${ENV_PDFS} の name が重なっています: local-1.pdf`,
+    );
+  });
+
+  it('回数が 1〜50 の整数でなければ拒む', () => {
+    expect(() => readEnv({ [ENV_RUNS]: '0' })).toThrow(/--runs には 1〜50 の整数/);
   });
 });
 
@@ -95,6 +147,22 @@ describe('printable（セキュリティ）', () => {
     const name = 'x\u202Efdp.pdf';
     writeFileSync(join(dir, name), '%PDF-1.5\n');
     expect(parseArgs([name], dir).pdfs[0]?.label).toBe('x?fdp.pdf');
+  });
+});
+
+describe('benchTitle', () => {
+  it('fixtures/pdf/ の PDF はファイル名、手元の PDF はファイル名に配るパスを添えた名前にする', () => {
+    expect(benchTitle({ name: 'paper.pdf', label: 'paper.pdf' })).toBe('paper.pdf');
+    expect(benchTitle({ name: 'local-1.pdf', label: 'paper.pdf' })).toBe('paper.pdf（local-1.pdf）');
+  });
+
+  it('別のディレクトリにある同じファイル名の PDF を 2 つ渡しても、名前が重ならない', () => {
+    mkdirSync(join(dir, 'a'));
+    mkdirSync(join(dir, 'b'));
+    writeFileSync(join(dir, 'a', 'paper.pdf'), '%PDF-1.5\n');
+    writeFileSync(join(dir, 'b', 'paper.pdf'), '%PDF-1.5\n');
+    const titles = parseArgs(['a/paper.pdf', 'b/paper.pdf'], dir).pdfs.map(benchTitle);
+    expect(titles).toEqual(['paper.pdf（local-1.pdf）', 'paper.pdf（local-2.pdf）']);
   });
 });
 

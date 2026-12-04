@@ -45,11 +45,10 @@ export function printable(text: string): string {
 }
 
 function parseRuns(text: string): number {
-  if (!/^\d+$/.test(text))
+  const runs = /^\d+$/.test(text) ? Number(text) : Number.NaN;
+  if (!(runs >= 1 && runs <= MAX_RUNS)) {
     throw new Error(`--runs には 1〜${String(MAX_RUNS)} の整数を渡してください: ${printable(text)}`);
-  const runs = Number(text);
-  if (runs < 1 || runs > MAX_RUNS)
-    throw new Error(`--runs には 1〜${String(MAX_RUNS)} の整数を渡してください: ${printable(text)}`);
+  }
   return runs;
 }
 
@@ -64,12 +63,17 @@ function checkPdfFile(path: string): void {
   if (!stat.isFile()) throw new Error(`PDF のパスがファイルではありません: ${printable(path)}`);
   if (stat.size > MAX_PDF_BYTES) throw new Error(`PDF が上限の 100 MB を超えています: ${printable(path)}`);
   const head = Buffer.alloc(1024);
-  const fd = openSync(path, 'r');
   let read: number;
   try {
-    read = readSync(fd, head, 0, head.length, 0);
-  } finally {
-    closeSync(fd);
+    const fd = openSync(path, 'r');
+    try {
+      read = readSync(fd, head, 0, head.length, 0);
+    } finally {
+      closeSync(fd);
+    }
+  } catch {
+    // Node の例外の文言は生のパスを含むので、printable を通した文言で投げ直す。
+    throw new Error(`PDF を読めません: ${printable(path)}`);
   }
   if (!head.subarray(0, read).toString('latin1').includes('%PDF-')) {
     throw new Error(`PDF ではありません（先頭の 1024 バイトに %PDF- がない）: ${printable(path)}`);
@@ -110,12 +114,21 @@ export function readEnv(env: NodeJS.ProcessEnv): BenchOptions {
   const runs = runsText === undefined ? DEFAULT_RUNS : parseRuns(runsText);
   const pdfsText = env[ENV_PDFS];
   if (pdfsText === undefined || pdfsText === '') return { runs, pdfs: [] };
-  const parsed: unknown = JSON.parse(pdfsText);
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(pdfsText);
+  } catch {
+    throw new Error(`${ENV_PDFS} の形が違います`);
+  }
   if (!Array.isArray(parsed) || parsed.length > MAX_LOCAL_PDFS) throw new Error(`${ENV_PDFS} の形が違います`);
+  const names = new Set<string>();
   const pdfs = parsed.map((item: unknown): LocalPdf => {
     if (typeof item !== 'object' || item === null) throw new Error(`${ENV_PDFS} の形が違います`);
     const { name, label, path } = item as Record<string, unknown>;
     if (typeof name !== 'string' || !LOCAL_NAME.test(name)) throw new Error(`${ENV_PDFS} の name が違います`);
+    // 同じ name が 2 つあると、ローカルの HTTP サーバーの表で後ろが前を上書きし、別の PDF を 2 回測ってしまう。
+    if (names.has(name)) throw new Error(`${ENV_PDFS} の name が重なっています: ${name}`);
+    names.add(name);
     if (typeof label !== 'string' || typeof path !== 'string' || !isAbsolute(path)) {
       throw new Error(`${ENV_PDFS} の label か path が違います`);
     }
@@ -123,6 +136,15 @@ export function readEnv(env: NodeJS.ProcessEnv): BenchOptions {
     return { name, label: printable(label), path };
   });
   return { runs, pdfs };
+}
+
+/**
+ * bench のテストの名前に使う、PDF の名前。
+ * 手元の PDF は、ファイル名が fixtures/pdf/ の PDF や別の手元の PDF と同じでも重ならないよう、配るパスを添える。
+ * Playwright は同じ名前のテストがあると、流す前に失敗するため。
+ */
+export function benchTitle(pdf: { name: string; label: string }): string {
+  return pdf.name === pdf.label ? pdf.name : `${pdf.label}（${pdf.name}）`;
 }
 
 /** 中央値。値の数が偶数なら、中央の 2 つの平均にする。 */
