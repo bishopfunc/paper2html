@@ -191,17 +191,19 @@ describe('RegionRenderer', () => {
     expect(s.requests).toHaveLength(1);
   });
 
-  it('dispose で作った blob の URL をすべて解放し、あとから届いた画像は入れない', async () => {
+  it('dispose で作った blob の URL をすべて解放し、あとから届いた画像は入れず、onIdle も呼ばない', async () => {
     const s = setup();
     s.renderer.start();
-    const [figure, table] = s.targets;
-    if (figure === undefined || table === undefined) throw new Error('対象がない');
-    s.observer().enter(figure.frame, table.frame);
+    const [figure, table, math] = s.targets;
+    if (figure === undefined || table === undefined || math === undefined) throw new Error('対象がない');
+    s.observer().enter(figure.frame, table.frame, math.frame);
     s.requests[0]?.resolve(webp());
     await flush();
     s.renderer.dispose();
     expect(s.revoked).toEqual(s.created);
+    // 残りの要求がすべて終わり、描いていない対象がなくなっても onIdle を呼ばない。
     s.requests[1]?.resolve(webp());
+    s.requests[2]?.reject(new Error('x'));
     await flush();
     expect(table.frame.querySelector('img')).toBeNull();
     expect(s.created).toHaveLength(1);

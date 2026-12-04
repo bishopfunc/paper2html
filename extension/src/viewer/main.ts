@@ -175,7 +175,9 @@ function startRegions(targets: RegionTarget[], client: ExtractClient): RegionRen
     renderer.dispose();
     client.release();
   });
-  renderer.start();
+  // 抽出のあと、ここまでの待ちの間に開き直しが失敗していたら、onUnavailable は renderer がないので届いていない。
+  if (client.isUnavailable()) renderer.failAll();
+  else renderer.start();
   return renderer;
 }
 

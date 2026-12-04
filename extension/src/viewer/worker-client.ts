@@ -150,6 +150,11 @@ export class ExtractClient {
     });
   }
 
+  /** 開き直しに失敗したか、release したあとで、どの図ももう描けないか。 */
+  isUnavailable(): boolean {
+    return this.openFailed || this.released;
+  }
+
   /** Worker を止め、PDF の元を手放す（描いていない図と画像にする数式がなくなったとき、タブを閉じるとき）。 */
   release(): void {
     if (this.released) return;

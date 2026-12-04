@@ -318,7 +318,9 @@ describe('ExtractClient の renderRegion', () => {
     clock.fire();
     const waiting = client.renderRegion({ ...REGION, index: 1 });
     const queued = client.renderRegion({ ...REGION, index: 2 });
+    expect(client.isUnavailable()).toBe(false);
     workers[1]?.reply({ type: 'failed', kind: 'parse' });
+    expect(client.isUnavailable()).toBe(true);
     await expect(waiting).rejects.toMatchObject({ kind: 'unavailable' });
     await expect(queued).rejects.toMatchObject({ kind: 'unavailable' });
     await expect(client.renderRegion({ ...REGION, index: 3 })).rejects.toMatchObject({ kind: 'unavailable' });
@@ -370,8 +372,10 @@ describe('ExtractClient の renderRegion', () => {
     await extracting;
     const first = client.renderRegion(REGION);
     clock.fire();
-    await expect(first).rejects.toBeInstanceOf(RenderError);
+    await expect(first).rejects.toMatchObject({ kind: 'unavailable' });
+    expect(workers[1]?.terminated).toBe(true);
     expect(unavailable).toBe(1);
+    expect(client.isUnavailable()).toBe(true);
     await expect(client.renderRegion(REGION)).rejects.toMatchObject({ kind: 'unavailable' });
   });
 
