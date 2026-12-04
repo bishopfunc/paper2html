@@ -1,0 +1,92 @@
+# 審査に添える説明（下書き）
+
+Chrome Web Store の管理画面の「プライバシーへの取り組み」の各欄に書く文の下書き（設計書 16 章 Phase 5 の（2）〜（4）、ADR-0001、ADR-0003）。
+審査をする人が読むので、欄に書く文は英語にする（仮の決定、2026-12-04）。
+各欄の下に、その文の根拠を日本語で書く。
+
+管理画面の欄は、Chrome の Privacy practices の文書（2026-12-04 に読んだ）によると、単一の目的、権限の理由、リモートのコード、データの扱い、プライバシーポリシーの URL の 5 つで、下の節がそれぞれに対応する。
+文書には、データの種類の選択肢の正確な表示と、表明の項目の文言は載っていなかった。
+申請のときに管理画面の実物で確かめ、この文書の該当の箇所を直す。
+
+## 単一の目的（Single purpose description）
+
+```text
+pdf2html converts the PDF paper open in the current tab into a readable HTML page and shows it in a new tab. The conversion runs entirely inside the browser.
+```
+
+根拠：設計書 1 章「目的」、ADR-0003「決定」の起点。
+変換のほかの機能（目次、数式の TeX のコピー、図と表）は、変換した論文を読むための部分で、別の目的にあたらない。
+
+## 権限の理由（Permission justification）
+
+### activeTab
+
+```text
+When the user clicks the toolbar icon, the extension reads the URL of that tab and fetches the PDF from it so that it can be converted. activeTab limits this access to the tab the user clicked, at the time of the click. The extension requests no host permissions at install time.
+```
+
+根拠：ADR-0003「権限の第一候補」、設計書 12 章「manifest の権限」。
+
+### optional_host_permissions（設計書 15 章 U2 で使うと決めたときだけ）
+
+U2 で `activeTab` だけでは PDF を取得できないと分かり、`optional_host_permissions` を使うと決めたら、次の 3 つを英語で書く。
+
+- `activeTab` だけでは足りない理由（U2 で確かめた事実）。
+- 許可を求めるのは、利用者がアイコンを押したタブのオリジンだけであること。
+- 取得のあとに `chrome.permissions.remove` で取り消すか、残すか（残すなら、拡張の詳細で取り消せること）。
+
+## リモートのコード（Remote code）
+
+「No, I am not using remote code」を選ぶ。
+添える説明が要るときは、次の文を書く。
+
+```text
+All JavaScript and WebAssembly (pdf.js, the conversion core, KaTeX) is bundled in the extension package. 'wasm-unsafe-eval' in the extension pages' CSP is required only to instantiate the bundled WebAssembly modules; no code is downloaded at runtime.
+```
+
+根拠：ADR-0003「同梱」、設計書 12 章「manifest の権限」の `content_security_policy.extension_pages` の行。
+Manifest V3 では、拡張の外から取得したコードを実行できない（Chrome の remote-hosted-code の文書、2026-12-04 に読んだ）。
+
+## データの扱い（Data usage）
+
+### 扱うデータの種類
+
+申告する種類と、その理由は次のとおり。
+種類の名前は Chrome の User Data FAQ（2026-12-04 に読んだ）の例の語で、管理画面の選択肢の表示とは違いうる。
+
+| 種類 | 申告 | 理由 |
+|---|---|---|
+| Website content and resources | する | PDF の中身を読んで変換する。端末の中だけで扱い、送らなくても申告が要る（User Data FAQ の Q3） |
+| Web browsing activity | する | アイコンを押したタブの URL を読む。読むのは押したタブの 1 つの URL だけだが、FAQ はこの種類に、ブラウザがやり取りする URL を含めている |
+| Personally identifiable information、Financial and payment information、Health information、Authentication information、Form data、Personal communications、User-generated content | しない | 扱わない |
+
+Web browsing activity は、Limited Use の決まりで、利用者に目立つ形で示した機能のためのほかは集めて使うことを禁じられている（Chrome の Limited Use の文書、2026-12-04 に読んだ）。
+pdf2html はタブの URL を、アイコンを押したときに PDF を取得するためにだけ使い、集めて蓄えないので、申告して説明する方を選ぶ。
+申告しないで済むかは一次資料から言い切れず、申告しなかったときに審査で問われるおそれの方が大きいため。
+
+### 表明（Certifications）
+
+管理画面の表明の項目に、すべて当てはまると答える。
+pdf2html が Limited Use の決まりに合う理由は次のとおり。
+
+- 扱うデータは、単一の目的（変換して表示する）にだけ使う。
+- データを第三者に移さず、売らず、広告と与信に使わない（ADR-0001「外部サービス」「計測」）。
+- 人がデータを読むことはない（作者のサーバーがない）。
+- データを保存しない（設計書 8 章、15 章 U15）。
+
+## プライバシーポリシーの URL
+
+[privacy-policy.ja.md](privacy-policy.ja.md) と [privacy-policy.en.md](privacy-policy.en.md) の「公開する文」を公開の HTTPS の URL に置き、その URL を書く。
+置き場所は申請のときに決める。
+
+## 審査をする人に試してもらう手順
+
+審査の欄に試す手順を書くときは、次の文を使う。
+公開の論文の PDF の URL を、申請の前に 1 つ選んで `<URL>` を置き換える。
+選ぶ論文は、その日に Chrome で変換できることを確かめておく。
+
+```text
+1. Open <URL> in a tab. Chrome shows the PDF in its built-in viewer.
+2. Click the pdf2html icon in the toolbar.
+3. A new tab opens with the paper converted into HTML.
+```
