@@ -6,7 +6,7 @@
 // 文字の位置の進め方は PDF の決まり（tx = ((w0 − Tj/1000) × Tfs + Tc + Tw) × Th）で、
 // pdf.js の canvas.js の showText と同じ式にする。
 
-import { MAX_RAW_PATHS_PER_PAGE, MAX_SAVE_DEPTH } from '../shared/limits.ts';
+import { MAX_COORD_ABS, MAX_RAW_PATHS_PER_PAGE, MAX_SAVE_DEPTH } from '../shared/limits.ts';
 import { OP } from './ops.ts';
 import { LimitError, type ExtractBuilder, type GlyphUnits } from './pack.ts';
 import { classifyPath, type PageSize } from './paths.ts';
@@ -16,6 +16,8 @@ import { glyphTextKind, truncateGlyphText } from './text.ts';
 /** 水平とみなす、行列の回転の成分の許容（文字の大きさに対する比）。 */
 const HORIZONTAL_TOLERANCE = 1e-3;
 const IDENTITY: Matrix = [1, 0, 0, 1, 0, 0];
+/** Int32Array に入る最大の整数。 */
+const INT32_MAX = 2 ** 31 - 1;
 
 /** 字形の位置と大きさを求めるのに要る、フォントの情報。 */
 export interface FontInfo {
@@ -95,6 +97,11 @@ function num(v: unknown, fallback = 0): number {
   return typeof v === 'number' && Number.isFinite(v) ? v : fallback;
 }
 
+/** 線幅。PDF の線幅は 0 以上なので、負か有限でない値なら今の線幅のままにする。 */
+function lineWidth(v: unknown, current: number): number {
+  return typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : current;
+}
+
 function list(v: unknown): readonly unknown[] {
   return Array.isArray(v) ? v : [];
 }
@@ -110,8 +117,9 @@ function isWhite(v: unknown): boolean {
   return false;
 }
 
+/** 正の整数で、Int32Array に入るもの（2^31 − 1 以下）。外れれば null。 */
 function positiveInt(v: unknown): number | null {
-  return typeof v === 'number' && Number.isSafeInteger(v) && v > 0 ? v : null;
+  return typeof v === 'number' && Number.isInteger(v) && v > 0 && v <= INT32_MAX ? v : null;
 }
 
 function field(o: unknown, key: string): unknown {
@@ -176,6 +184,11 @@ export function interpretPage(builder: ExtractBuilder, page: PageOperators): Uni
       if (pending !== null) builder.addGlyph(pending);
       pending = null;
     };
+    // Glyph にしない字形を挟んだら、直前の Glyph を確定させる。挟んだ後の結合文字を、離れた字形に足さないため。
+    const skip = (): void => {
+      flush();
+      builder.skip();
+    };
     for (const g of glyphs) {
       if (typeof g === 'number') {
         // TJ の数は、1000 分の 1 em の単位で左へ戻す量。
@@ -186,21 +199,25 @@ export function interpretPage(builder: ExtractBuilder, page: PageOperators): Uni
       const unicode = field(g, 'unicode');
       const isSpace = field(g, 'isSpace') === true;
       if (font === null || typeof width !== 'number' || !Number.isFinite(width) || typeof unicode !== 'string') {
-        builder.skip();
+        skip();
         continue;
       }
       if (font.vertical) {
         // 縦書きは水平でない文字として扱う。
-        if (glyphTextKind(unicode) !== 'space') builder.skip();
+        if (glyphTextKind(unicode) === 'space') flush();
+        else skip();
         continue;
       }
       const spacing = (isSpace ? s.wordSpacing : 0) + s.charSpacing;
       const glyphMatrix: Matrix = [fs * th, 0, 0, fs, s.x + adv, s.y + s.rise];
       adv += (width * font.widthScale * fs + spacing) * th;
       const kind = glyphTextKind(unicode);
-      if (kind === 'space') continue;
+      if (kind === 'space') {
+        flush();
+        continue;
+      }
       if (kind === 'empty') {
-        builder.skip();
+        skip();
         continue;
       }
       const [a, b, c, d, e, f] = multiply(m, glyphMatrix);
@@ -213,7 +230,7 @@ export function interpretPage(builder: ExtractBuilder, page: PageOperators): Uni
         Math.abs(b) <= HORIZONTAL_TOLERANCE * size &&
         Math.abs(c) <= HORIZONTAL_TOLERANCE * size;
       if (!horizontal) {
-        builder.skip();
+        skip();
         continue;
       }
       const x = toUnits(e);
@@ -235,14 +252,14 @@ export function interpretPage(builder: ExtractBuilder, page: PageOperators): Uni
         h + depth <= 0 ||
         sz <= 0
       ) {
-        builder.skip();
+        skip();
         continue;
       }
       const current: GlyphUnits | null = pending;
       if (kind === 'combining' && current !== null) {
-        // 結合文字は直前の字形の text に足し、幅はその字形の右端まで広げる。
+        // 結合文字は直前の字形の text に足し、幅はその字形の右端まで広げる（2^24 を上限にする。round.ts の rectUnits と同じ理由）。
         current.text = truncateGlyphText(current.text + unicode);
-        current.w = Math.max(current.x + current.w, x + w) - current.x;
+        current.w = Math.min(MAX_COORD_ABS, Math.max(current.x + current.w, x + w) - current.x);
         continue;
       }
       flush();
@@ -279,12 +296,12 @@ export function interpretPage(builder: ExtractBuilder, page: PageOperators): Uni
         pop();
         break;
       case OP.setLineWidth:
-        s.lineWidth = num(args[0], s.lineWidth);
+        s.lineWidth = lineWidth(args[0], s.lineWidth);
         break;
       case OP.setGState:
         for (const entry of args[0] === undefined ? [] : list(args[0])) {
           const [key, value] = list(entry);
-          if (key === 'LW') s.lineWidth = num(value, s.lineWidth);
+          if (key === 'LW') s.lineWidth = lineWidth(value, s.lineWidth);
           if (key === 'Font') {
             const [name, size] = list(value);
             setFont(name, size);
@@ -375,7 +392,9 @@ export function interpretPage(builder: ExtractBuilder, page: PageOperators): Uni
         const dims = typeof objId === 'string' ? (page.imageSizes.get(objId) ?? page.imageSize(objId)) : null;
         if (dims === null || !isNumberList(positions)) break;
         for (let k = 0; k + 1 < positions.length; k += 2) {
-          const local: Matrix = [num(sx), 0, 0, num(sy), num(positions[k]), num(positions[k + 1])];
+          // 値が有限でない位置と倍率の画像は捨てる（5 章「座標の決まり」）。
+          const local = asMatrix([sx, 0, 0, sy, positions[k], positions[k + 1]]);
+          if (local === null) continue;
           addImage(multiply(page.viewport, multiply(s.ctm, local)), dims[0], dims[1]);
         }
         break;

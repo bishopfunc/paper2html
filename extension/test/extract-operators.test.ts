@@ -117,6 +117,22 @@ describe('interpretPage（字形の位置）', () => {
     expect(glyph(out, 1).slice(0, 2)).toEqual([4608, 116 * 64]);
   });
 
+  it('TL の行送りと T* で次の行に移り、Td で行の始まりから動かす', () => {
+    const { out } = run([
+      BT,
+      font(10),
+      tm(1, 0, 0, 1, 72, 700),
+      [OP.setLeading, [14]],
+      [OP.nextLine, []],
+      show(g('A', 500)),
+      [OP.moveText, [10, -6]],
+      show(g('B', 500)),
+    ]);
+    // T* で y = 700 − 14 = 686 pt（下向きの座標で 106 pt）。Td は行の始まり（x 72 pt）から (10, −6) 動かす。
+    expect(glyph(out, 0).slice(0, 2)).toEqual([4608, 106 * 64]);
+    expect(glyph(out, 1).slice(0, 2)).toEqual([82 * 64, 112 * 64]);
+  });
+
   it('save と restore で、CTM とフォントサイズを戻す', () => {
     const { out } = run([
       font(10),
@@ -140,6 +156,21 @@ describe('interpretPage（字形の位置）', () => {
     const { out, texts } = run([BT, font(10), tm(1, 0, 0, 1, 72, 700), show(g('e', 500), g('́', 0), g('x', 500))]);
     expect(texts).toEqual(['é', 'x']);
     expect(glyph(out, 0)[2]).toBe(320);
+  });
+
+  it('空白か Glyph にしない字形をはさんだ結合文字は、前の字形に足さず、それだけで 1 つの字形にする', () => {
+    const afterSpace = run([BT, font(10), tm(1, 0, 0, 1, 72, 700), show(g('e', 500), g(' ', 250, true), g('\u0301', 300))]);
+    expect(afterSpace.texts).toEqual(['e', '\u0301']);
+    expect(glyph(afterSpace.out, 0)[2]).toBe(320);
+    const afterEmpty = run([BT, font(10), tm(1, 0, 0, 1, 72, 700), show(g('e', 500), g('', 250), g('\u0301', 300))]);
+    expect(afterEmpty.texts).toEqual(['e', '\u0301']);
+  });
+
+  it('結合文字で広げた字形の幅は 2^24 で頭打ちにする', () => {
+    // 結合文字の前に TJ で 2^25 pt / 64 ぶん右へ進め、右端を遠くに置く。
+    const { out, texts } = run([BT, font(10), tm(1, 0, 0, 1, -200000, 700), show(g('e', 500), -1e8, g('\u0301', 500))]);
+    expect(texts).toEqual(['e\u0301']);
+    expect(glyph(out, 0)[2]).toBe(2 ** 24);
   });
 
   it('showText の先頭の結合文字は、それだけで 1 つの字形にする', () => {
@@ -229,6 +260,16 @@ describe('interpretPage（線と面）', () => {
     expect(out.rules[RULE_FIELDS + 3]).toBe(64);
   });
 
+  it('負か有限でない線幅は無視する', () => {
+    const { out } = run([
+      [OP.setLineWidth, [2]],
+      [OP.setLineWidth, [-3]],
+      [OP.setGState, [[['LW', Number.NaN]]]],
+      path(OP.stroke, DRAW.moveTo, 100, 200, DRAW.lineTo, 300, 200),
+    ]);
+    expect(out.rules[3]).toBe(128);
+  });
+
   it('Form XObject の行列で写し、Form XObject の後で CTM を戻す', () => {
     const { out } = run([
       [OP.paintFormXObjectBegin, [[2, 0, 0, 2, 0, 0], [0, 0, 100, 100]]],
@@ -300,10 +341,11 @@ describe('interpretPage（画像）', () => {
     expect(Array.from(out.images)).toEqual([0, 0, 772 * 64, 1280, 1280, 2, 3, 1, 0, 772 * 64, 1280, 1280, 4, 5]);
   });
 
-  it('画素数が正の整数でない画像は ImageRef にしない', () => {
+  it('画素数が正の整数でないか、Int32Array に入らない画像は ImageRef にしない', () => {
     const { out } = run([
       [OP.paintImageXObject, ['img_1', 0, 10]],
       [OP.paintImageXObject, ['img_2', 1.5, 10]],
+      [OP.paintImageXObject, ['img_3', 2 ** 31, 10]],
       [OP.paintInlineImageXObject, [{ width: 2 }]],
     ]);
     expect(out.images.length).toBe(0);
@@ -321,6 +363,16 @@ describe('interpretPage（画像）', () => {
     expect(out.images.length).toBe(3 * IMAGE_FIELDS);
     expect(Array.from(out.images.subarray(IMAGE_FIELDS))).toEqual([1, 0, 782 * 64, 640, 640, 8, 6, 2, 1280, 782 * 64, 640, 640, 8, 6]);
     expect(sizes.get('img_1')).toEqual([8, 6]);
+  });
+
+  it('paintImageXObjectRepeat の位置か倍率が有限でない画像は ImageRef にしない', () => {
+    const { out } = run([
+      [OP.paintImageXObject, ['img_1', 8, 6]],
+      [OP.paintImageXObjectRepeat, ['img_1', 10, Number.NaN, [0, 0]]],
+      [OP.paintImageXObjectRepeat, ['img_1', 10, 10, [Number.POSITIVE_INFINITY, 0, 20, 0]]],
+    ]);
+    // 最初の paintImageXObject と、2 つ目の Repeat の 2 番目の位置だけが残る。
+    expect(Array.from(out.images.subarray(IMAGE_FIELDS))).toEqual([1, 1280, 782 * 64, 640, 640, 8, 6]);
   });
 
   it('paintImageXObjectRepeat の画像の画素数を引けなければ ImageRef にしない', () => {

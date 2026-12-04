@@ -253,6 +253,8 @@ export function classifyPath(op: number, data: ArrayLike<number>, st: PathState,
         continue;
       }
     }
+    // 白か透明で塗るだけの面は、見えないので Rule にも PathBox にもしない。
+    if (!strokes && !st.fillVisible) continue;
     if (fills) {
       const rule = fillRule(sub, st);
       if (rule !== null) {
@@ -260,8 +262,6 @@ export function classifyPath(op: number, data: ArrayLike<number>, st: PathState,
         continue;
       }
     }
-    // 白か透明で塗るだけの面は、見えないので除く。
-    if (!strokes && !st.fillVisible) continue;
     const [x0, y0, x1, y1] = bounds(sub, st.t);
     // ページや段の背景の矩形は、まとめたときにページ全体を 1 つの PathBox にしてしまうので除く。
     const cw = Math.max(0, Math.min(x1, page.width) - Math.max(x0, 0));

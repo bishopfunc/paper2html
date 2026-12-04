@@ -80,7 +80,7 @@ async function render(request: RenderRegionRequest): Promise<void> {
     return;
   }
   try {
-    if (request.page >= doc.numPages) throw new Error('ページの番号が範囲外');
+    if (request.page < 0 || request.page >= doc.numPages) throw new Error('ページの番号が範囲外');
     const page = await doc.getPage(request.page + 1);
     // pdf.js の型は描画先を HTMLCanvasElement としているが、Worker の中では OffscreenCanvas に描く（15 章 U11）。
     const blob = await renderRegion(page, request.rect, request.width, request.height);

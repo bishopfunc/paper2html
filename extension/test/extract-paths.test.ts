@@ -113,6 +113,14 @@ describe('classifyPath（PathBox）', () => {
     expect(r.boxes.length).toBe(1);
   });
 
+  it('白か透明で塗るだけの細長い矩形は Rule にも PathBox にもせず、線も引くなら Rule にする', () => {
+    const thin = [M, 100, 300, L, 300, 300, L, 300, 300.5, L, 100, 300.5];
+    const white = classifyPath(OP.fill, thin, { ...ST, fillVisible: false }, PAGE);
+    expect(white).toEqual({ rules: [], boxes: [] });
+    const stroked = classifyPath(OP.fillStroke, thin, { ...ST, fillVisible: false }, PAGE);
+    expect(stroked.rules.length).toBe(1);
+  });
+
   it('白で塗るだけの面は PathBox にしない', () => {
     const r = classifyPath(OP.fill, [M, 50, 50, L, 150, 50, L, 150, 150, L, 50, 150], { ...ST, fillVisible: false }, PAGE);
     expect(r.boxes).toEqual([]);

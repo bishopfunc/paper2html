@@ -32,9 +32,10 @@ describe('renderGeometry', () => {
     });
   });
 
-  it('幅か高さが 0 の範囲では null を返す', () => {
+  it('幅か高さが 0 の範囲と、位置が有限でない範囲では null を返す', () => {
     expect(renderGeometry({ x: 0, y: 0, w: 0, h: 64 }, 10, 10)).toBeNull();
     expect(renderGeometry({ x: 0, y: 0, w: 64, h: 64 }, 0, 10)).toBeNull();
+    expect(renderGeometry({ x: Number.NaN, y: 0, w: 64, h: 64 }, 10, 10)).toBeNull();
   });
 });
 
@@ -183,9 +184,10 @@ describe('renderRegion', () => {
     expect(page.cleaned).toBe(1);
   });
 
-  it('範囲が空なら、描かずに失敗にする', async () => {
+  it('範囲が空なら、描かずに失敗にし、ページの資源を解放する', async () => {
     const page = fakePage('ok');
     await expect(renderRegion(page, { x: 0, y: 0, w: 0, h: 0 }, 10, 10)).rejects.toThrow('描く範囲が空');
     expect(page.calls).toEqual([]);
+    expect(page.cleaned).toBe(1);
   });
 });

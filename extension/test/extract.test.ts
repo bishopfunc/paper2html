@@ -2,13 +2,14 @@
 // 6 章「`extracted` の並べ方」）。
 
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_ASCENT, DEFAULT_DESCENT, fontMetrics } from '../src/extract/extract.ts';
+import { DEFAULT_ASCENT, DEFAULT_DESCENT, extractDocument, fontMetrics, type PageLike } from '../src/extract/extract.ts';
+import { OP } from '../src/extract/ops.ts';
 import { classifyFont, fontName, truncateUtf8 } from '../src/extract/fonts.ts';
 import { ExtractBuilder } from '../src/extract/pack.ts';
 import { asMatrix, multiply, rectUnits, toUnits, type Matrix } from '../src/extract/round.ts';
 import { glyphTextKind, truncateGlyphText } from '../src/extract/text.ts';
 import { FONT_BOLD, FONT_ITALIC, MathClass, PAGE, PAGE_FIELDS } from '../src/shared/layout.ts';
-import { MAX_COORD_ABS } from '../src/shared/limits.ts';
+import { MAX_COORD_ABS, MAX_OPERATORS_PER_PAGE } from '../src/shared/limits.ts';
 
 /** A4 の縦のページ（scale 1）の viewport の行列。 */
 const VIEWPORT: Matrix = [1, 0, 0, -1, 0, 842];
@@ -189,5 +190,49 @@ describe('ExtractBuilder', () => {
     expect(() => {
       b.addImage({ id: 500, x: 0, y: 0, w: 1, h: 1, pixelWidth: 1, pixelHeight: 1 });
     }).toThrow(expect.objectContaining({ item: 'images-per-page', limit: 500 }));
+  });
+});
+
+describe('extractDocument（pdf.js の文書を真似た入力）', () => {
+  /** letter の 1 ページの文書。commonObjs.get が投げるかと、命令の列を選べる。 */
+  function fakeDoc(options: { getThrows: boolean; fnArray: number[]; argsArray: unknown[] }) {
+    let cleaned = 0;
+    const page: PageLike = {
+      getViewport: () => ({ width: 612, height: 792, transform: [1, 0, 0, -1, 0, 792] }),
+      getOperatorList: () => Promise.resolve({ fnArray: options.fnArray, argsArray: options.argsArray }),
+      commonObjs: {
+        has: () => true,
+        get: () => {
+          if (options.getThrows) throw new Error("Requesting object that isn't resolved yet");
+          return { name: 'ABCDEF+CMR10', ascent: 0.75, descent: -0.25, fontMatrix: [0.001, 0, 0, 0.001, 0, 0] };
+        },
+      },
+      objs: { has: () => false, get: () => null },
+      cleanup: () => {
+        cleaned += 1;
+      },
+    };
+    return { doc: { numPages: 1, getPage: () => Promise.resolve(page) }, cleaned: () => cleaned };
+  }
+
+  it('commonObjs からフォントを引くと例外になるときは、名前のないフォントとして字形を取り出す', async () => {
+    const { doc } = fakeDoc({
+      getThrows: true,
+      fnArray: [OP.beginText, OP.setFont, OP.setTextMatrix, OP.showText],
+      argsArray: [null, ['g_d0_f1', 10], [[1, 0, 0, 1, 72, 700]], [[{ unicode: 'a', width: 500, isSpace: false }]]],
+    });
+    const out = await extractDocument(doc);
+    expect(Array.from(out.fonts)).toEqual([0, 0, MathClass.None]);
+    expect(new TextDecoder().decode(out.strings)).toBe('a');
+    expect(out.glyphs.length).toBe(7);
+  });
+
+  it('命令の数が上限を超えたら operators の上限のエラーにし、そのページの資源を解放する', async () => {
+    const n = MAX_OPERATORS_PER_PAGE + 1;
+    const { doc, cleaned } = fakeDoc({ getThrows: false, fnArray: new Array<number>(n).fill(0), argsArray: [] });
+    await expect(extractDocument(doc)).rejects.toThrow(
+      expect.objectContaining({ item: 'operators', limit: MAX_OPERATORS_PER_PAGE }),
+    );
+    expect(cleaned()).toBe(1);
   });
 });

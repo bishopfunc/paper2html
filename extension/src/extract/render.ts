@@ -31,12 +31,14 @@ export function renderGeometry(rect: RectUnits, width: number, height: number): 
   const hPt = rect.h / 64;
   if (!(wPt > 0) || !(hPt > 0) || !(width > 0) || !(height > 0)) return null;
   const scale = Math.min(width / wPt, height / hPt);
-  if (!Number.isFinite(scale) || scale <= 0) return null;
+  const tx = (-scale * rect.x) / 64;
+  const ty = (-scale * rect.y) / 64;
+  if (!Number.isFinite(scale) || scale <= 0 || !Number.isFinite(tx) || !Number.isFinite(ty)) return null;
   return {
     scale,
     canvasWidth: clampPx(wPt * scale),
     canvasHeight: clampPx(hPt * scale),
-    transform: [1, 0, 0, 1, (-scale * rect.x) / 64, (-scale * rect.y) / 64],
+    transform: [1, 0, 0, 1, tx, ty],
   };
 }
 
@@ -78,10 +80,11 @@ export async function renderRegion<V>(
   createCanvas: (w: number, h: number) => OffscreenCanvas = (w, h) => new OffscreenCanvas(w, h),
   timers: Timers = realTimers,
 ): Promise<Blob> {
-  const g = renderGeometry(rect, width, height);
-  if (g === null) throw new Error('描く範囲が空');
-  const canvas = createCanvas(g.canvasWidth, g.canvasHeight);
+  let canvas: OffscreenCanvas | null = null;
   try {
+    const g = renderGeometry(rect, width, height);
+    if (g === null) throw new Error('描く範囲が空');
+    canvas = createCanvas(g.canvasWidth, g.canvasHeight);
     const task = page.render({
       canvas,
       viewport: page.getViewport({ scale: g.scale }),
@@ -100,9 +103,11 @@ export async function renderRegion<V>(
     if (blob.type !== 'image/webp' && blob.type !== 'image/png') throw new Error('画像の形式が想定外');
     return blob;
   } finally {
-    // 描き終えたページの資源を Worker に残さない（設計書 5 章「ページの後始末」）。
+    // 描き終えたページの資源を Worker に残さない（設計書 5 章「ページの後始末」）。描かずに失敗したときも解放する。
     page.cleanup();
-    canvas.width = 0;
-    canvas.height = 0;
+    if (canvas !== null) {
+      canvas.width = 0;
+      canvas.height = 0;
+    }
   }
 }

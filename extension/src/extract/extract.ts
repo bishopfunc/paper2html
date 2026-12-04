@@ -68,18 +68,23 @@ export function fontMetrics(font: unknown): { ascent: number; descent: number } 
   return { ascent, descent };
 }
 
-/** 解決済みの page.objs の画像の画素数。まだ解決されていなければ null（解決を待たない）。 */
-function resolvedImageSize(objs: ObjectsLike, objId: string): readonly [number, number] | null {
+/** objs から id のオブジェクトを引く。ないか、まだ解決されていなければ null（解決を待たず、例外にしない）。 */
+function resolved(objs: ObjectsLike, id: string): unknown {
   try {
-    if (!objs.has(objId)) return null;
-    const img = objs.get(objId);
-    if (typeof img !== 'object' || img === null) return null;
-    const w: unknown = Reflect.get(img, 'width');
-    const h: unknown = Reflect.get(img, 'height');
-    return typeof w === 'number' && typeof h === 'number' ? [w, h] : null;
+    return objs.has(id) ? objs.get(id) : null;
   } catch {
+    // pdf.js の PDFObjects.get は、まだ解決されていないオブジェクトで例外を投げる。
     return null;
   }
+}
+
+/** 解決済みの page.objs の画像の画素数。まだ解決されていなければ null（解決を待たない）。 */
+function resolvedImageSize(objs: ObjectsLike, objId: string): readonly [number, number] | null {
+  const img = resolved(objs, objId);
+  if (typeof img !== 'object' || img === null) return null;
+  const w: unknown = Reflect.get(img, 'width');
+  const h: unknown = Reflect.get(img, 'height');
+  return typeof w === 'number' && typeof h === 'number' ? [w, h] : null;
 }
 
 /** 文書の全ページから受け渡しの型を作る。上限を超えたら LimitError を投げる。 */
@@ -91,54 +96,57 @@ export async function extractDocument(doc: DocumentLike): Promise<Extracted> {
   const imageSizes = new Map<string, readonly [number, number]>();
   for (let p = 1; p <= doc.numPages; p += 1) {
     const page = await doc.getPage(p);
-    const viewport = page.getViewport({ scale: 1 });
-    const width = toUnits(viewport.width);
-    const height = toUnits(viewport.height);
-    const vt = asMatrix(viewport.transform);
-    if (width === null || height === null || width <= 0 || height <= 0 || vt === null) {
-      // 13 章「pdf.js の解析の失敗」。文言に PDF の中身を入れない。
-      throw new Error('ページの大きさが範囲外');
-    }
-    // 注釈は描かない。注釈の見た目（フォームの文字など）は本文ではなく、図を描くときも描かないため（render.ts と同じ）。
-    const ops = await page.getOperatorList({ annotationMode: ANNOTATION_MODE_DISABLE });
-    if (ops.fnArray.length > MAX_OPERATORS_PER_PAGE) {
-      throw new LimitError('operators', MAX_OPERATORS_PER_PAGE);
-    }
-    const font = (loadedName: string): FontInfo => {
-      const known = fonts.get(loadedName);
-      if (known !== undefined) return known;
-      // フォントは getOperatorList の後に commonObjs から引く。引けなければ例外にせず、名前のないフォントにする。
-      const obj: unknown = page.commonObjs.has(loadedName) ? page.commonObjs.get(loadedName) : null;
-      const rawName: unknown = typeof obj === 'object' && obj !== null ? Reflect.get(obj, 'name') : undefined;
-      const name = fontName(typeof rawName === 'string' ? rawName : '');
-      const cls = classifyFont(name);
-      const matrix: unknown = typeof obj === 'object' && obj !== null ? Reflect.get(obj, 'fontMatrix') : undefined;
-      const m0 = Array.isArray(matrix) || ArrayBuffer.isView(matrix) ? (matrix as ArrayLike<unknown>)[0] : undefined;
-      const widthScale = finiteOr(m0, DEFAULT_WIDTH_SCALE);
-      const vertical = typeof obj === 'object' && obj !== null && Reflect.get(obj, 'vertical') === true;
-      const info: FontInfo = {
-        id: builder.addFont(name, cls.flags, cls.mathClass),
-        widthScale: widthScale === 0 ? DEFAULT_WIDTH_SCALE : widthScale,
-        ...fontMetrics(obj),
-        vertical,
+    try {
+      const viewport = page.getViewport({ scale: 1 });
+      const width = toUnits(viewport.width);
+      const height = toUnits(viewport.height);
+      const vt = asMatrix(viewport.transform);
+      if (width === null || height === null || width <= 0 || height <= 0 || vt === null) {
+        // 13 章「pdf.js の解析の失敗」。文言に PDF の中身を入れない。
+        throw new Error('ページの大きさが範囲外');
+      }
+      // 注釈は描かない。注釈の見た目（フォームの文字など）は本文ではなく、図を描くときも描かないため（render.ts と同じ）。
+      const ops = await page.getOperatorList({ annotationMode: ANNOTATION_MODE_DISABLE });
+      if (ops.fnArray.length > MAX_OPERATORS_PER_PAGE) {
+        throw new LimitError('operators', MAX_OPERATORS_PER_PAGE);
+      }
+      const font = (loadedName: string): FontInfo => {
+        const known = fonts.get(loadedName);
+        if (known !== undefined) return known;
+        // フォントは getOperatorList の後に commonObjs から引く。引けなければ例外にせず、名前のないフォントにする。
+        const obj = resolved(page.commonObjs, loadedName);
+        const rawName: unknown = typeof obj === 'object' && obj !== null ? Reflect.get(obj, 'name') : undefined;
+        const name = fontName(typeof rawName === 'string' ? rawName : '');
+        const cls = classifyFont(name);
+        const matrix: unknown = typeof obj === 'object' && obj !== null ? Reflect.get(obj, 'fontMatrix') : undefined;
+        const m0 = Array.isArray(matrix) || ArrayBuffer.isView(matrix) ? (matrix as ArrayLike<unknown>)[0] : undefined;
+        const widthScale = finiteOr(m0, DEFAULT_WIDTH_SCALE);
+        const vertical = typeof obj === 'object' && obj !== null && Reflect.get(obj, 'vertical') === true;
+        const info: FontInfo = {
+          id: builder.addFont(name, cls.flags, cls.mathClass),
+          widthScale: widthScale === 0 ? DEFAULT_WIDTH_SCALE : widthScale,
+          ...fontMetrics(obj),
+          vertical,
+        };
+        fonts.set(loadedName, info);
+        return info;
       };
-      fonts.set(loadedName, info);
-      return info;
-    };
-    builder.beginPage(p - 1, width, height);
-    const raw = interpretPage(builder, {
-      fnArray: ops.fnArray,
-      argsArray: ops.argsArray,
-      viewport: vt,
-      size: { width: viewport.width, height: viewport.height },
-      font,
-      imageSizes,
-      imageSize: (objId) => resolvedImageSize(page.objs, objId),
-    });
-    for (const box of mergeBoxes(raw)) builder.addPath(box);
-    builder.endPage();
-    // 復号した画像などのページの資源を Worker に残さない（設計書 5 章「ページの後始末」）。
-    page.cleanup();
+      builder.beginPage(p - 1, width, height);
+      const raw = interpretPage(builder, {
+        fnArray: ops.fnArray,
+        argsArray: ops.argsArray,
+        viewport: vt,
+        size: { width: viewport.width, height: viewport.height },
+        font,
+        imageSizes,
+        imageSize: (objId) => resolvedImageSize(page.objs, objId),
+      });
+      for (const box of mergeBoxes(raw)) builder.addPath(box);
+      builder.endPage();
+    } finally {
+      // 復号した画像などのページの資源を Worker に残さない（設計書 5 章「ページの後始末」）。途中で上限を超えたときも解放する。
+      page.cleanup();
+    }
   }
   return builder.build();
 }
