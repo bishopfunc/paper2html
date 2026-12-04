@@ -1,0 +1,44 @@
+# PR の件名の形と、feat の PR で機能一覧を更新したかを確かめる（docs/dev/git-workflow.md、docs/features.md）。
+# PR の件名は PR を作った人が自由に書ける。
+# run に式で直接埋め込むとシェルのコマンドとして実行されうるので、env で渡す。
+name: pr
+
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened]
+
+permissions:
+  contents: read
+
+jobs:
+  title:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: '件名が「種類: 何を、どうする」の形になっているか'
+        env:
+          TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          if ! printf '%s\n' "$TITLE" | grep -Eq '^(feat|fix|fix\(security\)|perf|refactor|test|docs|ci|chore): .+'; then
+            echo "::error::PR の件名が「種類: 何を、どうする」の形になっていない（docs/dev/git-workflow.md）: $TITLE"
+            exit 1
+          fi
+
+  features:
+    if: startsWith(github.event.pull_request.title, 'feat:')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: feat の PR で docs/features.md を更新したか
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          if ! git diff --name-only "$BASE_SHA...$HEAD_SHA" | grep -qx 'docs/features.md'; then
+            echo "::error::feat の PR なのに docs/features.md を更新していない。機能一覧に 1 行足すか、既存の行を直す"
+            exit 1
+          fi

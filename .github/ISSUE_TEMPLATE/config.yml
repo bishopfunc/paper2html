@@ -1,0 +1,2 @@
+# テンプレートを使わずに issue を作れないようにする（docs/dev/git-workflow.md「テンプレート」）。
+blank_issues_enabled: false
