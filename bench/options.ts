@@ -33,11 +33,23 @@ export interface BenchOptions {
 /** 配るパスの形。ファイル名から作らないので、ファイル名に何が入っていても URL のパスにならない。 */
 const LOCAL_NAME = /^local-(\d+)\.pdf$/;
 
+/** 制御文字と、文字の向きを変える文字。 */
+const UNPRINTABLE = /[\p{Cc}\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/gu;
+
+/**
+ * 引数から来た文字列を端末に出す前に、制御文字と文字の向きを変える文字を `?` に置き換える（docs/dev/security.md）。
+ * ファイル名に入れた U+202E などで、端末の表示の並びを偽られないため。
+ */
+export function printable(text: string): string {
+  return text.replace(UNPRINTABLE, '?');
+}
+
 function parseRuns(text: string): number {
-  if (!/^\d+$/.test(text)) throw new Error(`--runs には 1〜${String(MAX_RUNS)} の整数を渡してください: ${text}`);
+  if (!/^\d+$/.test(text))
+    throw new Error(`--runs には 1〜${String(MAX_RUNS)} の整数を渡してください: ${printable(text)}`);
   const runs = Number(text);
   if (runs < 1 || runs > MAX_RUNS)
-    throw new Error(`--runs には 1〜${String(MAX_RUNS)} の整数を渡してください: ${text}`);
+    throw new Error(`--runs には 1〜${String(MAX_RUNS)} の整数を渡してください: ${printable(text)}`);
   return runs;
 }
 
@@ -47,10 +59,10 @@ function checkPdfFile(path: string): void {
   try {
     stat = statSync(path);
   } catch {
-    throw new Error(`PDF が見つかりません: ${path}`);
+    throw new Error(`PDF が見つかりません: ${printable(path)}`);
   }
-  if (!stat.isFile()) throw new Error(`PDF のパスがファイルではありません: ${path}`);
-  if (stat.size > MAX_PDF_BYTES) throw new Error(`PDF が上限の 100 MB を超えています: ${path}`);
+  if (!stat.isFile()) throw new Error(`PDF のパスがファイルではありません: ${printable(path)}`);
+  if (stat.size > MAX_PDF_BYTES) throw new Error(`PDF が上限の 100 MB を超えています: ${printable(path)}`);
   const head = Buffer.alloc(1024);
   const fd = openSync(path, 'r');
   let read: number;
@@ -60,7 +72,7 @@ function checkPdfFile(path: string): void {
     closeSync(fd);
   }
   if (!head.subarray(0, read).toString('latin1').includes('%PDF-')) {
-    throw new Error(`PDF ではありません（先頭の 1024 バイトに %PDF- がない）: ${path}`);
+    throw new Error(`PDF ではありません（先頭の 1024 バイトに %PDF- がない）: ${printable(path)}`);
   }
 }
 
@@ -79,7 +91,7 @@ export function parseArgs(args: readonly string[], cwd: string): BenchOptions {
       runs = parseRuns(value);
       i += 1;
     } else if (arg.startsWith('-')) {
-      throw new Error(`知らないオプションです: ${arg}`);
+      throw new Error(`知らないオプションです: ${printable(arg)}`);
     } else {
       paths.push(resolve(cwd, arg));
     }
@@ -87,7 +99,7 @@ export function parseArgs(args: readonly string[], cwd: string): BenchOptions {
   if (paths.length > MAX_LOCAL_PDFS) throw new Error(`PDF は ${String(MAX_LOCAL_PDFS)} 個までにしてください`);
   const pdfs = paths.map((path, i) => {
     checkPdfFile(path);
-    return { name: `local-${String(i + 1)}.pdf`, label: basename(path), path };
+    return { name: `local-${String(i + 1)}.pdf`, label: printable(basename(path)), path };
   });
   return { runs, pdfs };
 }
@@ -108,7 +120,7 @@ export function readEnv(env: NodeJS.ProcessEnv): BenchOptions {
       throw new Error(`${ENV_PDFS} の label か path が違います`);
     }
     checkPdfFile(path);
-    return { name, label, path };
+    return { name, label: printable(label), path };
   });
   return { runs, pdfs };
 }

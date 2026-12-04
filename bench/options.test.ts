@@ -4,7 +4,7 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { DEFAULT_RUNS, ENV_PDFS, ENV_RUNS, median, parseArgs, readEnv } from './options.ts';
+import { DEFAULT_RUNS, ENV_PDFS, ENV_RUNS, median, parseArgs, printable, readEnv } from './options.ts';
 
 let dir: string;
 
@@ -83,6 +83,18 @@ describe('readEnv', () => {
   it('配列でない値を拒む', () => {
     expect(() => readEnv({ [ENV_PDFS]: '{}' })).toThrow(`${ENV_PDFS} の形が違います`);
     expect(() => readEnv({ [ENV_PDFS]: '[1]' })).toThrow(`${ENV_PDFS} の形が違います`);
+  });
+});
+
+describe('printable（セキュリティ）', () => {
+  it('制御文字と文字の向きを変える文字を ? に置き換え、ほかの文字は残す', () => {
+    expect(printable('a\u202Efdp.exe\u0007\nb\u2066c 論文.pdf')).toBe('a?fdp.exe??b?c 論文.pdf');
+  });
+
+  it('引数で渡した PDF のファイル名に文字の向きを変える文字があれば、出力の名前では ? にする', () => {
+    const name = 'x\u202Efdp.pdf';
+    writeFileSync(join(dir, name), '%PDF-1.5\n');
+    expect(parseArgs([name], dir).pdfs[0]?.label).toBe('x?fdp.pdf');
   });
 });
 
