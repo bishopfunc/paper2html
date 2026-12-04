@@ -54,6 +54,7 @@ cargo test -p pdf2html-core <name>  # Rust のテストを名前で絞って流�
 npm run e2e                  # E2E（npm run build の後に Playwright）
 npm run bench                # fixtures/pdf/ の各 PDF の変換時間を測り、PDF の取得を終えてから 1 秒を超えたら失敗する（設計書 15 章 U16）
 npm run fixtures             # fixtures/tex/ から fixtures/pdf/ を作り直す（pdflatex）
+npm run icons                # extension/public/icons/icon.svg から拡張のアイコンの PNG（16、32、48、128 px）を作り直す（@resvg/resvg-js）
 npm run build                # dist/ に拡張を作る（wasm-pack build、vite build）
 npm run package              # dist/ を Chrome Web Store に上げる zip にする
 ```
