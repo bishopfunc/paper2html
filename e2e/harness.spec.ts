@@ -8,7 +8,8 @@ import { expect, test } from './fixtures.ts';
 function rawGet(origin: string, path: string): Promise<{ status: number; head: string }> {
   const { hostname, port } = new URL(origin);
   return new Promise((resolve, reject) => {
-    const req = httpRequest({ hostname, port, path, method: 'GET' }, (res) => {
+    // agent: false で接続を使い回さない。残った keep-alive の接続が、後始末のサーバーの close を待たせないため。
+    const req = httpRequest({ hostname, port, path, method: 'GET', agent: false }, (res) => {
       const chunks: Buffer[] = [];
       res.on('data', (c: Buffer) => chunks.push(c));
       res.on('end', () => {

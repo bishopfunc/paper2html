@@ -79,6 +79,7 @@ function collectPageErrors(page: Page, errors: string[]): void {
   page.on('console', (m) => {
     if (m.type() === 'error') errors.push(m.text());
   });
+  for (const worker of page.workers()) collectWorkerErrors(worker, errors);
   page.on('worker', (worker) => {
     collectWorkerErrors(worker, errors);
   });
@@ -99,6 +100,8 @@ export const test = base.extend<Fixtures, WorkerFixtures>({
       try {
         await use(origin);
       } finally {
+        // 残った keep-alive の接続を待たずに閉じる。
+        server.closeAllConnections();
         await new Promise<void>((resolve) => server.close(() => resolve()));
       }
     },
@@ -137,29 +140,30 @@ export const test = base.extend<Fixtures, WorkerFixtures>({
       reducedMotion,
       viewport,
     });
-    await context.route('**/*', async (route) => {
-      const url = route.request().url();
-      if (url.startsWith(`${pdfOrigin}/`) || url.startsWith('chrome-extension://')) {
-        await route.continue();
-      } else {
-        // 外への通信は遮断し、テストを失敗させる（ADR-0001、docs/dev/e2e.md「環境をそろえる」）。
-        externalRequests.push(url);
-        await route.abort();
-      }
-    });
-    // 例外とコンソールのエラーは、どのページ（テストの中で新しいタブに開いたものを含む）と Worker のものも集める。
-    context.on('weberror', (e) => pageErrors.push(e.error().message));
-    for (const page of context.pages()) collectPageErrors(page, pageErrors);
-    context.on('page', (page) => {
-      collectPageErrors(page, pageErrors);
-    });
-    for (const worker of context.serviceWorkers()) collectWorkerErrors(worker, pageErrors);
-    context.on('serviceworker', (worker) => {
-      collectWorkerErrors(worker, pageErrors);
-    });
     try {
+      await context.route('**/*', async (route) => {
+        const url = route.request().url();
+        if (url.startsWith(`${pdfOrigin}/`) || url.startsWith('chrome-extension://')) {
+          await route.continue();
+        } else {
+          // 外への通信は遮断し、テストを失敗させる（ADR-0001、docs/dev/e2e.md「環境をそろえる」）。
+          externalRequests.push(url);
+          await route.abort();
+        }
+      });
+      // 例外とコンソールのエラーは、どのページ（テストの中で新しいタブに開いたものを含む）と Worker のものも集める。
+      context.on('weberror', (e) => pageErrors.push(e.error().message));
+      for (const page of context.pages()) collectPageErrors(page, pageErrors);
+      context.on('page', (page) => {
+        collectPageErrors(page, pageErrors);
+      });
+      for (const worker of context.serviceWorkers()) collectWorkerErrors(worker, pageErrors);
+      context.on('serviceworker', (worker) => {
+        collectWorkerErrors(worker, pageErrors);
+      });
       await use(context);
     } finally {
+      // 準備の途中で失敗しても、ブラウザを残さない。
       await context.close();
     }
     // 閉じるまでに起きたもの（ページを閉じるときの例外を含む）を確かめるため、閉じたあとに確かめる。
