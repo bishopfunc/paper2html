@@ -1,0 +1,4 @@
+# Lake が取ってくる依存（Aeneas、Mathlib）とビルドの出力。
+lean/.lake/
+# h5i app check と mutate が残す実行の記録（手元の絶対パスを含む）。
+.h5i/

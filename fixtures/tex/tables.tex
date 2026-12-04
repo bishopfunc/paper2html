@@ -1,0 +1,98 @@
+% 表の範囲と、HTML の表にする条件を確かめる論文（設計書 7 章「表」、14 章「図と画像」）。
+% booktabs の表（データの行が 5 行）、2 段の見出しと \multicolumn と \cmidrule の表、空のセルのある表、
+% 罫線のない表、キャプションを表の下に置いた表、行頭に「Table 1 lists」がある段落を含む。
+% コアの単体テスト（crates/pdf2html-core/src/tables/tests.rs）は、この組み方を写した配置で書く。
+% npm run fixtures で fixtures/pdf/tables.pdf を作り直す。
+\pdftrailerid{pdf2html-tables}
+\documentclass{article}
+\usepackage{booktabs}
+\title{Tables for pdf2html}
+\author{Alice Example}
+\date{}
+\begin{document}
+\maketitle
+
+\section{Results}
+The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog again.
+The quick brown fox jumps over the lazy dog once more, so that this paragraph spans several lines.
+
+\begin{table}[h]
+  \centering
+  \caption{Accuracy and time of each method.}
+  \label{tab:booktabs}
+  \begin{tabular}{lrr}
+    \toprule
+    Method & Acc & Time \\
+    \midrule
+    A & 0.91 & 12 \\
+    B & 0.88 & 15 \\
+    C & 0.93 & 20 \\
+    D & 0.85 & 9 \\
+    E & 0.90 & 11 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+Table~\ref{tab:booktabs} lists five methods, and this line must stay in the body text.
+The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog again.
+
+\begin{table}[h]
+  \centering
+  \caption{A table with a two-level header.}
+  \label{tab:twolevel}
+  \begin{tabular}{lrr}
+    \toprule
+    Model & \multicolumn{2}{c}{Precision and recall} \\
+    \cmidrule(lr){2-3}
+     & P & R \\
+    \midrule
+    a & 0.5 & 0.7 \\
+    b & 0.6 & 0.8 \\
+    c & 0.4 & 0.9 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\begin{table}[h]
+  \centering
+  \caption{A table with empty cells.}
+  \begin{tabular}{lrr}
+    \toprule
+    Name & First & Second \\
+    \midrule
+    a & 1 & 2 \\
+    b &   & 3 \\
+    c & 4 &   \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\begin{table}[h]
+  \centering
+  \caption{A table without rules.}
+  \begin{tabular}{ll}
+    alpha & 1 \\
+    beta & 2 \\
+    gamma & 3 \\
+  \end{tabular}
+\end{table}
+
+The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog again.
+The quick brown fox jumps over the lazy dog once more, so that this paragraph spans several lines.
+
+\begin{table}[h]
+  \centering
+  \begin{tabular}{lr}
+    \toprule
+    Item & Value \\
+    \midrule
+    x & 1 \\
+    y & 2 \\
+    \bottomrule
+  \end{tabular}
+  \caption{A table whose caption is below it.}
+\end{table}
+
+The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog again.
+
+\end{document}

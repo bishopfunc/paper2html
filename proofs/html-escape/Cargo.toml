@@ -1,0 +1,20 @@
+# h5i の Phase 0 の試作。コアの HTML のエスケープを、Aeneas が写せる書き方で書き直した小さなクレート（ADR-0006「Phase 0 の確認」、設計書 15 章 U5）。
+# h5i app extract が Lean 4 に写し、proofs/lean/ の証明がその Lean について述べる。
+# 依存を持たない。Charon と Aeneas は、依存の先も写そうとするため（h5i の `h5i app new` が作るクレートと同じ決まり）。
+[package]
+name = "pdf2html-proof-html"
+description = "h5i の Phase 0 の試作：HTML のエスケープと整数の座標の比較を Lean に写す"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+
+[dev-dependencies]
+# コアの実装と同じ出力になることを proptest で確かめる（証明した関数が、コアの関数の写しであることの裏付け）。
+pdf2html-core = { path = "../../crates/pdf2html-core" }
+proptest = "1.12.0"
+
+[lints]
+workspace = true
