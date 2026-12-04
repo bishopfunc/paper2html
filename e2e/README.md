@@ -19,6 +19,10 @@ npm run e2e   # npm run build のあと playwright test
 | `basic.pdf` を開いて変換を終える | `pdf2html:convert` と `pdf2html:after-fetch` の measure が記録される | | [viewer.spec.ts](viewer.spec.ts) |
 | `reason=file-access` で開き、「拡張の詳細を開く」を押す | 案内の文言を出し、拡張の詳細を新しいタブで開く | | [viewer.spec.ts](viewer.spec.ts) |
 | `src` に `javascript:` を入れて開く | 取得せずにエラーの文言を出し、「元の PDF を開く」を出さない | | [viewer.spec.ts](viewer.spec.ts) |
+| PDF でない応答の URL を `viewer.html?src=` で開く | PDF でないことの文言と「元の PDF を開く」を出し、上部のバーを出さない | | [viewer-states.spec.ts](viewer-states.spec.ts) |
+| `basic.pdf` を開いて「元の PDF」を押す | 元の URL を新しいタブで開く | | [viewer-states.spec.ts](viewer-states.spec.ts) |
+| `basic.pdf` を開いて変換を終える | `pdf2html:fetch` と `pdf2html:after-fetch` の measure を分けて記録する | | [viewer-states.spec.ts](viewer-states.spec.ts) |
+| 375 px の幅で `basic.pdf` を開く | 横にはみ出さずに本文を出す（スクリーンショットを記録に残す） | | [viewer-states.spec.ts](viewer-states.spec.ts) |
 | `paper.pdf`（2 段組みの論文）を開く | エラーにならずに、本文の段落が出る | | [paper.spec.ts](paper.spec.ts) |
 | `paper.pdf` を開く | 上部のバーの題名と著者、タブの題名 | headings | [paper.spec.ts](paper.spec.ts) |
 | `paper.pdf` を開く | 節、小節、参考文献の見出しの文字列と並び | headings | [paper.spec.ts](paper.spec.ts) |
