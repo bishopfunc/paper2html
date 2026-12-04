@@ -14,4 +14,5 @@ npm run e2e   # npm run build のあと playwright test
 |---|---|---|
 | `basic.pdf` を `viewer.html?src=` で開く | 本文の語が段落に出て、状態の行とエラーが消え、「元の PDF」が出る | [viewer.spec.ts](viewer.spec.ts) |
 | `basic.pdf` を開いて変換を終える | `pdf2html:convert` と `pdf2html:after-fetch` の measure が記録される | [viewer.spec.ts](viewer.spec.ts) |
+| `reason=file-access` で開き、「拡張の詳細を開く」を押す | 案内の文言を出し、拡張の詳細を新しいタブで開く | [viewer.spec.ts](viewer.spec.ts) |
 | `src` に `javascript:` を入れて開く | 取得せずにエラーの文言を出し、「元の PDF を開く」を出さない | [viewer.spec.ts](viewer.spec.ts) |

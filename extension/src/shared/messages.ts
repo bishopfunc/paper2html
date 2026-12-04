@@ -139,7 +139,10 @@ function parseResources(v: unknown, origin: string): PdfjsResources | null {
     }
     // chrome-extension: の URL の origin は実行環境によって "null" になるので、スキームとホストから比べる。
     if (`${url.protocol}//${url.host}` !== origin) return null;
-    if (url.username !== '' || url.password !== '' || url.search !== '' || url.hash !== '') return null;
+    // 空のクエリ（末尾の ?）と空のフラグメント（末尾の #）は search と hash が空になるので、href でも確かめる。
+    if (url.username !== '' || url.password !== '' || url.href.includes('?') || url.href.includes('#')) {
+      return null;
+    }
     out[key] = url.href;
   }
   const { cMapUrl, standardFontDataUrl, wasmUrl, workerSrc } = out;

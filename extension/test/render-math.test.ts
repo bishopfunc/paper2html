@@ -69,7 +69,9 @@ describe('renderMath', () => {
 
   it('trust: false なので \\href はリンクにならない', () => {
     const f = fragment(HTML);
-    renderMath(f, [math(0, '\\href{https://example.com}{x}', false), math(1, 'y', true)], () => undefined);
+    const result = renderMath(f, [math(0, '\\href{https://example.com}{x}', false), math(1, 'y', true)], () => undefined);
     expect(f.querySelector('a')).toBeNull();
+    expect(f.querySelector('[data-math="1"] annotation')?.textContent).toBe('y');
+    expect(result.failed).not.toContain(1);
   });
 });

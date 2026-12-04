@@ -23,6 +23,21 @@ test.describe('viewer', () => {
       .toEqual(expect.arrayContaining(['pdf2html:convert', 'pdf2html:after-fetch']));
   });
 
+  test('reason=file-access で開くと案内を出し、「拡張の詳細を開く」で拡張の詳細を新しいタブで開く', async ({
+    page,
+    context,
+    extensionId,
+  }) => {
+    await page.goto(`chrome-extension://${extensionId}/viewer.html?reason=file-access`);
+
+    await expect(page.getByTestId('viewer-error')).toContainText(
+      'PC に保存した PDF を読むには、拡張の詳細で『ファイルの URL へのアクセスを許可』をオンにしてください。',
+    );
+    const opened = context.waitForEvent('page');
+    await page.getByRole('button', { name: '拡張の詳細を開く' }).click();
+    await expect.poll(async () => (await opened).url()).toBe(`chrome://extensions/?id=${extensionId}`);
+  });
+
   test('src が許さないスキームなら、取得せずにエラーを出し、「元の PDF を開く」を出さない', async ({
     page,
     extensionId,

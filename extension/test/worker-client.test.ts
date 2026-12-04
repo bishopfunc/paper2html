@@ -94,11 +94,13 @@ describe('ExtractClient', () => {
     await expect(promise).rejects.toMatchObject({ kind: 'limit', limitItem: 'pages', limit: 500 });
   });
 
-  it('Worker の error イベントでは parse の ExtractError で失敗する', async () => {
-    const { worker, client } = setup();
-    const promise = client.extract(new ArrayBuffer(8), RESOURCES);
-    worker.dispatchEvent(new Event('error'));
-    await expect(promise).rejects.toMatchObject({ kind: 'parse' });
+  it('Worker の error と messageerror のイベントでは parse の ExtractError で失敗する', async () => {
+    for (const type of ['error', 'messageerror']) {
+      const { worker, client } = setup();
+      const promise = client.extract(new ArrayBuffer(8), RESOURCES);
+      worker.dispatchEvent(new Event(type));
+      await expect(promise).rejects.toMatchObject({ kind: 'parse' });
+    }
   });
 
   it('制限時間を過ぎたら Worker を止め、timeout の ExtractError で失敗する', async () => {

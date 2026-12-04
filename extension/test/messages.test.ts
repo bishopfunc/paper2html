@@ -42,6 +42,8 @@ describe('parseWorkerRequest（セキュリティ）', () => {
       'chrome-extension://u:p@abc/pdfjs/cmaps/',
       `${ORIGIN}/pdfjs/cmaps/?x=/`,
       `${ORIGIN}/pdfjs/cmaps/#/`,
+      `${ORIGIN}/pdfjs/cmaps/?`,
+      `${ORIGIN}/pdfjs/cmaps/#`,
     ]) {
       const resources = { ...RESOURCES, cMapUrl };
       expect(parseWorkerRequest({ type: 'extract', pdf: new ArrayBuffer(8), resources }, ORIGIN)).toBeNull();

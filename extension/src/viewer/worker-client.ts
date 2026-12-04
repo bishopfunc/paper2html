@@ -73,6 +73,7 @@ export class ExtractClient {
       this.worker.addEventListener('messageerror', onError);
       this.worker.addEventListener('error', onError);
       timer = setTimer(() => {
+        if (settled) return;
         // 応答を返さなくなった Worker を止める（設計書 6 章：圧縮爆弾や重い path への備え）。
         this.worker.terminate();
         finish({ error: new ExtractError('timeout') });
