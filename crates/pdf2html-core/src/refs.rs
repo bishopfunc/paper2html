@@ -447,6 +447,7 @@ impl LinkCtx {
                 continue;
             }
             if boundary
+                && !self.author_years.is_empty()
                 && s.get(i)
                     .is_some_and(|&b| b.is_ascii_uppercase() || b >= 0x80)
                 && let Some((end, id)) = self.author_year(s, i)
@@ -680,19 +681,34 @@ fn reference_number_ok(number: &[u8]) -> bool {
 }
 
 /// 先頭の姓のバイト数（大文字で始まり、文字、`-`、`'` が続く）。`“` のような記号では止まる。
+/// 1 文字ずつ読むのは、`from_utf8` で残り全体を検査すると、語の始まりごとに呼ぶ
+/// [`LinkCtx::split`] で行の長さの 2 乗の時間がかかるため。
 fn name_len(s: &[u8]) -> usize {
-    let text = match core::str::from_utf8(s) {
-        Ok(t) => t,
-        Err(e) => core::str::from_utf8(s.get(..e.valid_up_to()).unwrap_or(&[])).unwrap_or(""),
-    };
-    let mut chars = text.char_indices();
-    match chars.next() {
-        Some((_, c)) if c.is_uppercase() => {}
+    match next_char(s) {
+        Some((c, _)) if c.is_uppercase() => {}
         _ => return 0,
     }
-    chars
-        .find(|&(_, c)| !(c.is_alphabetic() || c == '-' || c == '\''))
-        .map_or(text.len(), |(i, _)| i)
+    let mut i = 0;
+    while let Some((c, n)) = s.get(i..).and_then(next_char) {
+        if i > 0 && !(c.is_alphabetic() || c == '-' || c == '\'') {
+            break;
+        }
+        i += n;
+    }
+    i
+}
+
+/// 先頭の 1 文字とそのバイト数。UTF-8 として読めなければ `None`。
+fn next_char(s: &[u8]) -> Option<(char, usize)> {
+    let n = match *s.first()? {
+        b if b < 0x80 => 1,
+        b if b >= 0xF0 => 4,
+        b if b >= 0xE0 => 3,
+        b if b >= 0xC0 => 2,
+        _ => return None,
+    };
+    let c = core::str::from_utf8(s.get(..n)?).ok()?.chars().next()?;
+    Some((c, n))
 }
 
 /// 先頭の年の形（`19` か `20` で始まる 4 桁の数字と、続く英小文字 1 字）の長さ。合わなければ 0。

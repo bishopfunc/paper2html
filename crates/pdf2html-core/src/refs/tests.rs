@@ -147,6 +147,42 @@ fn ラベルもぶら下げインデントもなければ段落ごとに_1_つ�
 }
 
 #[test]
+fn 英字のラベルで項目に分け_id_は出てきた順の番号にする() {
+    let mut b = PageBuilder::new(1);
+    let head = b.line(0, 72, 80, 12, "References");
+    let lines = vec![
+        b.line(0, 72, 100, 10, "[Kim18] B. Kim. Deep fluids. 2018."),
+        b.line(0, 72, 116, 10, "[Lee19] J. Lee. Another. 2019."),
+    ];
+    let (input, found) = find(b, "References", vec![lines], head);
+    let rs = found.expect("参考文献");
+    let labels: Vec<&[u8]> = rs.items.iter().map(|i| i.label.as_slice()).collect();
+    assert_eq!(labels, vec![b"[Kim18]".as_slice(), b"[Lee19]"]);
+    let ids: Vec<&[u8]> = rs.items.iter().map(|i| i.id.as_bytes()).collect();
+    assert_eq!(ids, vec![b"bib-1".as_slice(), b"bib-2"]);
+    assert_eq!(texts(&input, &rs.items[1]), vec!["J. Lee. Another. 2019."]);
+}
+
+#[test]
+fn 参考文献は次の見出しの手前までにする() {
+    let mut b = PageBuilder::new(1);
+    let refs_head = b.line(0, 72, 80, 12, "References");
+    let refs = vec![b.line(0, 72, 100, 10, "[1] A. Author. 2018.")];
+    let next_head = b.line(0, 72, 130, 12, "A Appendix");
+    let after = vec![b.line(0, 72, 150, 10, "[2] Not a reference.")];
+    let (input, _) = b.finish();
+    let drafts: Vec<DraftBlock> = [vec![refs_head], refs, vec![next_head], after]
+        .into_iter()
+        .map(|lines| DraftBlock::Lines(LineGroup { page: 0, lines }))
+        .collect();
+    let h1 = heading("References");
+    let h2 = heading("A Appendix");
+    let rs = find_references(&input, &drafts, &[(0, &h1), (2, &h2)]).expect("参考文献");
+    assert_eq!(rs.blocks, vec![1]);
+    assert_eq!(rs.items.len(), 1);
+}
+
+#[test]
 fn 参考文献の見出しがなければ項目を作らない() {
     let mut b = PageBuilder::new(1);
     let head = b.line(0, 72, 80, 12, "Conclusion");
@@ -507,6 +543,52 @@ mod safety {
 
     proptest! {
         #[test]
+        fn どんな行の並びでも_panic_せず項目の_id_は重ならない(
+            lines in prop::collection::vec(
+                (
+                    60i32..200,
+                    prop::collection::vec(
+                        prop::sample::select(vec![
+                            "[", "]", "1", "2", "12.", "[3]", "[Kim18]", " ", "Kim,", "2018.", "é", "参考",
+                            "References", "(", ")",
+                        ]),
+                        1..8,
+                    ),
+                    0usize..3,
+                ),
+                0..20,
+            ),
+        ) {
+            let mut b = PageBuilder::new(1);
+            let head = b.line(0, 72, 40, 12, "References");
+            let mut drafts = vec![DraftBlock::Lines(LineGroup { page: 0, lines: vec![head] })];
+            let mut group: Vec<Line> = Vec::new();
+            for (k, (x, words, cut)) in lines.iter().enumerate() {
+                let text = words.concat();
+                if text.trim().is_empty() {
+                    continue;
+                }
+                group.push(b.line(0, *x, 60 + 12 * k as i32, 10, &text));
+                if *cut == 0 {
+                    drafts.push(DraftBlock::Lines(LineGroup { page: 0, lines: std::mem::take(&mut group) }));
+                }
+            }
+            if !group.is_empty() {
+                drafts.push(DraftBlock::Lines(LineGroup { page: 0, lines: group }));
+            }
+            let (input, _) = b.finish();
+            let h = heading("References");
+            if let Some(rs) = find_references(&input, &drafts, &[(0, &h)]) {
+                let mut ids: Vec<&[u8]> = rs.items.iter().map(|i| i.id.as_bytes()).collect();
+                ids.sort_unstable();
+                let n = ids.len();
+                ids.dedup();
+                prop_assert_eq!(ids.len(), n);
+            }
+        }
+
+
+        #[test]
         fn どんな文字列でも_panic_せずリンク先は文書の中の_id_だけにする(
             words in prop::collection::vec(
                 prop::sample::select(vec![
@@ -550,4 +632,16 @@ fn 空の数字の列は数にしない() {
     assert_eq!(parse_u64(b""), None);
     assert_eq!(parse_u64(b"12"), Some(12));
     assert_eq!(parse_u64(b"1234567890"), None);
+}
+
+#[test]
+fn 姓は大文字で始まる文字と_ハイフンと_アポストロフィの続きにする() {
+    assert_eq!(name_len(b"Kim et al."), 3);
+    assert_eq!(name_len("Müller, 2018".as_bytes()), "Müller".len());
+    assert_eq!(name_len(b"O'Neil-Smith (2019)"), 12);
+    assert_eq!(name_len(b"kim"), 0);
+    assert_eq!(name_len("“Kim".as_bytes()), 0);
+    // UTF-8 として読めないバイトの手前で止める。
+    assert_eq!(name_len(b"Kim\xff"), 3);
+    assert_eq!(name_len(b""), 0);
 }

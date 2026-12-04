@@ -372,14 +372,10 @@ pub(crate) struct Caption {
     pub rect: Rect,
     /// 最後の行のベースライン。キャプションの下はここから探す（字形の深さの中に Rule が来ることがあるため）。
     pub baseline: Coord,
-    /// 段の左端。
-    pub left: Coord,
-    /// 段の右端。
-    pub right: Coord,
-    /// 要素（ImageRef、Rule、PathBox）と足す行の断片を探す横の範囲の左端。
-    /// 読み順の段の左端（全幅の段ならページの左端）と `left` の小さいほう。
+    /// 要素（ImageRef、Rule、PathBox）、足す行の断片、仕切りの行を探す横の範囲の左端。
+    /// 読み順の段の左端（全幅の段ならページの左端）と、段の行の左端の小さいほう。
     pub span_left: Coord,
-    /// 要素を探す横の範囲の右端。読み順の段の右端（全幅の段ならページの右端）と `right` の大きいほう。
+    /// 探す横の範囲の右端。読み順の段の右端（全幅の段ならページの右端）と、段の行の右端の大きいほう。
     pub span_right: Coord,
 }
 
@@ -433,10 +429,13 @@ impl<'a> PageCtx<'a> {
         // 要素を探す横の範囲は、行の端でなく読み順の段の端まで広げる。
         // 図だけのページや全幅の図では段の行が短いキャプションだけになり、行の端で探すと、
         // キャプションより横に広い図の要素（中央の画像、左右 2 枚のパネル）を取りこぼすため。
+        // 段の端が決まっていない（`x_min >= x_max`）ときは、行の端だけを使う。
         let (col_left, col_right) = if column.full_width {
             (0, self.width)
-        } else {
+        } else if column.x_min < column.x_max {
             (column.x_min, column.x_max)
+        } else {
+            (left, right)
         };
         let span_left = left.min(col_left);
         let span_right = right.max(col_right);
@@ -446,7 +445,8 @@ impl<'a> PageCtx<'a> {
         let wide: Vec<bool> = col
             .iter()
             .map(|l| {
-                mode_size(input, l) == Some(self.body_size)
+                width > 0
+                    && mode_size(input, l) == Some(self.body_size)
                     && thresholds::BODY_LINE_WIDTH.ge(i64::from(l.bbox.w), i64::from(width))
             })
             .collect();
@@ -536,8 +536,6 @@ impl<'a> PageCtx<'a> {
                     .last()
                     .and_then(|&m| col.get(m))
                     .map_or(start.baseline, |l| l.baseline),
-                left,
-                right,
                 span_left,
                 span_right,
             });
@@ -550,7 +548,7 @@ impl<'a> PageCtx<'a> {
         self.lines.get(i).map(|l| l.line)
     }
 
-    /// 段の左右の端 `left`〜`right` と横に重なる仕切りの行のうち、`y` より上で最も近い行の縦の中心。
+    /// 横の範囲 `left`〜`right`（キャプションの要素を探す横の範囲）と横に重なる仕切りの行のうち、`y` より上で最も近い行の縦の中心。
     /// なければ `Coord::MIN`。キャプション `skip` の行は数えない。
     /// 中心でなく重なりで決めるのは、2 段組みのページの全幅の行（概要、全幅のキャプション）の中心は段間にあり、
     /// 中心で決めると左右どちらの段の仕切りにもならないため。
@@ -589,12 +587,12 @@ impl<'a> PageCtx<'a> {
         let cap = self.captions.get(ci)?;
         Some(match dir {
             Direction::Above => (
-                self.barrier_above(cap.left, cap.right, cap.rect.y, ci),
+                self.barrier_above(cap.span_left, cap.span_right, cap.rect.y, ci),
                 cap.rect.y,
             ),
             Direction::Below => (
                 cap.baseline,
-                self.barrier_below(cap.left, cap.right, cap.baseline, ci),
+                self.barrier_below(cap.span_left, cap.span_right, cap.baseline, ci),
             ),
         })
     }

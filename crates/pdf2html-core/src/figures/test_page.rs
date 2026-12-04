@@ -141,6 +141,19 @@ impl PageBuilder {
         });
     }
 
+    /// 全幅の帯の段を読み順に足す（段の左右の端は行の端）。
+    pub fn column_full(&mut self, page: usize, lines: Vec<Line>) {
+        let x_min = lines.iter().map(|l| l.bbox.x).min().unwrap_or(0);
+        let x_max = lines.iter().map(|l| l.bbox.right()).max().unwrap_or(0);
+        self.columns.push(ColumnLines {
+            page,
+            full_width: true,
+            x_min,
+            x_max,
+            lines,
+        });
+    }
+
     pub fn rule(&mut self, page: usize, rect: Rect) {
         self.rules[page].push(Rule { rect });
     }

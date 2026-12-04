@@ -114,20 +114,26 @@ fn 列にまたがる見出しのセルは_colspan_にし_cmidrule_は見出し�
     }
     rows.push(body_lines(&mut b, 0, 590, 3));
     b.column(0, join(rows));
-    b.rule(0, rect_pt(237, 488, 137, 1));
+    // pdf.js では罫線の右端は 374 pt だが、PageBuilder の字形の幅（フォントサイズの 0.5 倍）は実際より広く、
+    // `Precision and recall` の末尾が 374 pt を越えるので、罫線の右端を 380 pt まで延ばす。
+    b.rule(0, rect_pt(237, 488, 143, 1));
     b.rule(0, rect_pt(281, 505, 88, 1));
-    b.rule(0, rect_pt(237, 522, 137, 1));
-    b.rule(0, rect_pt(237, 563, 137, 1));
+    b.rule(0, rect_pt(237, 522, 143, 1));
+    b.rule(0, rect_pt(237, 563, 143, 1));
     let (input, order) = b.finish();
     let tables = find_tables(&input, &order, &[], BODY);
     assert_eq!(tables.len(), 1);
-    assert_eq!(tables[0].rect, rect_pt(237, 488, 137, 76));
+    assert_eq!(tables[0].rect, rect_pt(237, 488, 143, 76));
     let content = build_table(&input, &tables[0], BODY);
     let (columns, rows) = cells(&content);
     assert_eq!(columns, 3);
     assert_eq!(rows.len(), 5);
     let spans: Vec<u32> = rows[0].cells.iter().map(|c| c.colspan).collect();
     assert_eq!(spans, vec![1, 2]);
+    assert_eq!(
+        row_texts(&input, &rows[0]),
+        vec!["Model", "Precision and recall"]
+    );
     assert_eq!(row_texts(&input, &rows[1]), vec!["", "P", "R"]);
     assert!(rows[0].header && rows[1].header);
     assert!(!rows[2].header);
@@ -315,4 +321,54 @@ fn 図のすぐ上の表は罫線から範囲を求める() {
     let tables = find_tables(&input, &order, &figures, BODY);
     assert_eq!(tables.len(), 1);
     assert_eq!(tables[0].rect, rect_pt(150, 106, 200, 55));
+}
+
+#[test]
+fn 罫線のない表は先に求めた表の罫線を使わずに行から範囲を求める() {
+    // 表 1 の下に、罫線のない表 2 が続く。表 2 のキャプションの下に罫線はなく、上には表 1 の罫線がある。
+    // 表 1 の罫線で表 2 を作ると表 1 と重なって表 2 を落とすので、表 1 の範囲を避け、行から範囲を求める。
+    let mut b = PageBuilder::new(1);
+    let mut rows: Vec<Vec<Line>> = vec![
+        body_lines(&mut b, 0, 40, 5),
+        vec![b.line(0, 72, 100, 10, "Table 1: Ruled.")],
+    ];
+    rows.push(row(&mut b, 117, &[(160, "Name"), (260, "Value")]));
+    for (y, name) in [(134, "a"), (146, "b")] {
+        rows.push(row(&mut b, y, &[(160, name), (260, "1")]));
+    }
+    rows.push(vec![b.line(0, 72, 180, 10, "Table 2: Plain.")]);
+    for (y, name) in [(195, "x"), (207, "y")] {
+        rows.push(row(&mut b, y, &[(160, name), (260, "2")]));
+    }
+    rows.push(body_lines(&mut b, 0, 240, 5));
+    b.column(0, join(rows));
+    b.rule(0, rect_pt(150, 106, 250, 1));
+    b.rule(0, rect_pt(150, 122, 250, 1));
+    b.rule(0, rect_pt(150, 151, 250, 1));
+    let (input, order) = b.finish();
+    let tables = find_tables(&input, &order, &[], BODY);
+    let numbers: Vec<Option<Vec<u8>>> = tables.iter().map(|t| t.number.clone()).collect();
+    assert_eq!(numbers, vec![Some(b"1".to_vec()), Some(b"2".to_vec())]);
+    assert_eq!(tables[0].rect, rect_pt(150, 106, 250, 46));
+    // 左端は `x` の左端、上端は 195 pt − 10 pt × 0.7、右端は `2` の右端（265 pt）、下端は 207 pt + 10 pt × 0.2。
+    assert_eq!(tables[1].rect, rect_pt(160, 188, 105, 21));
+}
+
+#[test]
+fn 段の行が短いキャプションだけでも読み順の段の端までの罫線で表にする() {
+    // 全幅の表で、キャプションの段の行は左寄せの短いキャプションだけ、表の行は別の段にある。
+    // 罫線の横の中心（400 pt）はキャプションの行の端の外にあるが、読み順の段（72〜523 pt）の中にある。
+    let mut b = PageBuilder::new(1);
+    let cap = vec![b.line(0, 72, 100, 10, "Table 1: T.")];
+    b.column_span(0, cap, 72, 523);
+    let mut table = row(&mut b, 117, &[(310, "Name"), (450, "Value")]);
+    table.extend(row(&mut b, 134, &[(310, "a"), (450, "1")]));
+    b.column_span(0, table, 300, 500);
+    b.rule(0, rect_pt(300, 106, 200, 1));
+    b.rule(0, rect_pt(300, 122, 200, 1));
+    b.rule(0, rect_pt(300, 139, 200, 1));
+    let (input, order) = b.finish();
+    let tables = find_tables(&input, &order, &[], BODY);
+    assert_eq!(tables.len(), 1);
+    assert_eq!(tables[0].rect, rect_pt(300, 106, 200, 34));
 }

@@ -461,6 +461,70 @@ fn 段の行が短いキャプションだけでも読み順の段の端まで�
 }
 
 #[test]
+fn 全幅の段では行の端の外にあるページの中の要素も図にする() {
+    // 全幅の段で、行は中央の短いキャプションだけ、左右のパネルは本文の版面（72〜523 pt）の外まで広がる。
+    let mut b = PageBuilder::new(1);
+    let cap = vec![b.line(0, 270, 400, 10, "Figure 1: Wide.")];
+    b.column_full(0, cap);
+    b.image(0, rect_pt(40, 200, 200, 150), 64, 64);
+    b.image(0, rect_pt(355, 200, 200, 150), 64, 64);
+    let (input, order) = b.finish();
+    let figs = find_figures(&input, &order, BODY);
+    assert_eq!(figs.len(), 1);
+    assert_eq!(figs[0].number.as_deref(), Some(b"1".as_slice()));
+    assert_eq!(figs[0].rect, rect_pt(40, 200, 515, 150));
+}
+
+#[test]
+fn キャプションの行の端と重ならない見出しも探す横の範囲と重なれば仕切りにする() {
+    // 左寄せの見出しは中央の短いキャプションの行と横に重ならないが、探す横の範囲（読み順の段 72〜523 pt）とは重なる。
+    // 見出しの上の画像は、見出しを越えてキャプションにつながない。
+    let mut b = PageBuilder::new(1);
+    let lines = vec![
+        b.line_runs(0, 72, 250, 12, &[("2 Method", BOLD)]),
+        b.line(0, 270, 400, 10, "Figure 1: Short."),
+    ];
+    b.column_span(0, lines, 72, 523);
+    b.image(0, rect_pt(80, 100, 420, 100), 64, 64);
+    let (input, order) = b.finish();
+    let figs = find_figures(&input, &order, BODY);
+    assert_eq!(figs.len(), 1);
+    assert_eq!(figs[0].number, None);
+}
+
+#[test]
+fn 見出しの太字の判定は空白だけの字形を読み飛ばす() {
+    let mut input = Input {
+        pages: vec![crate::types::PageInfo {
+            width: 595 * PT,
+            height: 842 * PT,
+            ..crate::types::PageInfo::default()
+        }],
+        fonts: vec![
+            crate::types::Font::default(),
+            crate::types::Font {
+                flags: crate::types::FONT_BOLD,
+                ..crate::types::Font::default()
+            },
+        ],
+        ..Input::default()
+    };
+    // `2`、`Method` が太字で、間の空白だけが太字でない。
+    for (k, (t, font)) in [("2", 1), (" ", 0), ("M", 1), ("e", 1), ("t", 1)]
+        .iter()
+        .enumerate()
+    {
+        push_glyph(&mut input, t, (72 + 6 * k as i32) * PT, 100 * PT);
+        if let Some(g) = input.glyphs.last_mut() {
+            g.font_id = *font;
+        }
+    }
+    input.pages[0].glyphs.len = input.glyphs.len();
+    let line = lines::make_line(&input, 0, (0..input.glyphs.len()).collect()).expect("行");
+    assert!(heading_like(&input, &line, BODY));
+}
+
+#[test]
 fn 数字で始まる語は見出しの番号の形にしない() {
     assert!(heading_number_form(b"3 Method"));
     assert!(heading_number_form(b"3.2. Data"));
