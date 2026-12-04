@@ -36,6 +36,7 @@ pub fn group_blocks(
     for (k, r) in figures.iter().enumerate() {
         anchors.push(Anchor {
             at: anchor_position(order, r),
+            page: r.page,
             y: r.rect.y,
             block: DraftBlock::Figure(k),
         });
@@ -43,12 +44,14 @@ pub fn group_blocks(
     for (k, r) in tables.iter().enumerate() {
         anchors.push(Anchor {
             at: anchor_position(order, r),
+            page: r.page,
             y: r.rect.y,
             block: DraftBlock::Table(k),
         });
     }
-    // 同じ位置の図と表は、範囲の上端の順に置く。
-    anchors.sort_by_key(|a| (a.at, a.y));
+    // 同じ位置の図と表は、ページの順、ページの中では範囲の上端の順に置く。
+    // 段のないページが続くと、それらのページの図と表が同じ位置に集まるため、ページの順も比べる。
+    anchors.sort_by_key(|a| (a.at, a.page, a.y));
     let mut queue = AnchorQueue { anchors, next: 0 };
 
     let mut items: Vec<Item> = Vec::new();
@@ -120,6 +123,7 @@ pub fn group_blocks(
 #[derive(Debug)]
 struct Anchor {
     at: (usize, usize),
+    page: usize,
     y: Coord,
     block: DraftBlock,
 }
@@ -222,10 +226,7 @@ fn indented(input: &Input, column: &ColumnLines, line: &Line) -> bool {
 fn same_paragraph(input: &Input, prev: &Line, next: &Line, spacing: Option<i64>) -> bool {
     let delta = i64::from(next.baseline) - i64::from(prev.baseline);
     let spaced = match spacing {
-        Some(s) => {
-            let s = Coord::try_from(s).unwrap_or(Coord::MAX);
-            delta <= thresholds::PARAGRAPH_LINE_SPACING.of(s)
-        }
+        Some(s) => thresholds::PARAGRAPH_LINE_SPACING.le(delta, s),
         None => true,
     };
     let size = lines::size_mode(input, next);
@@ -411,7 +412,12 @@ pub fn inlines(
     let line_count = group.lines.len();
     for (li, line) in group.lines.iter().enumerate() {
         let next = group.lines.get(li + 1);
-        let hyphen = next.and_then(|n| hyphen_join(input, line, n, words));
+        // 行末の字形か次の行の先頭の字形が数式なら、ハイフンのつなぎ直しをしない（数式の `-` や変数を文字として扱わない）。
+        let in_math =
+            |gi: Option<&usize>| gi.is_some_and(|g| math.iter().any(|(_, s)| s.glyphs.contains(g)));
+        let hyphen = next
+            .filter(|n| !in_math(line.glyphs.last()) && !in_math(n.glyphs.first()))
+            .and_then(|n| hyphen_join(input, line, n, words));
         let mut prev_right: Option<i32> = None;
         let glyph_count = line.glyphs.len();
         for (k, &gi) in line.glyphs.iter().enumerate() {
@@ -469,6 +475,8 @@ struct TextRun {
 }
 
 impl TextRun {
+    /// 文字列を [`Inline::Text`] にして `out` に足し、太字と斜体を戻す。
+    /// 戻さないと、数式の直後の空白だけが、数式の前の太字か斜体を引き継ぐため。
     fn flush(&mut self, out: &mut Vec<Inline>) {
         if !self.text.is_empty() {
             out.push(Inline::Text {
@@ -477,6 +485,8 @@ impl TextRun {
                 italic: self.italic,
             });
         }
+        self.bold = false;
+        self.italic = false;
     }
 }
 

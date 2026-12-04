@@ -321,4 +321,16 @@ mod tests {
         assert!(!text.contains("- "));
         assert!(text.contains("self-supervised keep their hyphen"));
     }
+
+    #[test]
+    fn 二段組みの全幅の図のキャプションは分かれずに図の前後の段落の間に出る() {
+        let out = run("twocol", TWOCOL);
+        let text = all_text(&out);
+        let caption = "Figure 1: A wide figure whose caption spans both columns of the page.";
+        let at = text.find(caption);
+        let before = text.find("Paragraph 8 begins");
+        let after = text.find("Paragraph 9 begins");
+        assert!(at.is_some());
+        assert!(before < at && at < after);
+    }
 }

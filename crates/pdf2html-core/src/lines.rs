@@ -239,7 +239,8 @@ pub fn line_text(input: &Input, line: &Line) -> Vec<u8> {
     out
 }
 
-/// [`line_text`] と同じ文字列と、そのバイトごとの字形の番号（入れた空白では `None`）。
+/// [`line_text`] の合字を構成する文字に分けた文字列と、そのバイトごとの字形の番号（入れた空白では `None`）。
+/// キャプションの始まりのように、文字列で比べる判定に使う（設計書 7 章「段組みと読み順の復元」の 10 の後ろ）。
 pub fn line_text_with_glyphs(input: &Input, line: &Line) -> (Vec<u8>, Vec<Option<usize>>) {
     let mut out = Vec::new();
     let mut owners = Vec::new();
@@ -254,8 +255,8 @@ pub fn line_text_with_glyphs(input: &Input, line: &Line) -> (Vec<u8>, Vec<Option
             out.push(b' ');
             owners.push(None);
         }
-        let t = input.glyph_text(gi);
-        out.extend_from_slice(t);
+        let t = decompose_ligatures(input.glyph_text(gi));
+        out.extend_from_slice(&t);
         owners.extend(core::iter::repeat_n(Some(gi), t.len()));
         prev_right = Some(g.x.saturating_add(g.w));
     }

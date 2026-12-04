@@ -325,13 +325,21 @@ fn full_width_elements(
             });
         }
     }
-    out.extend(rule_pairs(lines, &wide_rules, gap, info.height, body_size));
+    out.extend(rule_pairs(
+        input,
+        lines,
+        &wide_rules,
+        gap,
+        info.height,
+        body_size,
+    ));
     out
 }
 
 /// 上下に続く 2 本の横長の Rule の間の縦の範囲（手順 4）。表の罫線の間にあるセルの行を全幅にするため。
 /// ヘッダーとフッターの範囲の Rule は数えず、間に 2 段組みの本文の行が 2 行以上続く組は使わない。
 fn rule_pairs(
+    input: &Input,
     lines: &[Line],
     rules: &[Rect],
     gap: XRange,
@@ -378,7 +386,14 @@ fn rule_pairs(
             top: a.y,
             bottom: b.bottom(),
         };
-        if body_text_between(&by_center, between, left_width, right_width, body_size) {
+        if body_text_between(
+            input,
+            &by_center,
+            between,
+            gap,
+            (left_width, right_width),
+            body_size,
+        ) {
             continue;
         }
         out.push(between);
@@ -386,37 +401,48 @@ fn rule_pairs(
     out
 }
 
-/// 範囲の中に、本文のフォントサイズで左か右の段の幅の 90% 以上に広がる行が 2 行以上続くか。
+/// 範囲の中に、本文のフォントサイズで左か右の段の幅の 90% 以上に広がる行が、同じ段の中で 2 行以上続くか。
 /// `by_center` は行を外接矩形の中心の y の順に並べたもの（中心の y、行）。
+/// 段ごとに数えるのは、左右の段の行を 1 本の列にすると、片方の段の短い行が間に入るたびに続く数が 0 に戻るため。
 fn body_text_between(
+    input: &Input,
     by_center: &[(Coord, &Line)],
     range: YRange,
-    left_width: i64,
-    right_width: i64,
+    gap: XRange,
+    widths: (i64, i64),
     body_size: i32,
 ) -> bool {
     let from = by_center.partition_point(|(cy, _)| *cy < range.top);
     let to = by_center.partition_point(|(cy, _)| *cy <= range.bottom);
-    let mut inside: Vec<&Line> = by_center
-        .get(from..to)
-        .unwrap_or(&[])
-        .iter()
-        .map(|(_, l)| *l)
-        .collect();
-    inside.sort_by_key(|l| (l.baseline, l.bbox.x));
-    let mut run = 0usize;
-    for l in inside {
-        let w = i64::from(l.bbox.w);
-        let wide = l.size == body_size
-            && ((left_width > 0 && thresholds::BODY_LINE_WIDTH.ge(w, left_width))
-                || (right_width > 0 && thresholds::BODY_LINE_WIDTH.ge(w, right_width)));
-        if wide {
-            run += 1;
-            if run >= thresholds::BODY_LINE_MIN_RUN {
-                return true;
+    let inside = by_center.get(from..to).unwrap_or(&[]);
+    for (left, width) in [(true, widths.0), (false, widths.1)] {
+        if width <= 0 {
+            continue;
+        }
+        let mut column: Vec<&Line> = inside
+            .iter()
+            .map(|(_, l)| *l)
+            .filter(|l| {
+                if left {
+                    l.bbox.right() <= gap.start
+                } else {
+                    l.bbox.x >= gap.end
+                }
+            })
+            .collect();
+        column.sort_by_key(|l| (l.baseline, l.bbox.x));
+        let mut run = 0usize;
+        for l in column {
+            let wide = lines::size_mode(input, l) == body_size
+                && thresholds::BODY_LINE_WIDTH.ge(i64::from(l.bbox.w), width);
+            if wide {
+                run += 1;
+                if run >= thresholds::BODY_LINE_MIN_RUN {
+                    return true;
+                }
+            } else {
+                run = 0;
             }
-        } else {
-            run = 0;
         }
     }
     false
@@ -480,7 +506,8 @@ fn absorb_neighbors(input: &Input, lines: &[Line], full: &mut [bool], gap: XRang
     let Some(spacing) = page_line_spacing(lines, gap, body_size) else {
         return;
     };
-    let limit = thresholds::FULL_WIDTH_ABSORB_SPACING.of(Coord::try_from(spacing).unwrap_or(0));
+    let limit = spacing.saturating_mul(thresholds::FULL_WIDTH_ABSORB_SPACING.num)
+        / thresholds::FULL_WIDTH_ABSORB_SPACING.den;
     let same_row = thresholds::FRAGMENT_BASELINE_JOIN.of(body_size);
     let order = by_baseline(lines);
     // キャプションの始まりの行とその続きを、行間の条件だけで全幅の帯に入れる。
@@ -509,78 +536,91 @@ fn absorb_neighbors(input: &Input, lines: &[Line], full: &mut [bool], gap: XRang
             }
         }
     }
-    // 全幅でない行の続き（ベースラインの順）のうち、2 行以下のものを調べる。
-    let mut runs: Vec<(usize, usize)> = Vec::new();
-    let mut k = 0;
-    while k < order.len() {
-        let is_full = |p: usize| {
-            order
-                .get(p)
-                .and_then(|&i| full.get(i))
-                .copied()
-                .unwrap_or(false)
+    // 全幅の帯のすぐ上とすぐ下から、行間とフォントサイズの条件を満たす全幅でない行をたどり、
+    // 2 行以下で途切れたら全幅の帯に入れる。帯の間の全幅でない行の続き全体の数で決めると、
+    // 全幅の概要の最後の短い行が、すぐ下に続く 2 段組みの本文と一緒に数えられて入らないため。
+    let rows = rows_of(lines, &order, same_row);
+    let snapshot: Vec<bool> = full.to_vec();
+    let row_full = |row: &[usize]| {
+        row.iter()
+            .all(|&i| snapshot.get(i).copied().unwrap_or(false))
+    };
+    let row_baseline = |row: &[usize]| row.first().and_then(|&i| lines.get(i)).map(|l| l.baseline);
+    let mut absorbed: Vec<usize> = Vec::new();
+    for (ri, row) in rows.iter().enumerate() {
+        if !row_full(row) {
+            continue;
+        }
+        let (Some(size), Some(base)) = (
+            row.first()
+                .and_then(|&i| lines.get(i))
+                .map(|l| lines::size_mode(input, l)),
+            row_baseline(row),
+        ) else {
+            continue;
         };
-        if is_full(k) {
-            k += 1;
-            continue;
-        }
-        let start = k;
-        while k < order.len() && !is_full(k) {
-            k += 1;
-        }
-        runs.push((start, k));
-    }
-    for (start, end) in runs {
-        let members: Vec<usize> = order.get(start..end).unwrap_or(&[]).to_vec();
-        let mut rows: Vec<Coord> = Vec::new();
-        for &i in &members {
-            let Some(l) = lines.get(i) else { continue };
-            if rows
-                .last()
-                .is_none_or(|&b| i64::from(l.baseline) - i64::from(b) > same_row)
-            {
-                rows.push(l.baseline);
-            }
-        }
-        if rows.len() > thresholds::FULL_WIDTH_ABSORB_LINES {
-            continue;
-        }
-        let above = start.checked_sub(1).and_then(|p| order.get(p)).copied();
-        let below = order.get(end).copied();
-        let fits = |neighbor: Option<usize>| -> bool {
-            let Some(n) = neighbor.and_then(|n| lines.get(n)) else {
-                return false;
-            };
-            let size = lines::size_mode(input, n);
-            // 行どうしの行間と、隣の全幅の行との行間を、ベースラインの順に確かめる。
-            let mut chain: Vec<Coord> = members
-                .iter()
-                .filter_map(|&i| lines.get(i).map(|l| l.baseline))
-                .collect();
-            chain.push(n.baseline);
-            chain.sort_unstable();
-            chain.dedup();
-            let spaced = chain.windows(2).all(|w| match w {
-                [a, b] => i64::from(*b) - i64::from(*a) <= limit,
-                _ => true,
-            });
-            spaced
-                && members.iter().all(|&i| {
+        for down in [true, false] {
+            let mut chain: Vec<usize> = Vec::new();
+            let mut prev = base;
+            let mut k = ri;
+            loop {
+                let next = if down {
+                    k.checked_add(1)
+                } else {
+                    k.checked_sub(1)
+                };
+                let Some(r) = next.and_then(|n| rows.get(n)) else {
+                    break;
+                };
+                let Some(b) = row_baseline(r) else { break };
+                let d = (i64::from(b) - i64::from(prev)).abs();
+                let same_size = r.iter().all(|&i| {
                     lines
                         .get(i)
                         .is_some_and(|l| lines::size_mode(input, l) == size)
-                })
-        };
-        if fits(above) || fits(below) {
-            for &i in &members {
-                if let Some(f) = full.get_mut(i) {
-                    *f = true;
+                });
+                if row_full(r) || d > limit || !same_size {
+                    break;
+                }
+                chain.push(next.unwrap_or(k));
+                if chain.len() > thresholds::FULL_WIDTH_ABSORB_LINES {
+                    break;
+                }
+                prev = b;
+                k = next.unwrap_or(k);
+            }
+            if chain.len() <= thresholds::FULL_WIDTH_ABSORB_LINES {
+                for &c in &chain {
+                    absorbed.extend(rows.get(c).into_iter().flatten().copied());
                 }
             }
         }
     }
+    for i in absorbed {
+        if let Some(f) = full.get_mut(i) {
+            *f = true;
+        }
+    }
     // 吸い込んだ行と同じ高さの行も全幅にそろえる（同じ行の断片が別の帯に分かれないように）。
     mark_by_ranges(lines, full, &[]);
+}
+
+/// ベースラインの順に並べた行の位置 `order` を、ベースラインの差が `same_row` 以下の断片ごとの行にまとめる。
+fn rows_of(lines: &[Line], order: &[usize], same_row: i64) -> Vec<Vec<usize>> {
+    let mut rows: Vec<Vec<usize>> = Vec::new();
+    let mut first: Option<Coord> = None;
+    for &i in order {
+        let Some(l) = lines.get(i) else { continue };
+        let new_row = first.is_none_or(|b| i64::from(l.baseline) - i64::from(b) > same_row);
+        if new_row {
+            rows.push(Vec::new());
+            first = Some(l.baseline);
+        }
+        if let Some(r) = rows.last_mut() {
+            r.push(i);
+        }
+    }
+    rows
 }
 
 /// キャプションの始まりの行と、その続きの行（同じ側で、行間が `limit` 以下で続く行）の位置の列。
@@ -772,20 +812,17 @@ fn split_columns(
         .filter(|l| !in_furniture_zone(l, height))
         .collect();
     let hist = histogram(counted.iter().map(|l| &l.bbox), range);
-    let zero_runs = runs_at_most(&hist, 0, range);
     let gap_clear = !counted.iter().any(|l| gap.crossed_by(&l.bbox));
-    let mut borders: Vec<Coord> = Vec::new();
-    for r in &zero_runs {
-        if gap_clear && r.start <= gap.start && r.end >= gap.end {
-            borders.push(gap.center());
-        } else {
-            borders.push(r.center());
-        }
-    }
-    if gap_clear && borders.is_empty() {
-        // 候補の区間は覆われていないが、中央 3 分の 1 の端にかかって 8 pt に満たない連なりになったとき。
-        borders.push(gap.center());
-    }
+    let zero_runs = if gap_clear {
+        Vec::new()
+    } else {
+        runs_at_most(&hist, 0, range)
+    };
+    let mut borders: Vec<Coord> = if gap_clear {
+        vec![gap.center()]
+    } else {
+        zero_runs.iter().map(XRange::center).collect()
+    };
     borders.sort_unstable();
     borders.dedup();
     let mut buckets: Vec<Vec<Line>> = vec![Vec::new(); borders.len() + 1];
@@ -836,8 +873,9 @@ pub fn join_fragments(input: &Input, mut fragments: Vec<Line>, body_size: i32) -
         let mut target = None;
         for (k, m) in groups.iter().enumerate().rev() {
             let d = i64::from(f.baseline) - i64::from(m.baseline);
-            if d > limit {
-                // ベースラインの順に並べたので、これより前の行はさらに上にある。
+            // 断片はベースラインの順に並べたが、行の基準のベースラインは、つないだ断片の分（最大で limit）だけ下にずれうる。
+            // そのずれを見込んで、2 倍より上の行で打ち切る。
+            if d > limit.saturating_mul(2) {
                 break;
             }
             let overlap = match (base_f, m.rect) {

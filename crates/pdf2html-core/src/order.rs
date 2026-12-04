@@ -40,11 +40,19 @@ pub fn reading_order(input: &Input, pages: Vec<PageLayout>) -> ReadingOrder {
                 if kept.is_empty() {
                     continue;
                 }
+                // 除いた行の分だけ段の左右の端を求め直す。本文より左に突き出たヘッダーの左端が残ると、
+                // 段落の字下げ（設計書 7 章「段組みと読み順の復元」の 9）を誤るため。
+                let x_min = kept.iter().map(|l| l.bbox.x).min().unwrap_or(column.x_min);
+                let x_max = kept
+                    .iter()
+                    .map(|l| l.bbox.right())
+                    .max()
+                    .unwrap_or(column.x_max);
                 order.columns.push(ColumnLines {
                     page: layout.page,
                     full_width: band.full_width,
-                    x_min: column.x_min,
-                    x_max: column.x_max,
+                    x_min,
+                    x_max,
                     lines: kept,
                 });
             }

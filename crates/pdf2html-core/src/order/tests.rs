@@ -77,6 +77,20 @@ fn 一ページだけの文書では上端の文字の行を除かない() {
 }
 
 #[test]
+fn ヘッダーを除いたあとの段の左端は残った行から求め直す() {
+    let mut d = Doc::new();
+    for p in 0..2 {
+        d.page(400, 400);
+        // 本文より左に突き出たヘッダー。
+        d.text("Running Head", 10, 16);
+        d.text(&format!("body text on page {}", p + 1), 40, 200);
+    }
+    let input = d.build();
+    let order = test_flow::reading_order(&input);
+    assert_eq!(order.columns[0].x_min, 40 * crate::types::PT);
+}
+
+#[test]
 fn 除いたヘッダーとページ番号の字形を_furniture_に入れる() {
     let input = pages_with_header(2, |_| Some("Head".to_string()));
     let order = test_flow::reading_order(&input);

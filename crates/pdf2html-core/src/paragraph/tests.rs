@@ -242,6 +242,27 @@ fn 段のないページの図と表も次のページの段の前に一度ず�
     );
 }
 
+#[test]
+fn 段のないページが続くときも図はページの順に置く() {
+    let mut d = Doc::new();
+    d.page(400, 600).text("First page.", 50, 100);
+    d.page(400, 600);
+    d.page(400, 600);
+    let input = d.build();
+    let order = test_flow::reading_order(&input);
+    let blocks = group_blocks(
+        &input,
+        &order,
+        &[region(2, 50, 50, 100, 100), region(1, 50, 400, 100, 100)],
+        &[],
+        10 * PT,
+    );
+    assert_eq!(
+        block_texts(&input, &blocks),
+        vec!["First page.", "[figure 1]", "[figure 0]"]
+    );
+}
+
 fn inline_texts(out: &[Inline]) -> Vec<String> {
     out.iter()
         .map(|i| match i {
@@ -344,6 +365,40 @@ fn 数式の字形は最初の字形の位置に一度だけ置き前後の空�
     assert_eq!(
         inline_texts(&inlines(&input, &g, &[(7, &span)], &HyphenWords::default())),
         vec!["let ", "[math 7]", " be"]
+    );
+}
+
+#[test]
+fn 太字の直後の数式のあとの空白は太字にしない() {
+    let mut d = Doc::new();
+    d.page(400, 600);
+    d.styled("Bold", 50 * PT, 100 * PT, 10 * PT, BOLD);
+    d.styled("x", 70 * PT, 100 * PT, 10 * PT, ITALIC);
+    d.styled("plain", 80 * PT, 100 * PT, 10 * PT, REGULAR);
+    let input = d.build();
+    let g = single_group(&input);
+    let span = MathSpan {
+        glyphs: vec![4],
+        ..MathSpan::default()
+    };
+    assert_eq!(
+        inline_texts(&inlines(&input, &g, &[(0, &span)], &HyphenWords::default())),
+        vec!["b:Bold", "[math 0]", " plain"]
+    );
+}
+
+#[test]
+fn 行末のハイフンが数式の字形ならつなぎ直さない() {
+    let input = one_column(&[(15, "we have ab-"), (0, "cd here.")]);
+    let g = single_group(&input);
+    // 「ab-」の 3 字形を 1 つの数式にする。
+    let span = MathSpan {
+        glyphs: vec![6, 7, 8],
+        ..MathSpan::default()
+    };
+    assert_eq!(
+        inline_texts(&inlines(&input, &g, &[(0, &span)], &HyphenWords::default())),
+        vec!["we have ", "[math 0]", " cd here."]
     );
 }
 

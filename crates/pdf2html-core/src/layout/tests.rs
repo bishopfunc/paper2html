@@ -185,6 +185,78 @@ fn ヘッダーとフッターの範囲の罫線は組にしない() {
 }
 
 #[test]
+fn 片方の段に短い行が並んでも他方の段に本文が続けば罫線を組にしない() {
+    let mut d = Doc::new();
+    d.page(595, 842);
+    d.rule(50, 80, 495);
+    for r in 0..6 {
+        let y = 100 + r * 12;
+        d.text(&pad(&format!("L{}", r + 1)), 50, y);
+        // 右の段は、同じ高さに短い行（15 文字、幅 75 pt）だけを置く。
+        d.text(&format!("{:x<15}", format!("R{}", r + 1)), 315, y);
+    }
+    d.rule(50, 180, 495);
+    let input = d.build();
+    let order = test_flow::reading_order(&input);
+    let texts = first_words(column_texts(&input, &order));
+    assert_eq!(texts.len(), 2);
+    assert_eq!(texts[0][0], "L1");
+    assert_eq!(texts[1][0], "R1");
+}
+
+#[test]
+fn 段の境を横切らない全幅の段落の最後の短い行は下に_2_段組みの本文が続いても全幅の帯に入れる() {
+    let mut d = Doc::new();
+    d.page(595, 842);
+    // 9 pt の全幅の概要。最後の行は短く、段の境を横切らない。
+    for r in 0..3 {
+        d.styled(
+            &format!("{:x<109}", format!("abstract line {}", r + 1)),
+            50 * PT,
+            (100 + r * 11) * PT,
+            9 * PT,
+            crate::test_flow::REGULAR,
+        );
+    }
+    d.styled(
+        "the end.",
+        50 * PT,
+        133 * PT,
+        9 * PT,
+        crate::test_flow::REGULAR,
+    );
+    two_columns(&mut d, 160, 6, "");
+    let input = d.build();
+    let order = test_flow::reading_order(&input);
+    let texts = first_words(column_texts(&input, &order));
+    assert_eq!(texts[0].last().map(String::as_str), Some("the end."));
+    assert_eq!(texts[1][0], "L1");
+}
+
+#[test]
+fn 段の境の候補を覆う行がない帯では候補のほかの空きを段の境にしない() {
+    let mut d = Doc::new();
+    d.page(595, 842);
+    two_columns(&mut d, 100, 6, "a");
+    d.text(
+        &format!("{:x<99}", "Figure 1: A caption spanning both columns"),
+        50,
+        190,
+    );
+    // 下の帯の左の段には、短い行と、離れて置いた式の番号だけがある。
+    d.text("abc", 50, 220).text("(1)", 230, 220);
+    for r in 0..6 {
+        d.text(&pad(&format!("bR{}", r + 1)), 315, 220 + r * 12);
+    }
+    let input = d.build();
+    let order = test_flow::reading_order(&input);
+    let texts = first_words(column_texts(&input, &order));
+    assert_eq!(texts.len(), 5);
+    assert_eq!(texts[3], vec!["abc (1)"]);
+    assert_eq!(texts[4][0], "bR1");
+}
+
+#[test]
 fn キャプションの始まりの形に合う行を見分ける() {
     let mut d = Doc::new();
     d.page(595, 842);

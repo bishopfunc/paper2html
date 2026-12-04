@@ -68,14 +68,21 @@ struct Candidate {
 ///   ほかは `None` にする。見出しの深さは 1〜3。`HeadingInfo::text` には番号を除いた見出しの文字列を入れる。
 ///
 /// 設計書 7 章「見出しの候補」「見出しの深さ」の規則で決める。
+///
+/// 題名のブロックと、題名から最初の番号か名前の見出しまでの 1 ページ目のブロック（著者）は、見出しの候補にしない。
+/// 題名が `100 Years of …` のように番号の形で始まると、後ろの `1 Introduction` が番号の飛んで戻る見出しとして除かれ、
+/// 題名と著者の書式が番号のない見出しの深さの順位を押し下げるため。
 pub fn detect(input: &Input, blocks: &[DraftBlock], body_size: i32) -> Vec<Option<HeadingInfo>> {
+    let title = title_blocks(input, blocks, body_size);
     let mut cands: Vec<Option<Candidate>> = Vec::with_capacity(blocks.len());
     let mut after_refs = false;
     let mut last: BTreeMap<NumberKind, Vec<u32>> = BTreeMap::new();
     for (i, block) in blocks.iter().enumerate() {
         let next_is_lines = matches!(blocks.get(i + 1), Some(DraftBlock::Lines(_)));
         let cand = match block {
-            DraftBlock::Lines(g) if next_is_lines => candidate(input, g, body_size, after_refs),
+            DraftBlock::Lines(g) if next_is_lines && !title.contains(&i) => {
+                candidate(input, g, body_size, after_refs)
+            }
             _ => None,
         };
         let cand = cand.filter(|c| match &c.number {
@@ -93,7 +100,70 @@ pub fn detect(input: &Input, blocks: &[DraftBlock], body_size: i32) -> Vec<Optio
         }
         cands.push(cand);
     }
+    if let Some(&t) = title.last() {
+        let stop = (t + 1..blocks.len()).find(|&i| {
+            on_first_page(blocks, i)
+                && cands
+                    .get(i)
+                    .and_then(Option::as_ref)
+                    .is_some_and(|c| c.number.is_some() || c.name.is_some())
+        });
+        if let Some(stop) = stop {
+            for c in cands.get_mut(t + 1..stop).into_iter().flatten() {
+                *c = None;
+            }
+        }
+    }
     assign_levels(cands)
+}
+
+/// ブロックの最初の行が 1 ページ目にあるか。段落の候補でなければ `false`。
+fn on_first_page(blocks: &[DraftBlock], i: usize) -> bool {
+    match blocks.get(i) {
+        Some(DraftBlock::Lines(g)) => g.lines.first().is_some_and(|l| l.page == 0),
+        _ => false,
+    }
+}
+
+/// 題名のブロック（設計書 7 章「題名、著者、概要」）。
+///
+/// 1 ページ目の上半分で、フォントサイズ（行の最頻値）が最も大きく、本文より 1 pt 以上大きい行のブロックと、
+/// それに続く同じフォントサイズのブロック。
+fn title_blocks(input: &Input, blocks: &[DraftBlock], body_size: i32) -> Vec<usize> {
+    let half = input.pages.first().map_or(0, |p| p.height / 2);
+    let upper_size = |i: usize| -> Option<Coord> {
+        let DraftBlock::Lines(g) = blocks.get(i)? else {
+            return None;
+        };
+        let mut best: Option<Coord> = None;
+        for l in &g.lines {
+            if l.page == 0 && lines::center(&l.bbox).1 < half {
+                let s = lines::size_mode(input, l);
+                best = Some(best.map_or(s, |b: Coord| b.max(s)));
+            }
+        }
+        best
+    };
+    let mut max: Option<(usize, Coord)> = None;
+    for i in 0..blocks.len() {
+        if let Some(s) = upper_size(i)
+            && max.is_none_or(|(_, m)| s > m)
+        {
+            max = Some((i, s));
+        }
+    }
+    let mut out = Vec::new();
+    if let Some((first, size)) = max
+        && i64::from(size) - i64::from(body_size) >= i64::from(thresholds::HEADING_SIZE_DIFF)
+    {
+        out.push(first);
+        let mut i = first + 1;
+        while upper_size(i) == Some(size) && block_size(input, blocks, i) == Some(size) {
+            out.push(i);
+            i += 1;
+        }
+    }
+    out
 }
 
 /// 1 つのブロックが見出しの候補かを決める（設計書 7 章「見出しの候補」）。
@@ -109,9 +179,6 @@ fn candidate(
     let raw = paragraph::group_text(input, group);
     let text = core::str::from_utf8(&raw).ok()?.trim();
     if text.is_empty() || text.ends_with(['.', '?', '!', ':']) {
-        return None;
-    }
-    if run_in_bold(input, group) {
         return None;
     }
     let style = block_style(input, group);
@@ -136,6 +203,10 @@ fn candidate(
                 name: None,
             });
         }
+        return None;
+    }
+    // 番号のある見出しの番号だけが太字の形（`3.` に続く太字でない見出し）を除かないよう、番号を読んだあとで確かめる。
+    if run_in_bold(input, group) {
         return None;
     }
     let larger =
@@ -207,16 +278,17 @@ fn name_of(text: &str) -> Option<&'static str> {
 }
 
 /// 行頭の番号を読む（設計書 7 章「見出しの候補」の表）。
+///
+/// 参考文献の後ろでは、付録の `I.` をローマ数字の 1 と読まないよう、付録の形を先に試す
+/// （`IV.` のような 2 文字以上のローマ数字は付録の形に合わないので、ローマ数字のまま読む）。
 fn parse_number(text: &str, after_refs: bool) -> Option<Number> {
-    parse_arabic(text)
-        .or_else(|| parse_roman(text))
-        .or_else(|| {
-            if after_refs {
-                parse_appendix(text)
-            } else {
-                None
-            }
-        })
+    parse_arabic(text).or_else(|| {
+        if after_refs {
+            parse_appendix(text).or_else(|| parse_roman(text))
+        } else {
+            parse_roman(text)
+        }
+    })
 }
 
 /// 番号の後ろの空白と見出しの文字列。空白がないか、文字列が空なら `None`。
@@ -403,44 +475,13 @@ pub fn front_matter(
     headings: &[Option<HeadingInfo>],
     body_size: i32,
 ) -> FrontMatter {
-    let mut fm = FrontMatter::default();
+    let fm_title = title_blocks(input, blocks, body_size);
+    let mut fm = FrontMatter {
+        title: fm_title,
+        ..FrontMatter::default()
+    };
     let half = input.pages.first().map_or(0, |p| p.height / 2);
-    let on_first_page = |i: usize| match blocks.get(i) {
-        Some(DraftBlock::Lines(g)) => g.lines.first().is_some_and(|l| l.page == 0),
-        _ => false,
-    };
-    let upper_size = |i: usize| -> Option<Coord> {
-        let DraftBlock::Lines(g) = blocks.get(i)? else {
-            return None;
-        };
-        let mut best: Option<Coord> = None;
-        for l in &g.lines {
-            if l.page == 0 && lines::center(&l.bbox).1 < half {
-                let s = lines::size_mode(input, l);
-                best = Some(best.map_or(s, |b: Coord| b.max(s)));
-            }
-        }
-        best
-    };
-    // 題名。
-    let mut max: Option<(usize, Coord)> = None;
-    for i in 0..blocks.len() {
-        if let Some(s) = upper_size(i)
-            && max.is_none_or(|(_, m)| s > m)
-        {
-            max = Some((i, s));
-        }
-    }
-    if let Some((first, size)) = max
-        && i64::from(size) - i64::from(body_size) >= i64::from(thresholds::HEADING_SIZE_DIFF)
-    {
-        fm.title.push(first);
-        let mut i = first + 1;
-        while upper_size(i) == Some(size) && block_size(input, blocks, i) == Some(size) {
-            fm.title.push(i);
-            i += 1;
-        }
-    }
+    let on_first_page = |i: usize| on_first_page(blocks, i);
     let after_title = fm.title.last().map_or(0, |&t| t + 1);
     let is_heading = |i: usize| headings.get(i).is_some_and(Option::is_some);
     let heading_name = |i: usize| {
@@ -498,23 +539,24 @@ pub fn front_matter(
             .filter(|&s| on_first_page(s))
             .or_else(|| (after_title..blocks.len()).find(|&i| is_heading(i) && on_first_page(i)));
         for i in after_title..blocks.len() {
-            if stop.is_some_and(|s| i >= s) || !on_first_page(i) {
+            if stop.is_some_and(|s| i >= s) {
                 break;
             }
-            let upper = match blocks.get(i) {
-                Some(DraftBlock::Lines(g)) => g
-                    .lines
-                    .first()
-                    .is_some_and(|l| lines::center(&l.bbox).1 < half),
-                _ => false,
+            // 題名と著者の間にはさまる図、表、別行数式は飛ばして続ける。
+            let Some(DraftBlock::Lines(g)) = blocks.get(i) else {
+                continue;
             };
-            // 止める位置が 1 ページ目にないときは、ページの上半分のブロックだけを著者にする。
-            if stop.is_none() && !upper {
+            let Some(first) = g.lines.first() else {
+                continue;
+            };
+            if first.page != 0 {
                 break;
             }
-            if matches!(blocks.get(i), Some(DraftBlock::Lines(_))) {
-                fm.authors.push(i);
+            // 止める位置が 1 ページ目にないときは、ページの上半分のブロックだけを著者にする。
+            if stop.is_none() && lines::center(&first.bbox).1 >= half {
+                break;
             }
+            fm.authors.push(i);
         }
     }
     fm
