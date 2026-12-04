@@ -13,6 +13,7 @@ use crate::types::{
     Coord, DraftTableCell, DraftTableRow, Input, LineGroup, ReadingOrder, Rect, Region,
     TableContent,
 };
+use std::collections::BTreeSet;
 
 /// 表の範囲を求める。[`crate::figures::find_figures`] のあと、段落を作る前に呼ぶ。
 ///
@@ -27,7 +28,7 @@ pub fn find_tables(
     let mut out = Vec::new();
     for page in 0..input.pages.len() {
         let ctx = PageCtx::new(input, order, page, body_size);
-        let avoid: Vec<Rect> = figures
+        let mut avoid: Vec<Rect> = figures
             .iter()
             .filter(|f| f.page == page)
             .map(|f| f.rect)
@@ -43,13 +44,11 @@ pub fn find_tables(
                 .or_else(|| line_rect(&ctx, ci, Direction::Above, &avoid));
             let Some(rect) = rect else { continue };
             // 図や先に求めた表と重なる範囲は表にしない（同じ字形を 2 つの範囲に入れないため）。
-            if avoid
-                .iter()
-                .chain(regions.iter().map(|r| &r.rect))
-                .any(|a| overlaps(a, &rect))
-            {
+            // 先に求めた表も avoid に入れ、あとの表の探索でその Rule と行を使わないようにする。
+            if avoid.iter().any(|a| overlaps(a, &rect)) {
                 continue;
             }
+            avoid.push(rect);
             regions.push(Region {
                 page,
                 rect,
@@ -202,18 +201,16 @@ pub fn build_table(input: &Input, region: &Region, _body_size: i32) -> TableCont
         })
         .collect();
     // スパンが重なる最初と最後の列。どの列の区間にも重ならなければ、中心から列の境の中点で決める。
+    // 列の区間は左から並び重ならないので、二分探索で求める。
     let columns_of = |s: &Span| {
-        let hit = |&(lo, hi): &(Coord, Coord)| s.left < hi && s.right > lo;
-        match (
-            intervals.iter().position(hit),
-            intervals.iter().rposition(hit),
-        ) {
-            (Some(a), Some(b)) => (a, b),
-            _ => {
-                let c = (i64::from(s.left) + i64::from(s.right)) / 2;
-                let k = mids.iter().filter(|&&m| m < c).count();
-                (k, k)
-            }
+        let first = intervals.partition_point(|&(_, hi)| hi <= s.left);
+        let last = intervals.partition_point(|&(lo, _)| lo < s.right);
+        if first < last {
+            (first, last - 1)
+        } else {
+            let c = (i64::from(s.left) + i64::from(s.right)) / 2;
+            let k = mids.partition_point(|&m| m < c);
+            (k, k)
         }
     };
     let header_band = header_band(input, region);
@@ -256,6 +253,13 @@ pub fn build_table(input: &Input, region: &Region, _body_size: i32) -> TableCont
         });
         out.push(DraftTableRow { header, cells });
     }
+    // すべての行が見出しになるのは、`\toprule` と `\bottomrule` だけの表のように、最初の 2 本の罫線が
+    // 本文の行も囲むときなので、見出しの行を作らない（設計書 7 章「HTML の表にする条件」の 4）。
+    if out.iter().all(|r| r.header) {
+        for r in &mut out {
+            r.header = false;
+        }
+    }
     // 見出しの行を先頭にまとめる（安定な並べ替え）。
     out.sort_by_key(|r| !r.header);
     TableContent::Cells { columns, rows: out }
@@ -283,15 +287,27 @@ struct Row {
 
 /// 字形を、基準の字形との縦の範囲の重なりだけで行にまとめる（「HTML の表にする条件」の 1）。
 /// 当てはまる行が 2 つ以上あれば、重なりの最も大きい行に足す。行は上から下に並べる。
+///
+/// 重なりうる行は、基準の字形の縦の中心との差がこれまでの字形の高さの最大以内の行だけなので、
+/// 行を基準の字形の縦の中心で引ける集合に入れ、その範囲だけを調べる（大きな範囲で行の数の 2 乗にしないため）。
 fn group_rows(input: &Input, glyphs: &[usize]) -> Vec<Row> {
     let mut rows: Vec<Row> = Vec::new();
+    let mut index: BTreeSet<(Coord, usize)> = BTreeSet::new();
+    let mut max_h: Coord = 0;
     for &gi in glyphs {
         let Some(g) = input.glyphs.get(gi) else {
             continue;
         };
         let gr = g.rect();
+        max_h = max_h.max(gr.h);
+        let cy = center_y(&gr);
+        let window =
+            index.range((cy.saturating_sub(max_h), 0)..=(cy.saturating_add(max_h), usize::MAX));
         let mut best: Option<(usize, i64)> = None;
-        for (k, row) in rows.iter().enumerate() {
+        for &(_, k) in window {
+            let Some(row) = rows.get(k) else {
+                continue;
+            };
             let Some(r) = input.glyphs.get(row.reference) else {
                 continue;
             };
@@ -305,23 +321,27 @@ fn group_rows(input: &Input, glyphs: &[usize]) -> Vec<Row> {
                 best = Some((k, overlap));
             }
         }
-        match best.and_then(|(k, _)| rows.get_mut(k)) {
-            Some(row) => {
+        match best.and_then(|(k, _)| rows.get_mut(k).map(|row| (k, row))) {
+            Some((k, row)) => {
                 row.glyphs.push(gi);
-                let bigger = input
-                    .glyphs
-                    .get(row.reference)
-                    .is_some_and(|r| g.size > r.size);
-                if bigger {
+                let old = input.glyphs.get(row.reference).copied();
+                if old.is_some_and(|r| g.size > r.size) {
+                    if let Some(r) = old {
+                        index.remove(&(center_y(&r.rect()), k));
+                    }
+                    index.insert((cy, k));
                     row.reference = gi;
                     row.baseline = g.y;
                 }
             }
-            None => rows.push(Row {
-                glyphs: vec![gi],
-                reference: gi,
-                baseline: g.y,
-            }),
+            None => {
+                index.insert((cy, rows.len()));
+                rows.push(Row {
+                    glyphs: vec![gi],
+                    reference: gi,
+                    baseline: g.y,
+                });
+            }
         }
     }
     rows.sort_by_key(|r| r.baseline);
@@ -364,6 +384,9 @@ fn row_spans(input: &Input, row: &Row) -> Vec<Span> {
 /// 8 割以上の行で隙間になっている x の区間を、列の境として左から返す（「HTML の表にする条件」の 2）。
 /// 行の最初のスパンより左と最後のスパンより右も、その行の隙間として数える。
 /// すべての行の左端の最小より左と、右端の最大より右は列の境にしない。
+///
+/// 1 行の中のスパンは互いに重ならないので、ある x を覆うスパンの数は、その x を覆う行の数に等しい。
+/// スパンの左端と右端を左から走査して覆う数を数える（スパンの数の 2 乗にしないため）。
 fn column_boundaries(rows: &[Vec<Span>]) -> Vec<(Coord, Coord)> {
     let all = rows.iter().flatten();
     let (Some(min_left), Some(max_right)) = (
@@ -372,23 +395,31 @@ fn column_boundaries(rows: &[Vec<Span>]) -> Vec<(Coord, Coord)> {
     ) else {
         return Vec::new();
     };
-    let mut points: Vec<Coord> = all.flat_map(|s| [s.left, s.right]).collect();
-    points.sort_unstable();
-    points.dedup();
+    // （位置、増減）。同じ位置では右端（−1）と左端（+1）の順は問わない（区間は次の位置までを数える）。
+    let mut events: Vec<(Coord, i64)> = all.flat_map(|s| [(s.left, 1), (s.right, -1)]).collect();
+    events.sort_unstable();
     let n = rows.len() as i64;
     let mut out: Vec<(Coord, Coord)> = Vec::new();
-    for w in points.windows(2) {
-        let [a, b] = w else { continue };
-        let gaps = rows
-            .iter()
-            .filter(|r| !r.iter().any(|s| s.left <= *a && s.right >= *b))
-            .count() as i64;
+    let mut active = 0i64;
+    let mut i = 0usize;
+    while let Some(&(a, _)) = events.get(i) {
+        while let Some(&(p, d)) = events.get(i) {
+            if p != a {
+                break;
+            }
+            active += d;
+            i += 1;
+        }
+        let Some(&(b, _)) = events.get(i) else {
+            break;
+        };
+        let gaps = n - active;
         if !thresholds::TABLE_COLUMN_ROW_SHARE.ge(gaps, n) {
             continue;
         }
         match out.last_mut() {
-            Some(last) if last.1 == *a => last.1 = *b,
-            _ => out.push((*a, *b)),
+            Some(last) if last.1 == a => last.1 = b,
+            _ => out.push((a, b)),
         }
     }
     out.retain(|(a, b)| *a > min_left && *b < max_right);

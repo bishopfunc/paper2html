@@ -443,6 +443,63 @@ fn 同じ_id_はブロックの順で後に出たものに続く番号を付け�
     );
 }
 
+#[test]
+fn 引用符や全角の括弧や日本語に接する参照もリンクにする() {
+    let mut doc = cross_doc("“Figure 3” と（Table 2）、Figure 3に示す。");
+    link(&mut doc);
+    assert_eq!(
+        paragraph(&doc),
+        &vec![
+            text("“"),
+            link_to("Figure 3", id(IdKind::Figure, "3")),
+            text("” と（"),
+            link_to("Table 2", id(IdKind::Table, "2")),
+            text("）、"),
+            link_to("Figure 3", id(IdKind::Figure, "3")),
+            text("に示す。"),
+        ]
+    );
+}
+
+#[test]
+fn 姓と年の間に区切りのない文字列と年の続きに数字がある文字列はリンクにしない() {
+    let refs = vec![
+        reference(1, "", "Kim, B. 2018. Deep fluids."),
+        reference(2, "", "Park, A. 2020a. X."),
+    ];
+    let mut doc = doc_with(
+        "Kim2018 and Park 2020a1 but “Kim, 2018” and Ödegaard.",
+        refs,
+    );
+    link(&mut doc);
+    assert_eq!(
+        paragraph(&doc),
+        &vec![
+            text("Kim2018 and Park 2020a1 but “"),
+            link_to("Kim, 2018", id(IdKind::Bib, "1")),
+            text("” and Ödegaard."),
+        ]
+    );
+}
+
+#[test]
+fn 数字で始まる英字のラベルの引用もラベルの集合で引く() {
+    let refs = vec![
+        reference(1, "[3DGS]", "B. Kerbl."),
+        reference(2, "[2]", "C. Other."),
+    ];
+    let mut doc = doc_with("see [3DGS] and [2-99999].", refs);
+    link(&mut doc);
+    assert_eq!(
+        paragraph(&doc),
+        &vec![
+            text("see ["),
+            link_to("3DGS", id(IdKind::Bib, "1")),
+            text("] and [2-99999]."),
+        ]
+    );
+}
+
 mod safety {
     // 設計書 14 章「安全性」：どんな文字列でも panic せず、リンクは文書にある ID だけを指し、文字列を落とさない。
     use super::*;

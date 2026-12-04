@@ -428,7 +428,9 @@ impl LinkCtx {
         let mut links: Vec<LinkSpan> = Vec::new();
         let mut i = 0usize;
         while i < s.len() {
-            let boundary = i == 0 || s.get(i - 1).is_some_and(|&b| !is_word_byte(b));
+            // 語の境界は、直前が ASCII の英数字でないことで決める。`“Figure 3”` や `（Figure 3）`、
+            // 日本語の文に続く参照もリンクにするため、ASCII の外の文字は語の続きとみなさない。
+            let boundary = i == 0 || s.get(i - 1).is_some_and(|b| !b.is_ascii_alphanumeric());
             if boundary && let Some((end, id)) = self.cross_ref(s, i) {
                 links.push((i, end, id));
                 i = end;
@@ -507,14 +509,13 @@ impl LinkCtx {
         if n == 0 || !reference_number_ok(number) {
             return None;
         }
+        // 番号のあとの ASCII の英数字は number_len が読み切っているので、番号の後ろは調べない。
         let mut end = k + n;
         if paren {
             if s.get(end) != Some(&b')') {
                 return None;
             }
             end += 1;
-        } else if s.get(end).is_some_and(|&b| is_word_byte(b)) {
-            return None;
         }
         let id = crate::number_id(kind, number)?;
         self.has(&id).then_some((end, id))
@@ -547,48 +548,56 @@ impl LinkCtx {
                 a = p + 1;
             }
         }
+        // 数字の引用として読めなければ、`[3DGS]` のような数字で始まる英字のラベルとして読む。
+        self.numeric_cite(s, &tokens)
+            .or_else(|| self.label_cite(s, &tokens))
+            .map(|links| (close + 1, links))
+    }
+
+    /// 括弧の中の区間がすべて数字か数字の範囲で、どの数字も文書の `bib-` の ID を指すときのリンク。
+    fn numeric_cite(&self, s: &[u8], tokens: &[(usize, usize)]) -> Option<Vec<LinkSpan>> {
         let mut links = Vec::new();
-        let numeric = tokens.iter().all(|&(lo, hi)| {
-            s.get(lo..hi)
-                .is_some_and(|t| t.first().is_some_and(u8::is_ascii_digit))
-        });
-        if numeric {
-            for &(lo, hi) in &tokens {
-                let t = s.get(lo..hi)?;
-                let d1 = t.iter().take_while(|b| b.is_ascii_digit()).count();
-                let n = parse_u64(t.get(..d1)?)?;
-                let rest = t.get(d1..)?;
-                let first = self.bib_number(n)?;
-                if rest.is_empty() {
-                    links.push((lo, hi, first));
-                    continue;
-                }
-                let dash = [b"-".as_slice(), "–".as_bytes(), "—".as_bytes()]
-                    .into_iter()
-                    .find(|d| rest.starts_with(d))?;
-                let m_text = rest.get(dash.len()..)?;
-                if m_text.is_empty() || !m_text.iter().all(u8::is_ascii_digit) {
-                    return None;
-                }
-                let m = parse_u64(m_text)?;
-                if m < n {
-                    return None;
-                }
-                // 範囲は展開してすべての数字を確かめ、見えている両端だけをリンクにする。
-                for v in n..=m {
-                    self.bib_number(v)?;
-                }
-                let last = self.bib_number(m)?;
-                links.push((lo, lo + d1, first));
-                links.push((hi - m_text.len(), hi, last));
+        for &(lo, hi) in tokens {
+            let t = s.get(lo..hi)?;
+            let d1 = t.iter().take_while(|b| b.is_ascii_digit()).count();
+            let n = parse_u64(t.get(..d1)?)?;
+            let rest = t.get(d1..)?;
+            let first = self.bib_number(n)?;
+            if rest.is_empty() {
+                links.push((lo, hi, first));
+                continue;
             }
-        } else {
-            for &(lo, hi) in &tokens {
-                let t = s.get(lo..hi)?;
-                links.push((lo, hi, self.labels.get(t)?.clone()));
+            let dash = [b"-".as_slice(), "–".as_bytes(), "—".as_bytes()]
+                .into_iter()
+                .find(|d| rest.starts_with(d))?;
+            let m_text = rest.get(dash.len()..)?;
+            if m_text.is_empty() || !m_text.iter().all(u8::is_ascii_digit) {
+                return None;
             }
+            let m = parse_u64(m_text)?;
+            // 先に右端を確かめ、項目の数を超える範囲を展開しない。
+            let last = self.bib_number(m)?;
+            if m < n {
+                return None;
+            }
+            // 範囲は展開してすべての数字を確かめ、見えている両端だけをリンクにする。
+            for v in n..=m {
+                self.bib_number(v)?;
+            }
+            links.push((lo, lo + d1, first));
+            links.push((hi - m_text.len(), hi, last));
         }
-        Some((close + 1, links))
+        Some(links)
+    }
+
+    /// 括弧の中の区間がすべて参考文献の英字のラベルのときのリンク。
+    fn label_cite(&self, s: &[u8], tokens: &[(usize, usize)]) -> Option<Vec<LinkSpan>> {
+        let mut links = Vec::new();
+        for &(lo, hi) in tokens {
+            let t = s.get(lo..hi)?;
+            links.push((lo, hi, self.labels.get(t)?.clone()));
+        }
+        Some(links)
     }
 
     /// 数字の引用の番号 `n` の ID。項目の数を超えるか、文書にない ID なら `None`。
@@ -621,13 +630,20 @@ impl LinkCtx {
             }
             k += skip + w2;
         }
+        // 姓と年の間には `,`、空白、`(` のどれかを置く。`Kim2018` のような識別子や URL の一部をリンクにしないため。
+        let mut separated = false;
         if s.get(k) == Some(&b',') {
             k += 1;
+            separated = true;
         }
-        k += s.get(k..)?.iter().take_while(|&&b| b == b' ').count();
+        let spaces = s.get(k..)?.iter().take_while(|&&b| b == b' ').count();
+        k += spaces;
         let paren = s.get(k) == Some(&b'(');
         if paren {
             k += 1;
+        }
+        if !(separated || spaces > 0 || paren) {
+            return None;
         }
         let y = year_len(s.get(k..)?);
         if y == 0 {
@@ -660,19 +676,20 @@ fn reference_number_ok(number: &[u8]) -> bool {
         || (number.len() == 1 && number.first().is_some_and(u8::is_ascii_uppercase))
 }
 
-fn is_word_byte(b: u8) -> bool {
-    b.is_ascii_alphanumeric() || b >= 0x80
-}
-
-/// 先頭の姓の長さ（大文字で始まり、英字、`-`、`'`、ASCII の外の文字が続く）。
+/// 先頭の姓のバイト数（大文字で始まり、文字、`-`、`'` が続く）。`“` のような記号では止まる。
 fn name_len(s: &[u8]) -> usize {
-    match s.first() {
-        Some(&b) if b.is_ascii_uppercase() || b >= 0x80 => {}
+    let text = match core::str::from_utf8(s) {
+        Ok(t) => t,
+        Err(e) => core::str::from_utf8(s.get(..e.valid_up_to()).unwrap_or(&[])).unwrap_or(""),
+    };
+    let mut chars = text.char_indices();
+    match chars.next() {
+        Some((_, c)) if c.is_uppercase() => {}
         _ => return 0,
     }
-    s.iter()
-        .take_while(|&&b| b.is_ascii_alphabetic() || b == b'-' || b == b'\'' || b >= 0x80)
-        .count()
+    chars
+        .find(|&(_, c)| !(c.is_alphabetic() || c == '-' || c == '\''))
+        .map_or(text.len(), |(i, _)| i)
 }
 
 /// 先頭の年の形（`19` か `20` で始まる 4 桁の数字と、続く英小文字 1 字）の長さ。合わなければ 0。
@@ -687,7 +704,7 @@ fn year_len(s: &[u8]) -> usize {
     }
     match (s.get(4), s.get(5)) {
         (Some(b), next)
-            if b.is_ascii_lowercase() && !next.is_some_and(|c| c.is_ascii_alphabetic()) =>
+            if b.is_ascii_lowercase() && !next.is_some_and(|c| c.is_ascii_alphanumeric()) =>
         {
             5
         }

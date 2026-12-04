@@ -166,6 +166,27 @@ fn 値のない列には空のセルを置く() {
 }
 
 #[test]
+fn 横長の罫線が上下の_2_本だけの表には見出しの行を作らない() {
+    let mut b = PageBuilder::new(1);
+    let mut rows: Vec<Vec<Line>> = vec![
+        body_lines(&mut b, 0, 40, 5),
+        vec![b.line(0, 72, 100, 10, "Table 1: Two rules.")],
+    ];
+    for (y, name) in [(117, "a"), (129, "b"), (141, "c")] {
+        rows.push(row(&mut b, y, &[(160, name), (260, "1")]));
+    }
+    rows.push(body_lines(&mut b, 0, 200, 5));
+    b.column(0, join(rows));
+    b.rule(0, rect_pt(150, 106, 250, 1));
+    b.rule(0, rect_pt(150, 150, 250, 1));
+    let (input, order) = b.finish();
+    let tables = find_tables(&input, &order, &[], BODY);
+    let content = build_table(&input, &tables[0], BODY);
+    let (_, rows) = cells(&content);
+    assert!(rows.iter().all(|r| !r.header));
+}
+
+#[test]
 fn 列が_1_つしかない表は画像にする() {
     let mut b = PageBuilder::new(1);
     let mut rows: Vec<Vec<Line>> = vec![

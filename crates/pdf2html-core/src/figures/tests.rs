@@ -381,6 +381,69 @@ fn 範囲ごとに外した字形の数を返しキャプションの字形は�
     assert_eq!(order.columns[0].lines[0].glyphs, vec![0]);
 }
 
+#[test]
+fn 段間に中心がある全幅の本文の行も左の段のキャプションの仕切りにする() {
+    // 2 段組みのページで、全幅の本文の上の画像を、その下の左の段のキャプションにつながない。
+    let mut b = PageBuilder::new(1);
+    let full: Vec<Line> = (0..3)
+        .map(|k| b.line(0, 72, 200 + 12 * k, 10, &"x".repeat(90)))
+        .collect();
+    b.column(0, full);
+    let mut left = vec![b.line(0, 72, 300, 10, "Figure 1: Left.")];
+    left.extend((0..5).map(|k| b.line(0, 72, 330 + 12 * k, 10, &"x".repeat(40))));
+    b.column(0, left);
+    b.image(0, rect_pt(80, 100, 150, 80), 64, 64);
+    let (input, order) = b.finish();
+    let figs = find_figures(&input, &order, BODY);
+    assert_eq!(figs.len(), 1);
+    assert_eq!(figs[0].number, None);
+}
+
+#[test]
+fn 空白だけの字形は太字の判定で読み飛ばす() {
+    let mut input = Input {
+        pages: vec![crate::types::PageInfo {
+            width: 595 * PT,
+            height: 842 * PT,
+            ..crate::types::PageInfo::default()
+        }],
+        fonts: vec![
+            crate::types::Font::default(),
+            crate::types::Font {
+                flags: crate::types::FONT_BOLD,
+                ..crate::types::Font::default()
+            },
+        ],
+        ..Input::default()
+    };
+    // `Figure 3` と直後の空白が太字、`Overview` が太字でない。
+    let parts = [
+        ("F", 1),
+        ("i", 1),
+        ("g", 1),
+        ("u", 1),
+        ("r", 1),
+        ("e", 1),
+        (" ", 0),
+        ("3", 1),
+        (" ", 1),
+        ("O", 0),
+        ("v", 0),
+    ];
+    for (k, (t, font)) in parts.iter().enumerate() {
+        push_glyph(&mut input, t, (72 + 6 * k as i32) * PT, 100 * PT);
+        if let Some(g) = input.glyphs.last_mut() {
+            g.font_id = *font;
+        }
+    }
+    input.pages[0].glyphs.len = input.glyphs.len();
+    let line = lines::make_line(&input, 0, (0..input.glyphs.len()).collect()).expect("行");
+    assert_eq!(
+        caption_start(&input, &line),
+        Some((CaptionKind::Figure, b"3".to_vec()))
+    );
+}
+
 mod safety {
     // 設計書 14 章「安全性」：どんな入力でも panic しない。字形 1 つずつを行にした読み順に、
     // 無作為な Rule、PathBox、ImageRef と、キャプションの始まりの形の行を混ぜる。

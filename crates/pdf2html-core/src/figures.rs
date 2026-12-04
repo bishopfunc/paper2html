@@ -33,11 +33,11 @@ pub fn find_figures(input: &Input, order: &ReadingOrder, body_size: i32) -> Vec<
             if cap.kind != CaptionKind::Figure {
                 continue;
             }
-            let mut found = collect_elements(&ctx, ci, &elems, &used, Direction::Above);
-            let mut caption_below = true;
+            let mut dir = Direction::Above;
+            let mut found = collect_elements(&ctx, ci, &elems, &used, dir);
             if found.is_empty() {
-                found = collect_elements(&ctx, ci, &elems, &used, Direction::Below);
-                caption_below = false;
+                dir = Direction::Below;
+                found = collect_elements(&ctx, ci, &elems, &used, dir);
             }
             let Some(union) = union_of(found.iter().filter_map(|&k| elems.get(k).map(|e| e.rect)))
             else {
@@ -48,7 +48,10 @@ pub fn find_figures(input: &Input, order: &ReadingOrder, body_size: i32) -> Vec<
                     *u = true;
                 }
             }
-            let rect = add_label_fragments(&ctx, cap, union, caption_below, body_size);
+            let Some(range) = ctx.search_range(ci, dir) else {
+                continue;
+            };
+            let rect = add_label_fragments(&ctx, cap, union, range, body_size);
             regions.push(Region {
                 page,
                 rect,
@@ -112,9 +115,16 @@ pub fn remove_region_glyphs(
         .flat_map(|r| r.caption.iter().flat_map(|l| l.glyphs.iter().copied()))
         .collect();
     caption_glyphs.sort_unstable();
+    // 字形ごとに全ページの範囲を見ないよう、ページごとに範囲の位置をまとめる。
+    let mut by_page: Vec<Vec<usize>> = vec![Vec::new(); input.pages.len()];
+    for (k, r) in regions.iter().enumerate() {
+        if let Some(v) = by_page.get_mut(r.page) {
+            v.push(k);
+        }
+    }
     for column in &mut order.columns {
         for line in &mut column.lines {
-            let page = line.page;
+            let on_page: &[usize] = by_page.get(line.page).map_or(&[], Vec::as_slice);
             line.glyphs.retain(|&gi| {
                 if caption_glyphs.binary_search(&gi).is_ok() {
                     return false;
@@ -122,10 +132,12 @@ pub fn remove_region_glyphs(
                 let Some(g) = input.glyphs.get(gi) else {
                     return true;
                 };
-                match regions
-                    .iter()
-                    .position(|reg| reg.page == page && glyph_in(&g.rect(), &reg.rect))
-                {
+                let hit = on_page.iter().copied().find(|&k| {
+                    regions
+                        .get(k)
+                        .is_some_and(|reg| glyph_in(&g.rect(), &reg.rect))
+                });
+                match hit {
                     Some(k) => {
                         if let Some(c) = counts.get_mut(k) {
                             *c = c.saturating_add(1);
@@ -304,11 +316,16 @@ pub(crate) fn caption_start(input: &Input, line: &Line) -> Option<(CaptionKind, 
 }
 
 /// 行の先頭から、空白を除いて `head_bytes` バイトぶんの字形がすべて太字で、次の字形が太字でないか。
+/// 空白だけの字形は数えも太字の判定もしない（抽出 Worker は空白を字形にしないが、念のため読み飛ばす）。
 fn bold_head_then_regular(input: &Input, line: &Line, head_bytes: usize) -> bool {
     let mut count = 0usize;
-    let mut k = 0usize;
+    let mut glyphs = line
+        .glyphs
+        .iter()
+        .copied()
+        .filter(|&gi| input.glyph_text(gi).iter().any(|&b| b != b' '));
     while count < head_bytes {
-        let Some(&gi) = line.glyphs.get(k) else {
+        let Some(gi) = glyphs.next() else {
             return false;
         };
         if !input.glyph_font(gi).is_some_and(|f| f.bold()) {
@@ -316,13 +333,12 @@ fn bold_head_then_regular(input: &Input, line: &Line, head_bytes: usize) -> bool
         }
         let t = decompose_ligatures(input.glyph_text(gi));
         count = count.saturating_add(t.iter().filter(|&&b| b != b' ').count());
-        k += 1;
     }
     if count != head_bytes {
         return false;
     }
-    match line.glyphs.get(k) {
-        Some(&gi) => !input.glyph_font(gi).is_some_and(|f| f.bold()),
+    match glyphs.next() {
+        Some(gi) => !input.glyph_font(gi).is_some_and(|f| f.bold()),
         None => false,
     }
 }
@@ -506,13 +522,15 @@ impl<'a> PageCtx<'a> {
         self.lines.get(i).map(|l| l.line)
     }
 
-    /// 段の左右の端 `left`〜`right` に中心がある仕切りの行のうち、`y` より上で最も近い行の縦の中心。
+    /// 段の左右の端 `left`〜`right` と横に重なる仕切りの行のうち、`y` より上で最も近い行の縦の中心。
     /// なければ `Coord::MIN`。キャプション `skip` の行は数えない。
+    /// 中心でなく重なりで決めるのは、2 段組みのページの全幅の行（概要、全幅のキャプション）の中心は段間にあり、
+    /// 中心で決めると左右どちらの段の仕切りにもならないため。
     pub(crate) fn barrier_above(&self, left: Coord, right: Coord, y: Coord, skip: usize) -> Coord {
         self.lines
             .iter()
             .filter(|l| l.barrier && l.caption != Some(skip))
-            .filter(|l| in_range(center_x(&l.line.bbox), left, right))
+            .filter(|l| l.line.bbox.x < right && l.line.bbox.right() > left)
             .map(|l| center_y(&l.line.bbox))
             .filter(|&cy| cy < y)
             .max()
@@ -524,7 +542,7 @@ impl<'a> PageCtx<'a> {
         self.lines
             .iter()
             .filter(|l| l.barrier && l.caption != Some(skip))
-            .filter(|l| in_range(center_x(&l.line.bbox), left, right))
+            .filter(|l| l.line.bbox.x < right && l.line.bbox.right() > left)
             .map(|l| center_y(&l.line.bbox))
             .filter(|&cy| cy > y)
             .min()
@@ -739,11 +757,13 @@ fn collect_elements(
 
 /// 外接矩形の左右と上と、キャプションとの間にある、隙間が本文のフォントサイズの 1.0 倍以内の行を足す。
 /// 足すのは 2 回までで、2 回目は 1 回目に足した行まで含めた矩形との隙間で決める（設計書 7 章「図の範囲」）。
+/// `range` は要素を探した縦の範囲（[`PageCtx::search_range`]）で、行の縦の中心がその中にあるものだけを足す。
+/// キャプションの向こうと、最も近い仕切りの行の向こうへは広げない。
 fn add_label_fragments(
     ctx: &PageCtx<'_>,
     cap: &Caption,
     union: Rect,
-    caption_below: bool,
+    range: (Coord, Coord),
     body_size: Coord,
 ) -> Rect {
     let limit = thresholds::FIGURE_LABEL_GAP.of(body_size);
@@ -762,14 +782,7 @@ fn add_label_fragments(
                 continue;
             }
             let cy = center_y(&b);
-            // 外接矩形から見てキャプションの側は、キャプションとの間までにし、キャプションの向こうへは広げない。
-            // それ以外の側（左右と、キャプションと反対の側）は隙間だけで決める。
-            let side_ok = if caption_below {
-                cy < cap.rect.y
-            } else {
-                cy > cap.rect.bottom()
-            };
-            if side_ok && rect_gap(&b, &base) <= limit {
+            if cy > range.0 && cy < range.1 && rect_gap(&b, &base) <= limit {
                 rect = rect.union(&b);
                 if let Some(a) = added.get_mut(k) {
                     *a = true;
