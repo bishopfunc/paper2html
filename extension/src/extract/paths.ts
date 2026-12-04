@@ -87,7 +87,12 @@ export function splitSubpaths(data: ArrayLike<number>): Subpath[] {
   const read = (i: number, n: number): number[] | null => {
     if (i + n > data.length) return null;
     const v: number[] = [];
-    for (let k = 0; k < n; k += 1) v.push(Number(data[i + k]));
+    for (let k = 0; k < n; k += 1) {
+      const x: unknown = data[i + k];
+      // 数でない値（配列に入った null や文字列）を 0 とみなさない。
+      if (typeof x !== 'number') return null;
+      v.push(x);
+    }
     return finite(...v) ? v : null;
   };
   let i = 0;

@@ -36,6 +36,7 @@ describe('renderGeometry', () => {
     expect(renderGeometry({ x: 0, y: 0, w: 0, h: 64 }, 10, 10)).toBeNull();
     expect(renderGeometry({ x: 0, y: 0, w: 64, h: 64 }, 0, 10)).toBeNull();
     expect(renderGeometry({ x: Number.NaN, y: 0, w: 64, h: 64 }, 10, 10)).toBeNull();
+    expect(renderGeometry({ x: 0, y: 0, w: 64, h: 64 }, Number.POSITIVE_INFINITY, 10)).toBeNull();
   });
 });
 

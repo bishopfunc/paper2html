@@ -30,6 +30,7 @@ export function renderGeometry(rect: RectUnits, width: number, height: number): 
   const wPt = rect.w / 64;
   const hPt = rect.h / 64;
   if (!(wPt > 0) || !(hPt > 0) || !(width > 0) || !(height > 0)) return null;
+  if (!Number.isFinite(width) || !Number.isFinite(height)) return null;
   const scale = Math.min(width / wPt, height / hPt);
   const tx = (-scale * rect.x) / 64;
   const ty = (-scale * rect.y) / 64;

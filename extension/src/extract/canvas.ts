@@ -8,17 +8,22 @@ interface CanvasAndContext {
   context: OffscreenCanvasRenderingContext2D | null;
 }
 
+/** キャンバスの幅と高さが、有限の正の数か。 */
+function validSize(width: number, height: number): boolean {
+  return Number.isFinite(width) && Number.isFinite(height) && width > 0 && height > 0;
+}
+
 /** OffscreenCanvas を作る CanvasFactory（pdf.js の BaseCanvasFactory と同じ形）。 */
 export class OffscreenCanvasFactory {
   create(width: number, height: number): CanvasAndContext {
-    if (!(width > 0) || !(height > 0)) throw new Error('キャンバスの大きさが不正');
+    if (!validSize(width, height)) throw new Error('キャンバスの大きさが不正');
     const canvas = new OffscreenCanvas(width, height);
     return { canvas, context: canvas.getContext('2d', { willReadFrequently: true }) };
   }
 
   reset(cc: CanvasAndContext, width: number, height: number): void {
     if (cc.canvas === null) throw new Error('キャンバスがない');
-    if (!(width > 0) || !(height > 0)) throw new Error('キャンバスの大きさが不正');
+    if (!validSize(width, height)) throw new Error('キャンバスの大きさが不正');
     cc.canvas.width = width;
     cc.canvas.height = height;
   }

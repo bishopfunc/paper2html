@@ -31,6 +31,10 @@ describe('splitSubpaths', () => {
     ]);
   });
 
+  it('数でない座標を含むサブパスは捨てる', () => {
+    expect(splitSubpaths([M, 0, 0, L, null as unknown as number, 0])).toEqual([]);
+  });
+
   it('途中で切れた列と知らない命令の後は読まない', () => {
     expect(splitSubpaths([M, 0, 0, L, 1])).toEqual([]);
     expect(splitSubpaths([M, 0, 0, L, 1, 1, 9, M, 5, 5, L, 6, 6])).toEqual([]);
