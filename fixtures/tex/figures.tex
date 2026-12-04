@@ -1,0 +1,81 @@
+% 図の範囲を確かめる論文（設計書 7 章「図の範囲」「描く画素数」、14 章「図と画像」）。
+% キャプションのない画像、64 × 64 px の画像だけの図、軸のラベルが枠の外にあるベクターの図、
+% 低い解像度の画像に文字を重ねた図、行頭に「Figure 3 shows」がある段落、付録の図（本編と同じ番号の図と Figure A.2）を含む。
+% コアの単体テスト（crates/pdf2html-core/src/figures/tests.rs）は、この組み方を写した配置で書く。
+% npm run fixtures で fixtures/pdf/figures.pdf を作り直す。figures-raster.png は 64 × 64 px の確認用の画像。
+\pdftrailerid{pdf2html-figures}
+\documentclass{article}
+\usepackage{graphicx}
+\usepackage{tikz}
+\usepackage{pgfplots}
+\pgfplotsset{compat=1.18}
+\title{Figures for pdf2html}
+\author{Alice Example}
+\date{}
+\begin{document}
+\maketitle
+
+\begin{center}
+  \includegraphics[width=3cm]{figures-raster.png}
+\end{center}
+
+\section{Introduction}
+This paper places figures of several kinds. The image above has no caption and should still appear.
+The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog again.
+The quick brown fox jumps over the lazy dog once more, so that this paragraph spans several lines.
+
+\begin{figure}[h]
+  \centering
+  \includegraphics[width=5cm]{figures-raster.png}
+  \caption{A raster image drawn larger than its pixels.}
+  \label{fig:raster}
+\end{figure}
+
+The raster image in Figure~\ref{fig:raster} has only 64 by 64 pixels, so the viewer should not draw it with more pixels.
+The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog again.
+
+\begin{figure}[h]
+  \centering
+  \begin{tikzpicture}
+    \begin{axis}[width=7cm, height=4.5cm, xlabel={Epoch}, ylabel={Loss}, title={(a)}]
+      \addplot[domain=0:10, samples=20] {exp(-x/3)};
+    \end{axis}
+  \end{tikzpicture}
+  \caption{A vector plot whose tick labels and axis labels lie outside the frame.}
+  \label{fig:vector}
+\end{figure}
+
+\begin{figure}[h]
+  \centering
+  \begin{tikzpicture}
+    \node[inner sep=0] (img) {\includegraphics[width=4cm]{figures-raster.png}};
+    \node[fill=white] at (img.center) {Label};
+  \end{tikzpicture}
+  \caption{A low resolution image with a text label drawn over it.}
+  \label{fig:overlay}
+\end{figure}
+
+Figure~\ref{fig:overlay} shows a label drawn over the image, and this line must stay in the body text.
+The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog again.
+Figure~\ref{fig:vector} plots the loss.
+
+\appendix
+\section{More figures}
+\setcounter{figure}{0}
+\begin{figure}[h]
+  \centering
+  \includegraphics[width=3cm]{figures-raster.png}
+  \caption{An appendix figure that repeats the number of the first figure.}
+\end{figure}
+
+\renewcommand{\thefigure}{A.\arabic{figure}}
+\begin{figure}[h]
+  \centering
+  \includegraphics[width=3cm]{figures-raster.png}
+  \caption{An appendix figure with a prefixed number.}
+  \label{fig:appendix}
+\end{figure}
+
+Figure~\ref{fig:appendix} is in the appendix. A reference to Figure 1 points to the first figure in the body.
+
+\end{document}

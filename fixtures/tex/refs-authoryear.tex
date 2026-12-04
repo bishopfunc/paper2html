@@ -1,0 +1,36 @@
+% 著者と年の引用と、ぶら下げインデントの参考文献を確かめる論文（設計書 7 章「参考文献の一覧」「本文の引用」）。
+% (Kim et al., 2018)、Lee and Park (2019)、同じ著者で年に英字の付いた 2020a と 2020b、同じ姓と年で項目が 2 つに当たる引用を含む。
+% コアの単体テスト（crates/pdf2html-core/src/refs/tests.rs）は、この組み方を写した配置で書く。
+% npm run fixtures で fixtures/pdf/refs-authoryear.pdf を作り直す。
+\pdftrailerid{pdf2html-refs-authoryear}
+\documentclass{article}
+\usepackage[round]{natbib}
+\title{Author-year References for pdf2html}
+\author{Alice Example}
+\date{}
+\begin{document}
+\maketitle
+
+\section{Introduction}
+Neural solvers for fluids~\citep{kim} are fast, and \citet{lee} extended them.
+\citet{parka} and \citet{parkb} are two papers by the same author in the same year.
+Two authors share a surname and a year: \citet{chenx} and \citet{cheny}.
+
+\begin{thebibliography}{6}
+\bibitem[Kim et~al.(2018)Kim, Azevedo, and Thuerey]{kim}
+Kim, B., Azevedo, V. C., and Thuerey, N. 2018.
+Deep fluids: A generative network for parameterized fluid simulations.
+\emph{Computer Graphics Forum}.
+\bibitem[Lee and Park(2019)]{lee}
+Lee, J. and Park, A. 2019. Another title that is long enough to wrap onto a second line in the list.
+\bibitem[Park(2020a)]{parka}
+Park, A. 2020a. The first paper of the year.
+\bibitem[Park(2020b)]{parkb}
+Park, A. 2020b. The second paper of the year.
+\bibitem[Chen(2021)]{chenx}
+Chen, X. 2021. A paper by one Chen.
+\bibitem[Chen(2021)]{cheny}
+Chen, Y. 2021. A paper by another Chen.
+\end{thebibliography}
+
+\end{document}
