@@ -4,13 +4,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { inflateSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
-import {
-  ICON_SIZES,
-  iconManifestPath,
-  iconPngPath,
-  iconSvgPath,
-  renderIcon,
-} from '../../scripts/icons.ts';
+import { ICON_SIZES, iconPngPath, iconSvgPath, renderIcon } from '../../scripts/icons.ts';
 import { repoRoot } from '../../scripts/tools.ts';
 
 interface DecodedPng {
@@ -21,33 +15,51 @@ interface DecodedPng {
 
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 
-/** 8 ビットの RGBA で、インターレースのない PNG だけを読む。ほかの形なら投げる。 */
+/**
+ * 8 ビットの RGBA で、インターレースのない PNG だけを読む。
+ * ほかの形と、途中で切れた PNG は投げる（壊れた PNG を、0 で埋めた画素として通さないため）。
+ */
 function decodeRgbaPng(file: Buffer): DecodedPng {
-  if (!file.subarray(0, 8).equals(PNG_SIGNATURE)) throw new Error('PNG の署名がない');
-  let width = 0;
-  let height = 0;
+  if (file.length < 8 || !file.subarray(0, 8).equals(PNG_SIGNATURE)) throw new Error('PNG の署名がない');
+  let header: { width: number; height: number } | null = null;
+  let ended = false;
   const idat: Buffer[] = [];
   let offset = 8;
-  while (offset + 8 <= file.length) {
+  while (offset < file.length) {
+    if (offset + 12 > file.length) throw new Error('PNG のチャンクが途中で切れている');
     const length = file.readUInt32BE(offset);
+    if (offset + 12 + length > file.length) throw new Error('PNG のチャンクが途中で切れている');
     const type = file.toString('latin1', offset + 4, offset + 8);
     const data = file.subarray(offset + 8, offset + 8 + length);
+    offset += 12 + length;
     if (type === 'IHDR') {
-      width = data.readUInt32BE(0);
-      height = data.readUInt32BE(4);
-      const [depth, colorType, , , interlace] = [data[8], data[9], data[10], data[11], data[12]];
-      if (depth !== 8 || colorType !== 6 || interlace !== 0) {
-        throw new Error(`8 ビットの RGBA でない: depth=${String(depth)} colorType=${String(colorType)}`);
+      if (length !== 13) throw new Error(`IHDR の長さが 13 でない: ${String(length)}`);
+      const width = data.readUInt32BE(0);
+      const height = data.readUInt32BE(4);
+      const [depth, colorType, compression, filterMethod, interlace] = data.subarray(8, 13);
+      if (width === 0 || height === 0) throw new Error('PNG の幅か高さが 0');
+      if (depth !== 8 || colorType !== 6 || compression !== 0 || filterMethod !== 0 || interlace !== 0) {
+        throw new Error(
+          `8 ビットの RGBA でインターレースのない PNG でない: depth=${String(depth)} colorType=${String(colorType)} ` +
+            `compression=${String(compression)} filter=${String(filterMethod)} interlace=${String(interlace)}`,
+        );
       }
+      header = { width, height };
     } else if (type === 'IDAT') {
       idat.push(data);
     } else if (type === 'IEND') {
+      ended = true;
       break;
     }
-    offset += 12 + length;
   }
+  if (header === null) throw new Error('PNG に IHDR がない');
+  if (!ended) throw new Error('PNG に IEND がない');
+  const { width, height } = header;
   const raw = inflateSync(Buffer.concat(idat));
   const stride = width * 4;
+  if (raw.length !== height * (stride + 1)) {
+    throw new Error(`PNG の画素のバイト数が合わない: ${String(raw.length)}`);
+  }
   const pixels = Buffer.alloc(stride * height);
   for (let y = 0; y < height; y += 1) {
     const filter = raw[y * (stride + 1)];
@@ -91,21 +103,29 @@ function readManifest(): unknown {
   return JSON.parse(readFileSync(join(repoRoot, 'extension', 'public', 'manifest.json'), 'utf8'));
 }
 
-function iconsField(manifest: unknown, ...keys: readonly string[]): Record<string, unknown> {
+/** manifest の `icons` か `action.default_icon` の値（大きさからパスへの対応）。 */
+function iconsField(manifest: unknown, dottedKey: string): Record<string, unknown> {
   let value: unknown = manifest;
-  for (const key of keys) {
-    if (typeof value !== 'object' || value === null) throw new Error(`manifest に ${keys.join('.')} がない`);
+  for (const key of dottedKey.split('.')) {
+    if (typeof value !== 'object' || value === null) throw new Error(`manifest に ${dottedKey} がない`);
     value = (value as Record<string, unknown>)[key];
   }
-  if (typeof value !== 'object' || value === null) throw new Error(`manifest に ${keys.join('.')} がない`);
+  if (typeof value !== 'object' || value === null) throw new Error(`manifest に ${dottedKey} がない`);
   return value as Record<string, unknown>;
 }
 
+describe('decodeRgbaPng（テストの補助）', () => {
+  it('途中で切れた PNG は、0 で埋めずに投げる', () => {
+    const file = readFileSync(iconPngPath(16));
+    expect(() => decodeRgbaPng(file.subarray(0, file.length - 20))).toThrow('PNG のチャンクが途中で切れている');
+  });
+});
+
 describe('manifest のアイコン', () => {
-  it.each([['icons'], ['action', 'default_icon']])(
+  it.each(['icons', 'action.default_icon'])(
     '%s は、16、32、48、128 px のそれぞれに icons/icon<大きさ>.png を指す',
-    (...keys: string[]) => {
-      expect(iconsField(readManifest(), ...keys)).toEqual({
+    (dottedKey) => {
+      expect(iconsField(readManifest(), dottedKey)).toEqual({
         '16': 'icons/icon16.png',
         '32': 'icons/icon32.png',
         '48': 'icons/icon48.png',
@@ -114,11 +134,16 @@ describe('manifest のアイコン', () => {
     },
   );
 
-  it.each(ICON_SIZES)('manifest が指す %i px の PNG は、その大きさの RGBA の PNG としてある', (size) => {
-    const file = readFileSync(join(repoRoot, 'extension', 'public', iconManifestPath(size)));
-    const png = decodeRgbaPng(file);
-    expect([png.width, png.height]).toEqual([size, size]);
-  });
+  it.each(['icons', 'action.default_icon'])(
+    '%s が指す PNG は、どれも指した大きさの RGBA の PNG としてある',
+    (dottedKey) => {
+      for (const [size, path] of Object.entries(iconsField(readManifest(), dottedKey))) {
+        if (typeof path !== 'string') throw new Error(`manifest の ${dottedKey}.${size} が文字列でない`);
+        const png = decodeRgbaPng(readFileSync(join(repoRoot, 'extension', 'public', path)));
+        expect([png.width, png.height]).toEqual([Number(size), Number(size)]);
+      }
+    },
+  );
 });
 
 describe('アイコンの PNG と元の SVG', () => {
@@ -126,12 +151,13 @@ describe('アイコンの PNG と元の SVG', () => {
     '%i px の PNG は、元の SVG を描いた結果と画素ごとに 2 以内で一致する（SVG を直して npm run icons を流していなければ落ちる）',
     (size) => {
       const committed = decodeRgbaPng(readFileSync(iconPngPath(size)));
-      const rendered = decodeRgbaPng(renderIcon(size)).pixels;
-      expect(committed.pixels.length).toBe(rendered.length);
-      // 機種による浮動小数点の丸めの差で、縁の画素の値が 1 ずれうるので、差の最大だけを見る。
+      const rendered = decodeRgbaPng(renderIcon(size));
+      expect([committed.width, committed.height]).toEqual([rendered.width, rendered.height]);
+      // 描く機種が変わると、浮動小数点の丸めの差で縁の画素の値が 1 ずれうる。
+      // その差を許し、図形を変えたとき（差が数十以上になる）だけを落とすため、許す差を 2 にする。
       let maxDiff = 0;
-      for (let i = 0; i < rendered.length; i += 1) {
-        maxDiff = Math.max(maxDiff, Math.abs((committed.pixels[i] ?? 0) - (rendered[i] ?? 0)));
+      for (let i = 0; i < rendered.pixels.length; i += 1) {
+        maxDiff = Math.max(maxDiff, Math.abs((committed.pixels[i] ?? 0) - (rendered.pixels[i] ?? 0)));
       }
       expect(maxDiff).toBeLessThanOrEqual(2);
     },

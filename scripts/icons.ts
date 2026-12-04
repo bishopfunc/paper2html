@@ -14,11 +14,6 @@ export type IconSize = (typeof ICON_SIZES)[number];
 export const iconDir = join(repoRoot, 'extension', 'public', 'icons');
 export const iconSvgPath = join(iconDir, 'icon.svg');
 
-/** manifest に書く、拡張のルートからの PNG のパス。 */
-export function iconManifestPath(size: IconSize): string {
-  return `icons/icon${String(size)}.png`;
-}
-
 export function iconPngPath(size: IconSize): string {
   return join(iconDir, `icon${String(size)}.png`);
 }

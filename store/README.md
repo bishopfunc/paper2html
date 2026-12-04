@@ -20,7 +20,7 @@ Chrome Web Store の掲載と申請に使う文書と画像の置き場所（設
   まだ提供していない機能を説明文に残すと、審査と利用者に、ない機能を約束することになるため。
 - 説明文とプライバシーポリシーの語が、設計書 10 章「用語」にそろっている。
 - 権限が設計書 12 章「manifest の権限」と manifest.json に合っている。
-  15 章 U2 で `optional_host_permissions` を使うと決めたら、3 つの文書の「U2 で決まったら足す」の箇所を埋める。
+  15 章 U2 で `optional_host_permissions` を使うと決めたら、説明文、プライバシーポリシー（日本語と英語の両方）、審査に添える説明の、U2 の結果で直すと書いた箇所を埋める。
 - 架空の数値（変換の速さ、利用者の数）と、架空の利用者の声を書いていない（[docs/dev/ui.md](../docs/dev/ui.md)「使わない見た目」）。
   変換の時間を書くなら、Chrome で測った値を、機種と日付とともに書く。
 
@@ -48,7 +48,7 @@ viewer の文言とエラーの文言が日本語だけなので、英語の掲�
 撮り方：
 
 1. `npm run build` で `dist/` を作り、Chrome の chrome://extensions で `dist/` を読み込む。
-2. `fixtures/pdf/` の PDF をローカルの HTTP サーバーから配り（`python3 -m http.server --directory fixtures/pdf` など）、Chrome のタブで開いて、ツールバーのアイコンを押す。
+2. `fixtures/pdf/` の PDF をローカルの HTTP サーバーから配り（`python3 -m http.server --bind 127.0.0.1 --directory fixtures/pdf` など）、Chrome のタブで開いて、ツールバーのアイコンを押す。
    第三者の論文は、著作権の許諾（CC BY など）を確かめたものだけを写す。
 3. viewer のタブで DevTools を開き、デバイスのツールバーで画面の大きさを 1280 × 800 にして、「スクリーンショットをキャプチャ」で撮る。
    CSS で描いた枠や、作り込んだ合成の画像にせず、実際の画面をそのまま置く（[docs/dev/ui.md](../docs/dev/ui.md)「使わない見た目」）。
@@ -61,3 +61,14 @@ viewer の文言とエラーの文言が日本語だけなので、英語の掲�
 | `02-math.png` | 別行数式と式の番号、「TeX をコピー」のボタン |
 | `03-figures-tables.png` | 本文の中の図とキャプション、表 |
 | `04-toolbar.png` | Chrome で PDF を開いたタブと、ツールバーの pdf2html のアイコン。ブラウザの枠を写すので、DevTools ではなく OS のスクリーンショットで撮り、1280 × 800 px に切り抜く |
+
+## 参考資料
+
+store/ の文書が根拠にした Chrome の文書（どれも 2026-12-04 に読んだ）。
+
+- Supplying Images：https://developer.chrome.com/docs/webstore/images
+- Store listing：https://developer.chrome.com/docs/webstore/cws-dashboard-listing
+- Privacy practices：https://developer.chrome.com/docs/webstore/cws-dashboard-privacy
+- manifest の description：https://developer.chrome.com/docs/extensions/reference/manifest/description
+- User Data FAQ：https://developer.chrome.com/docs/webstore/program-policies/user-data-faq
+- Limited Use：https://developer.chrome.com/docs/webstore/program-policies/limited-use

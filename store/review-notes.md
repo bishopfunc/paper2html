@@ -35,6 +35,9 @@ U2 で `activeTab` だけでは PDF を取得できないと分かり、`optiona
 - 許可を求めるのは、利用者がアイコンを押したタブのオリジンだけであること。
 - 取得のあとに `chrome.permissions.remove` で取り消すか、残すか（残すなら、拡張の詳細で取り消せること）。
 
+あわせて、上の activeTab の文から PDF の取得の記述を外し、U2 で確かめた activeTab の役割（タブの URL を読むことなど）だけを書く。
+直さないと、activeTab で取得できるとする文と、取得できないので求めるとする文が食い違うため。
+
 ## リモートのコード（Remote code）
 
 「No, I am not using remote code」を選ぶ。
