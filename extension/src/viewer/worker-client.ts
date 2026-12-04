@@ -60,6 +60,8 @@ export interface ExtractClientOptions {
   renderTimeoutMs?: number;
   setTimeout?: (fn: () => void, ms: number) => unknown;
   clearTimeout?: (handle: unknown) => void;
+  /** 開き直しに失敗し、残りの図をどれも描けなくなったときに 1 回だけ呼ぶ（設計書 6 章）。 */
+  onUnavailable?: () => void;
 }
 
 interface ExtractPending {
@@ -97,6 +99,8 @@ export class ExtractClient {
   private reopened = false;
   /** 開き直しに失敗したか。失敗したら、その後の描画はすべて unavailable にする。 */
   private openFailed = false;
+  /** extract を送る前に Worker が error を出したか（Worker の読み込みの失敗など）。 */
+  private failedBeforeExtract = false;
   private released = false;
 
   constructor(options: ExtractClientOptions) {
@@ -107,6 +111,10 @@ export class ExtractClient {
 
   /** PDF を抽出する。pdf は手元に持ち、写しを Worker に移す（設計書 6 章）。 */
   extract(pdf: Uint8Array, resources: PdfjsResources): Promise<Extracted> {
+    if (this.failedBeforeExtract || this.released) {
+      // 応答できない Worker に送って、制限時間まで待たないようにする。
+      return Promise.reject(new ExtractError('parse'));
+    }
     this.pdf = pdf;
     this.resources = resources;
     return new Promise<Extracted>((resolve, reject) => {
@@ -150,6 +158,7 @@ export class ExtractClient {
     this.pdf = null;
     const current = this.current;
     if (current?.type === 'render') this.finishRender(current, new RenderError('unavailable'));
+    if (current?.type === 'extract') this.finishExtract(current, new ExtractError('parse'));
     for (const job of this.queue.splice(0)) job.reject(new RenderError('unavailable'));
   }
 
@@ -223,6 +232,16 @@ export class ExtractClient {
       // Worker の中の処理されない例外。その Worker の状態を信用できないので作り直す（設計書 6 章）。
       this.recreate();
       this.finishRender(current, new RenderError('crashed'));
+    } else if (this.pdf === null) {
+      // extract を送る前（PDF の取得中）の error。extract を呼ばれたらすぐ失敗させる。
+      this.failedBeforeExtract = true;
+      this.worker.terminate();
+    } else if (this.reopened) {
+      // 作り直した Worker が open を処理している間の error は、open の失敗として扱う。
+      this.failOpen();
+    } else {
+      // 抽出のあと、描く要求を待っている間の error。次の要求に備えて作り直す。
+      this.recreate();
     }
   }
 
@@ -250,11 +269,17 @@ export class ExtractClient {
     this.pump();
   }
 
+  /** 開き直しに失敗した。どの図も描けないので、Worker を止めて PDF の元を手放す（設計書 6 章）。 */
   private failOpen(): void {
+    if (this.openFailed) return;
     this.openFailed = true;
+    this.reopened = false;
+    this.worker.terminate();
+    this.pdf = null;
     const current = this.current;
     if (current?.type === 'render') this.finishRender(current, new RenderError('unavailable'));
     for (const job of this.queue.splice(0)) job.reject(new RenderError('unavailable'));
+    this.options.onUnavailable?.();
   }
 
   /** Worker を止めて作り直し、open で文書を開き直させる（設計書 6 章）。 */
@@ -268,19 +293,20 @@ export class ExtractClient {
     if (this.post({ type: 'open', pdf: copy, resources }, [copy])) {
       this.reopened = true;
     } else {
-      this.openFailed = true;
+      this.failOpen();
     }
   }
 
   private pump(): void {
     if (this.current !== null || this.released) return;
+    // 描けないあいだは、待っている要求をまとめて失敗させる（再帰せずにループで回す）。
+    while (this.openFailed || this.pdf === null) {
+      const job = this.queue.shift();
+      if (job === undefined) return;
+      job.reject(new RenderError('unavailable'));
+    }
     const job = this.queue.shift();
     if (job === undefined) return;
-    if (this.openFailed || this.pdf === null) {
-      job.reject(new RenderError('unavailable'));
-      this.pump();
-      return;
-    }
     const id = this.nextId;
     this.nextId += 1;
     const timeout = this.reopened

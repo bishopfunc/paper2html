@@ -153,7 +153,7 @@ function afterFirstPaint(): Promise<void> {
 }
 
 /** 図と画像にする表と数式を、画面に近づいたときに描き始める。描くものがなくなったら Worker を止める。 */
-function startRegions(targets: RegionTarget[], client: ExtractClient): void {
+function startRegions(targets: RegionTarget[], client: ExtractClient): RegionRenderer {
   const renderer = new RegionRenderer(targets, {
     render: (request) => client.renderRegion(request),
     createObserver: createViewportObserver,
@@ -176,6 +176,7 @@ function startRegions(targets: RegionTarget[], client: ExtractClient): void {
     client.release();
   });
   renderer.start();
+  return renderer;
 }
 
 async function run(): Promise<void> {
@@ -201,8 +202,13 @@ async function run(): Promise<void> {
   });
 
   // PDF の取得と並行して、抽出 Worker の起動とコアの WASM の初期化を始める（設計書 7 章の 8）。
+  let renderer: RegionRenderer | null = null;
   const client = new ExtractClient({
     createWorker: () => new Worker(new URL('../extract/worker.ts', import.meta.url), { type: 'module' }),
+    // 作り直した Worker が開き直せなければ、まだ描いていない図をすべて失敗の文言にする（設計書 6 章）。
+    onUnavailable: () => {
+      renderer?.failAll();
+    },
   });
   const wasmReady = init();
   // 取得か抽出が先に失敗したときに、WASM の初期化の失敗が処理されない拒否として残らないようにする。
@@ -248,7 +254,7 @@ async function run(): Promise<void> {
     performance.measure('pdf2html:convert', { start: 0, end: performance.now() });
     performance.measure('pdf2html:after-fetch', { start: 'pdf2html:fetched', end: performance.now() });
     // 図と画像にする数式の描画は、変換の 1 秒に含めない（設計書 7 章「描き方」、U4）。
-    startRegions(article.targets, client);
+    renderer = startRegions(article.targets, client);
   } catch (e) {
     client.release();
     showError(toViewerError(e), src);

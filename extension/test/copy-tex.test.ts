@@ -2,8 +2,7 @@
 // 「TeX をコピー」の結果の知らせ方（設計書 9 章「表示の状態」の数式、docs/dev/ui.md「文言」）。
 
 import { describe, expect, it, vi } from 'vitest';
-import { COPIED_LABEL, COPY_FAILED_LABEL, COPY_FEEDBACK_MS, createCopyTex } from '../src/viewer/copy-tex.ts';
-import { COPY_TEX_LABEL } from '../src/viewer/render-math.ts';
+import { createCopyTex } from '../src/viewer/copy-tex.ts';
 
 /** 動いている時計を記録し、テストが fire() で進める時計。 */
 function fakeClock() {
@@ -32,7 +31,7 @@ function fakeClock() {
 
 function button(): HTMLButtonElement {
   const b = document.createElement('button');
-  b.textContent = COPY_TEX_LABEL;
+  b.textContent = 'TeX をコピー';
   return b;
 }
 
@@ -44,10 +43,10 @@ describe('createCopyTex', () => {
     const b = button();
     await copy('a^2', b);
     expect(written).toEqual(['a^2']);
-    expect(b.textContent).toBe(COPIED_LABEL);
-    expect(clock.delays).toEqual([COPY_FEEDBACK_MS]);
+    expect(b.textContent).toBe('コピーしました');
+    expect(clock.delays).toEqual([1500]);
     clock.fire();
-    expect(b.textContent).toBe(COPY_TEX_LABEL);
+    expect(b.textContent).toBe('TeX をコピー');
   });
 
   it('クリップボードに書けなければ「コピーできませんでした」を出し、TeX をコンソールに出さない', async () => {
@@ -56,10 +55,10 @@ describe('createCopyTex', () => {
     const copy = createCopyTex({ writeText: () => Promise.reject(new Error('denied')), ...clock });
     const b = button();
     await copy('\\secret', b);
-    expect(b.textContent).toBe(COPY_FAILED_LABEL);
+    expect(b.textContent).toBe('コピーできませんでした');
     expect(warn.mock.calls.flat().join(' ')).not.toContain('secret');
     clock.fire();
-    expect(b.textContent).toBe(COPY_TEX_LABEL);
+    expect(b.textContent).toBe('TeX をコピー');
   });
 
   it('続けて押されたら前の時計を止め、最後に押してから 1.5 秒後に元の文言に戻す', async () => {
@@ -70,6 +69,6 @@ describe('createCopyTex', () => {
     await copy('x', b);
     expect(clock.size()).toBe(1);
     clock.fire();
-    expect(b.textContent).toBe(COPY_TEX_LABEL);
+    expect(b.textContent).toBe('TeX をコピー');
   });
 });

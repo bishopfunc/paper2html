@@ -39,12 +39,21 @@
   --radius: 4px;
   --border-width: 1px;
   --focus-ring: 2px;
+  --focus-offset: 2px;
+  --underline-offset: 0.18em;
   /* 本文の列の最大の幅（設計書 9 章）。 */
   --column-max: 40em;
   --toc-width: 15rem;
   /* 上部のバーの高さ。題名と著者を 1 行ずつに切り詰めるので、高さは決まる。目次の sticky の位置に使う。 */
   --topbar-height: 3.75rem;
-  /* 本文の列と目次が並ぶ幅（64rem）は、CSS の変数を @media に書けないので viewer.css の @media に直接書く。 */
+  /* 狭い画面で開いた目次のパネルの高さの上限。 */
+  --toc-panel-max-height: 70vh;
+  /* 描けなかった図の枠の最小の高さ。 */
+  --failed-frame-min-height: 3rem;
+  /* 本文の列と目次が並ぶ幅（64rem）と、余白を詰める幅（40rem）は、CSS の変数を @media に書けないので viewer.css の @media に直接書く。 */
   --duration: 150ms;
   --ease-out: cubic-bezier(0.2, 0, 0, 1);
+  /* 図を描いている間の枠の明るさの変化（1 往復の半分の時間と、暗い側の不透明度）。 */
+  --loading-duration: 1.2s;
+  --loading-opacity: 0.55;
 }

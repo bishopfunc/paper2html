@@ -3,8 +3,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { buildArticle, buildToc } from '../src/viewer/document-view.ts';
-import { COPY_TEX_LABEL } from '../src/viewer/render-math.ts';
-import { fakeOutput } from './viewer-fake-output.ts';
+import { fakeFigure, fakeOutput } from './viewer-fake-output.ts';
 
 describe('buildArticle', () => {
   it('html を確かめて数式を描き、画像にする数式と図を描く対象として返す', () => {
@@ -28,7 +27,7 @@ describe('buildArticle', () => {
       'copy-tex',
       'equation-number',
     ]);
-    expect(equation?.querySelector('button')?.textContent).toBe(COPY_TEX_LABEL);
+    expect(equation?.querySelector('button')?.textContent).toBe('TeX をコピー');
   });
 
   it('許可リストの外の要素があれば、差し込まずに null を返す（セキュリティ）', () => {
@@ -39,8 +38,28 @@ describe('buildArticle', () => {
   it('図の枠の縦横の比を data-ratio から決め、幅を図の範囲の幅（px）までにする', () => {
     const article = buildArticle(fakeOutput(), document, () => undefined);
     const frame = article?.targets[0]?.frame;
+    expect(frame?.style.aspectRatio).toBe('19200 / 9600');
     // 19200 / 64 pt = 300 pt = 400 px
     expect(frame?.style.maxWidth).toBe('400px');
+  });
+
+  it('data-ratio がなければ、図の範囲の幅と高さから縦横の比を決める', () => {
+    const html =
+      '<figure id="fig-1"><div class="figure-frame" data-figure="0" data-testid="viewer-figure"></div></figure>';
+    const article = buildArticle(fakeOutput({ html }), document, () => undefined);
+    expect(article?.targets[0]?.frame.style.aspectRatio).toBe('19200 / 9600');
+  });
+
+  it('図の範囲の幅か高さが 0 以下なら、0 px の枠にせず「図を描けませんでした。」にする', () => {
+    const article = buildArticle(
+      fakeOutput({ figures: [fakeFigure(0, { w: 0 }), fakeFigure(1, { kind: 'table', h: -64 })] }),
+      document,
+      () => undefined,
+    );
+    expect(article?.targets.map((t) => t.kind)).toEqual(['math']);
+    const failed = [...(article?.fragment.querySelectorAll<HTMLElement>('.is-failed') ?? [])];
+    expect(failed.map((e) => e.textContent)).toEqual(['図を描けませんでした。', '表を描けませんでした。']);
+    expect(failed.map((e) => e.style.maxWidth)).toEqual(['', '']);
   });
 
   it('figures に番号のない図の枠は、その場で「図を描けませんでした。」にし、描く対象に入れない', () => {

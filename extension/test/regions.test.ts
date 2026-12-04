@@ -4,7 +4,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { buildArticle } from '../src/viewer/document-view.ts';
-import { MATH_IMAGE_ALT, RegionRenderer, type RegionTarget } from '../src/viewer/regions.ts';
+import { RegionRenderer, type RegionTarget } from '../src/viewer/regions.ts';
 import type { RegionRequest } from '../src/viewer/worker-client.ts';
 import { fakeOutput } from './viewer-fake-output.ts';
 
@@ -139,7 +139,7 @@ describe('RegionRenderer', () => {
     expect(s.requests[0]?.request).toMatchObject({ kind: 'math', index: 1, width: 80, height: 40 });
     s.requests[0]?.resolve(webp());
     await flush();
-    expect(math.frame.querySelector('img')?.alt).toBe(MATH_IMAGE_ALT);
+    expect(math.frame.querySelector('img')?.alt).toBe('数式');
   });
 
   it('描けなかったら、図、表、数式ごとの文言を枠に出し、ほかの枠はそのままにする', async () => {
@@ -154,6 +154,8 @@ describe('RegionRenderer', () => {
     expect(table.frame.textContent).toBe('表を描けませんでした。');
     expect(math.frame.textContent).toBe('数式を描けませんでした。');
     expect(math.frame.style.width).toBe('');
+    expect(math.frame.style.verticalAlign).toBe('');
+    expect(figure.frame.style.maxWidth).toBe('');
     expect(figure.frame.classList.contains('is-failed')).toBe(true);
     expect(figure.frame.hasAttribute('aria-busy')).toBe(false);
   });
@@ -203,5 +205,24 @@ describe('RegionRenderer', () => {
     await flush();
     expect(table.frame.querySelector('img')).toBeNull();
     expect(s.created).toHaveLength(1);
+    expect(s.idle()).toBe(0);
+  });
+
+  it('failAll で、描いていない対象をすべて失敗の文言にして観測をやめ、onIdle を呼ぶ', async () => {
+    const s = setup();
+    s.renderer.start();
+    const [figure, table, math] = s.targets;
+    if (figure === undefined || table === undefined || math === undefined) throw new Error('対象がない');
+    s.observer().enter(figure.frame);
+    s.renderer.failAll();
+    expect(table.frame.textContent).toBe('表を描けませんでした。');
+    expect(math.frame.textContent).toBe('数式を描けませんでした。');
+    expect(s.observer().observed.size).toBe(0);
+    expect(s.idle()).toBe(0);
+    // 描いている途中の図は、その要求の失敗で文言になり、そこで描くものがなくなる。
+    s.requests[0]?.reject(new Error('unavailable'));
+    await flush();
+    expect(figure.frame.textContent).toBe('図を描けませんでした。');
+    expect(s.idle()).toBe(1);
   });
 });

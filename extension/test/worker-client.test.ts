@@ -61,7 +61,11 @@ class FakeClock {
 function setup() {
   const workers: FakeWorker[] = [];
   const clock = new FakeClock();
+  let unavailable = 0;
   const client = new ExtractClient({
+    onUnavailable: () => {
+      unavailable += 1;
+    },
     createWorker: () => {
       const w = new FakeWorker();
       workers.push(w);
@@ -72,7 +76,7 @@ function setup() {
   });
   const worker = workers[0];
   if (worker === undefined) throw new Error('Worker が作られていない');
-  return { worker, workers, clock, client };
+  return { worker, workers, clock, client, unavailable: () => unavailable };
 }
 
 const PDF = new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d]);
@@ -149,6 +153,23 @@ describe('ExtractClient の extract', () => {
     clock.fire();
     worker.reply({ type: 'extracted', data: extracted() });
     await expect(promise).rejects.toMatchObject({ kind: 'timeout' });
+  });
+
+  it('extract を送る前（PDF の取得中）に Worker が error を出したら、extract をすぐ parse で失敗させる', async () => {
+    const { worker, clock, client } = setup();
+    worker.dispatchEvent(new Event('error'));
+    expect(worker.terminated).toBe(true);
+    await expect(client.extract(PDF, RESOURCES)).rejects.toMatchObject({ kind: 'parse' });
+    expect(worker.posted).toEqual([]);
+    expect(clock.delays()).toEqual([]);
+  });
+
+  it('抽出の途中で release したら、parse で失敗させて時計を止める', async () => {
+    const { clock, client } = setup();
+    const promise = client.extract(PDF, RESOURCES);
+    client.release();
+    await expect(promise).rejects.toMatchObject({ kind: 'parse' });
+    expect(clock.delays()).toEqual([]);
   });
 
   it('postMessage が投げたら parse の ExtractError で失敗し、時計を止める', async () => {
@@ -291,8 +312,8 @@ describe('ExtractClient の renderRegion', () => {
     expect(workers[1]?.posted[0]).toMatchObject({ type: 'open' });
   });
 
-  it('作り直した Worker が open に失敗したら、待っている図とまだ送っていない図を unavailable で失敗させる', async () => {
-    const { clock, workers, client } = await extractedSetup();
+  it('作り直した Worker が open に失敗したら、待っている図とまだ送っていない図を unavailable で失敗させ、Worker を止めて onUnavailable を 1 回呼ぶ', async () => {
+    const { clock, workers, client, unavailable } = await extractedSetup();
     void client.renderRegion(REGION).catch(() => undefined);
     clock.fire();
     const waiting = client.renderRegion({ ...REGION, index: 1 });
@@ -301,6 +322,57 @@ describe('ExtractClient の renderRegion', () => {
     await expect(waiting).rejects.toMatchObject({ kind: 'unavailable' });
     await expect(queued).rejects.toMatchObject({ kind: 'unavailable' });
     await expect(client.renderRegion({ ...REGION, index: 3 })).rejects.toMatchObject({ kind: 'unavailable' });
+    expect(workers[1]?.terminated).toBe(true);
+    expect(unavailable()).toBe(1);
+  });
+
+  it('作り直した Worker が open を処理している間に error を出したら、open の失敗として扱う', async () => {
+    const { clock, workers, client, unavailable } = await extractedSetup();
+    void client.renderRegion(REGION).catch(() => undefined);
+    clock.fire();
+    workers[1]?.dispatchEvent(new Event('error'));
+    expect(workers[1]?.terminated).toBe(true);
+    expect(unavailable()).toBe(1);
+    await expect(client.renderRegion({ ...REGION, index: 1 })).rejects.toMatchObject({ kind: 'unavailable' });
+  });
+
+  it('抽出のあと描く要求を待っている間に Worker が error を出したら、作り直して open で開き直す', async () => {
+    const { worker, workers, client } = await extractedSetup();
+    worker.dispatchEvent(new Event('error'));
+    expect(worker.terminated).toBe(true);
+    expect(workers[1]?.posted[0]).toMatchObject({ type: 'open' });
+    const promise = client.renderRegion(REGION);
+    const fresh = workers[1];
+    fresh?.reply({ type: 'regionRendered', requestId: lastRequestId(fresh), kind: 'figure', index: 0, blob: webp() });
+    await expect(promise).resolves.toBeInstanceOf(Blob);
+  });
+
+  it('作り直した Worker に open を送れなければ、open の失敗として扱う', async () => {
+    const workers: FakeWorker[] = [];
+    const clock = new FakeClock();
+    let unavailable = 0;
+    const client = new ExtractClient({
+      createWorker: () => {
+        const w = new FakeWorker();
+        // 2 つ目からの Worker は postMessage で投げる（送れない）。
+        w.throwOnPost = workers.length > 0;
+        workers.push(w);
+        return w as unknown as Worker;
+      },
+      setTimeout: clock.setTimeout,
+      clearTimeout: clock.clearTimeout,
+      onUnavailable: () => {
+        unavailable += 1;
+      },
+    });
+    const extracting = client.extract(PDF, RESOURCES);
+    workers[0]?.reply({ type: 'extracted', data: extracted() });
+    await extracting;
+    const first = client.renderRegion(REGION);
+    clock.fire();
+    await expect(first).rejects.toBeInstanceOf(RenderError);
+    expect(unavailable).toBe(1);
+    await expect(client.renderRegion(REGION)).rejects.toMatchObject({ kind: 'unavailable' });
   });
 
   it('release のあとは Worker を止め、待っている図と新しい図を unavailable で失敗させる', async () => {

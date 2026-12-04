@@ -26,17 +26,21 @@ export const MATH_IMAGE_ALT = '数式';
 
 const RATIO = /^([1-9][0-9]{0,9})\/([1-9][0-9]{0,9})$/;
 
+function isPositive(v: number): boolean {
+  return Number.isFinite(v) && v > 0;
+}
+
 /** 枠に失敗の文言を出す。 */
 function markFailed(frame: HTMLElement, label: RegionTarget['label']): void {
   frame.removeAttribute('aria-busy');
   frame.classList.remove('is-loading');
   frame.classList.add('is-failed');
-  // 数式の枠は em で大きさを決めているので、文言が収まるよう大きさの指定を外す。
-  if (label === 'math') {
-    frame.style.width = '';
-    frame.style.height = '';
-    frame.style.aspectRatio = '';
-  }
+  // 枠の大きさは描く画像に合わせて決めているので、文言が収まるよう大きさの指定を外す。
+  frame.style.width = '';
+  frame.style.height = '';
+  frame.style.maxWidth = '';
+  frame.style.aspectRatio = '';
+  frame.style.verticalAlign = '';
   const message = frame.ownerDocument.createElement('span');
   message.className = 'region-failed';
   message.textContent = regionFailureMessage(label);
@@ -59,9 +63,14 @@ export function collectTargets(root: ParentNode, output: ConvertOutput, failedMa
       continue;
     }
     const label = figure.kind === 'table' ? 'table' : 'figure';
+    if (!isPositive(figure.w) || !isPositive(figure.h)) {
+      // 範囲の幅か高さが 0 以下なら描けない。0 px の枠に潰さず、その場で失敗の文言にする。
+      markFailed(frame, label);
+      continue;
+    }
     if (ratio !== null) {
       frame.style.aspectRatio = `${ratio[1] ?? '1'} / ${ratio[2] ?? '1'}`;
-    } else if (figure.w > 0 && figure.h > 0) {
+    } else {
       frame.style.aspectRatio = `${String(figure.w)} / ${String(figure.h)}`;
     }
     // 表示の幅は、図の範囲の幅と本文の列の幅の小さいほう（設計書 7 章「描く画素数」）。
@@ -158,6 +167,21 @@ export class RegionRenderer {
     for (const frame of this.byFrame.keys()) observer.observe(frame);
   }
 
+  /**
+   * 描いていない対象をすべて失敗の文言にする（作り直した Worker が開き直せず、どの図も描けなくなったとき。設計書 6 章）。
+   * 描いている途中の対象は、その要求の失敗で文言になる。
+   */
+  failAll(): void {
+    if (this.disposed) return;
+    for (const target of this.byFrame.values()) {
+      this.observer?.unobserve(target.frame);
+      markFailed(target.frame, target.label);
+      this.remaining -= 1;
+    }
+    this.byFrame.clear();
+    this.finishIfIdle();
+  }
+
   /** 観測をやめ、作った blob の URL をすべて解放する（pagehide）。 */
   dispose(): void {
     this.disposed = true;
@@ -222,7 +246,7 @@ export class RegionRenderer {
   }
 
   private finishIfIdle(): void {
-    if (this.remaining > 0 || this.idle) return;
+    if (this.remaining > 0 || this.idle || this.disposed) return;
     this.idle = true;
     this.observer?.disconnect();
     this.observer = null;

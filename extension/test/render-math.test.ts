@@ -90,7 +90,16 @@ describe('sizeMathFrame', () => {
     const el = document.createElement('div');
     sizeMathFrame(el, { ...math(0, null, true), width: 8000, height: 2000 });
     expect(el.style.width).toBe('8em');
+    expect(el.style.aspectRatio).toBe('8 / 2');
     expect(el.style.height).toBe('');
+  });
+
+  it('幅か高さの片方でも 0 以下なら、範囲の縦横の比で高さ 1em の枠にする', () => {
+    const el = document.createElement('span');
+    // 範囲は 1280 × 640（2:1）
+    sizeMathFrame(el, { ...math(0, null, false), w: 1280, h: 640, width: 3000, height: 0, depth: 0 });
+    expect(el.style.width).toBe('2em');
+    expect(el.style.height).toBe('1em');
   });
 
   it('TeX のない数式は、描いたときに枠の大きさを決める', () => {

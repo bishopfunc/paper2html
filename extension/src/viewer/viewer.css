@@ -111,7 +111,7 @@ body {
 .toc-link:focus-visible,
 .article a:focus-visible {
   outline: var(--focus-ring) solid var(--color-focus);
-  outline-offset: 2px;
+  outline-offset: var(--focus-offset);
   transition: none;
 }
 
@@ -212,7 +212,7 @@ body {
 .toc-link:hover {
   color: var(--color-accent);
   text-decoration: underline;
-  text-underline-offset: 0.2em;
+  text-underline-offset: var(--underline-offset);
 }
 
 .toc-number {
@@ -221,7 +221,7 @@ body {
 }
 
 /* 狭い画面では、目次は「目次」で開くパネルにする（設計書 9 章「表示の状態」の目次）。 */
-@media (max-width: 63.99rem) {
+@media (width < 64rem) {
   .toc {
     display: none;
   }
@@ -233,7 +233,7 @@ body {
     left: 0;
     z-index: 1;
     display: block;
-    max-height: 70vh;
+    max-height: var(--toc-panel-max-height);
     overflow-y: auto;
     padding: var(--space-3) var(--space-4) var(--space-4);
     border-bottom: var(--border-width) solid var(--color-border);
@@ -242,7 +242,7 @@ body {
 }
 
 /* 広い画面では、目次を本文の列の左に置き、「目次」のボタンを出さない。 */
-@media (min-width: 64rem) {
+@media (width >= 64rem) {
   .topbar-toc-toggle {
     display: none;
   }
@@ -314,8 +314,8 @@ body {
 .article a {
   color: var(--color-accent);
   text-decoration: underline;
-  text-decoration-thickness: 1px;
-  text-underline-offset: 0.18em;
+  text-decoration-thickness: var(--border-width);
+  text-underline-offset: var(--underline-offset);
 }
 
 .article a:hover {
@@ -393,7 +393,7 @@ figure {
 
 /* 描いている間は、文字を使わず面の明るさで示す（設計書 9 章「変換中の状態」）。 */
 .is-loading {
-  animation: region-loading 1.2s var(--ease-out) infinite alternate;
+  animation: region-loading var(--loading-duration) var(--ease-out) infinite alternate;
 }
 
 @keyframes region-loading {
@@ -402,7 +402,7 @@ figure {
   }
 
   to {
-    opacity: 0.55;
+    opacity: var(--loading-opacity);
   }
 }
 
@@ -425,7 +425,7 @@ figure {
   display: flex;
   align-items: center;
   justify-content: flex-start;
-  min-height: 3rem;
+  min-height: var(--failed-frame-min-height);
   padding: var(--space-2) var(--space-3);
   border: var(--border-width) solid var(--color-border);
 }
@@ -491,7 +491,7 @@ figure:has(> table) {
   font-variant-numeric: tabular-nums;
 }
 
-@media (max-width: 40rem) {
+@media (width < 40rem) {
   .topbar {
     padding: var(--space-2) var(--space-3);
   }

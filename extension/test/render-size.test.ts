@@ -71,6 +71,26 @@ describe('renderSize', () => {
     });
   });
 
+  it('範囲の幅か高さか表示の幅が有限でなければ、描かずに null を返す', () => {
+    for (const bad of [Number.NaN, Number.POSITIVE_INFINITY]) {
+      expect(renderSize({ ...base, displayWidth: 100, rectWidth: bad, rectHeight: 10 })).toBeNull();
+      expect(renderSize({ ...base, displayWidth: 100, rectWidth: 10, rectHeight: bad })).toBeNull();
+      expect(renderSize({ ...base, displayWidth: bad, rectWidth: 10, rectHeight: 10 })).toBeNull();
+    }
+  });
+
+  it('元の画素数が正の有限の値でなければ、頭打ちにしない', () => {
+    expect(
+      renderSize({
+        ...base,
+        displayWidth: 100,
+        rectWidth: 1,
+        rectHeight: 1,
+        pixelCap: { width: Number.NaN, height: 0 },
+      }),
+    ).toEqual({ width: 100, height: 100 });
+  });
+
   it('範囲の幅か高さか表示の幅が 0 以下なら、描かずに null を返す', () => {
     expect(renderSize({ ...base, displayWidth: 100, rectWidth: 0, rectHeight: 10 })).toBeNull();
     expect(renderSize({ ...base, displayWidth: 100, rectWidth: 10, rectHeight: 0 })).toBeNull();

@@ -33,10 +33,11 @@ const EM_PER_UNIT = 1 / 1000;
  */
 export function sizeMathFrame(el: HTMLElement, item: MathOutput): void {
   el.classList.add('math-frame');
-  // 幅と高さが 0 以下なら、範囲の縦横の比で高さ 1em の枠にする。
+  // 幅か高さが 0 以下なら、範囲の縦横の比で高さ 1em の枠にする（片方だけ使うと縦横の比が崩れるため）。
+  const sized = item.width > 0 && item.height > 0;
   const ratio = item.w > 0 && item.h > 0 ? item.w / item.h : 1;
-  const width = item.width > 0 ? item.width * EM_PER_UNIT : ratio;
-  const height = item.height > 0 ? item.height * EM_PER_UNIT : 1;
+  const width = sized ? item.width * EM_PER_UNIT : ratio;
+  const height = sized ? item.height * EM_PER_UNIT : 1;
   el.style.width = `${String(width)}em`;
   if (item.display) {
     el.style.aspectRatio = `${String(width)} / ${String(height)}`;

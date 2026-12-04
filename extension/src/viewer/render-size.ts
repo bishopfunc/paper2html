@@ -35,9 +35,7 @@ export interface RenderSizeInput {
  */
 export function renderSize(input: RenderSizeInput): { width: number; height: number } | null {
   const { displayWidth, rectWidth, rectHeight, pixelCap } = input;
-  if (!(rectWidth > 0) || !(rectHeight > 0) || !(displayWidth > 0) || !Number.isFinite(displayWidth)) {
-    return null;
-  }
+  if (!isPositive(rectWidth) || !isPositive(rectHeight) || !isPositive(displayWidth)) return null;
   // 拡大の設定などで 0 以下や有限でない値が来たら 1 とみなす。
   const dpr =
     Number.isFinite(input.devicePixelRatio) && input.devicePixelRatio > 0
@@ -46,7 +44,8 @@ export function renderSize(input: RenderSizeInput): { width: number; height: num
   let width = displayWidth * dpr;
   let height = (width * rectHeight) / rectWidth;
   const limits: [number, number][] = [[MAX_RENDER_PX, MAX_RENDER_PX]];
-  if (pixelCap !== null && pixelCap.width > 0 && pixelCap.height > 0) {
+  // 元の画素数が正の有限の値でなければ、頭打ちにしない。
+  if (pixelCap !== null && isPositive(pixelCap.width) && isPositive(pixelCap.height)) {
     limits.push([pixelCap.width, pixelCap.height]);
   }
   for (const [maxW, maxH] of limits) {
@@ -58,6 +57,10 @@ export function renderSize(input: RenderSizeInput): { width: number; height: num
     width: clampPx(Math.round(width)),
     height: clampPx(Math.round(height)),
   };
+}
+
+function isPositive(v: number): boolean {
+  return Number.isFinite(v) && v > 0;
 }
 
 function clampPx(v: number): number {
