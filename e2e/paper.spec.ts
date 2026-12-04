@@ -115,7 +115,6 @@ test.describe('viewer（2 段組みの論文）', () => {
     context,
     viewerUrl,
   }) => {
-    expectPending('math');
     // origin に chrome-extension:// の URL を渡すと「opaque origins には与えられない」と拒まれるので、
     // origin を付けずにコンテキストの全体に与える（Playwright 1.65.2 の Chromium で実測、2026-12-04）。
     await context.grantPermissions(['clipboard-read', 'clipboard-write']);

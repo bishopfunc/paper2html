@@ -1,0 +1,1245 @@
+//! 数式の字形の見分け方と、別行数式とインライン数式の切り出し
+//! （設計書 7 章「数式の字形の見分け方」「別行数式とインライン数式」、ADR-0004）。
+//!
+//! 証明の対象ではないので、普通の safe Rust で書く（設計書 4 章「コアの書き方」、15 章 U14）。
+
+use crate::math::symbols::{self, FontKind, Sym};
+use crate::thresholds;
+use crate::types::{Coord, DisplayMath, Input, Line, LineGroup, MathSpan, Rect};
+
+/// 判定に使う字形の値。
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct G<'a> {
+    /// 字形の番号（`Input::glyphs` の中の位置）。
+    pub id: usize,
+    /// 左端。
+    pub x: Coord,
+    /// 右端。
+    pub right: Coord,
+    /// ベースライン。
+    pub y: Coord,
+    /// 上端。
+    pub top: Coord,
+    /// 下端。
+    pub bottom: Coord,
+    /// フォントサイズ。
+    pub size: Coord,
+    /// フォントの種類。
+    pub kind: FontKind,
+    /// 文字列（生の UTF-8）。
+    pub text: &'a [u8],
+    /// 文字列がちょうど 1 文字なら、その文字。
+    pub ch: Option<char>,
+}
+
+impl G<'_> {
+    /// 横の中央。
+    pub fn center_x(&self) -> Coord {
+        // 細工した PDF の極端な座標で桁あふれしないよう、i64 で計算する。
+        mid(self.x, self.right)
+    }
+
+    /// 外接矩形。
+    pub fn rect(&self) -> Rect {
+        Rect {
+            x: self.x,
+            y: self.top,
+            w: self.right.saturating_sub(self.x),
+            h: self.bottom.saturating_sub(self.top),
+        }
+    }
+
+    fn is_letter(&self) -> bool {
+        self.ch.is_some_and(|c| c.is_alphabetic())
+    }
+
+    fn is_space(&self) -> bool {
+        self.ch.is_some_and(char::is_whitespace)
+    }
+}
+
+/// `a` と `b` の中央。i64 で計算するので桁あふれしない（結果は `a` と `b` の間なので Coord に収まる）。
+pub(crate) fn mid(a: Coord, b: Coord) -> Coord {
+    let m = (i64::from(a) + i64::from(b)) / 2;
+    Coord::try_from(m).unwrap_or(a)
+}
+
+/// 字形の値を引く。範囲外なら `None`。
+pub(crate) fn glyph(input: &Input, id: usize) -> Option<G<'_>> {
+    let g = input.glyphs.get(id)?;
+    let text = input.glyph_text(id);
+    Some(G {
+        id,
+        x: g.x,
+        right: g.x.saturating_add(g.w),
+        y: g.y,
+        top: g.y.saturating_sub(g.h),
+        bottom: g.y.saturating_add(g.depth),
+        size: g.size,
+        kind: symbols::font_kind(input.glyph_font(id)),
+        text,
+        ch: symbols::single_char(text),
+    })
+}
+
+/// 行の字形を x の順に引く（空白だけの字形は除く）。
+pub(crate) fn line_glyphs<'a>(input: &'a Input, line: &Line) -> Vec<G<'a>> {
+    let mut v: Vec<G<'a>> = line
+        .glyphs
+        .iter()
+        .filter_map(|&id| glyph(input, id))
+        .filter(|g| !g.is_space())
+        .collect();
+    v.sort_by_key(|g| (g.x, g.id));
+    v
+}
+
+/// 字形の列の基準のベースライン：大きな記号を除き、最も大きいフォントサイズの 0.85 倍以上の字形の、
+/// ベースラインの最頻値（設計書 7 章「TeX の組み立て」の 1）。字形がなければ `None`。
+pub(crate) fn reference_baseline(glyphs: &[G<'_>]) -> Option<(Coord, Coord)> {
+    let candidates: Vec<&G<'_>> = glyphs
+        .iter()
+        .filter(|g| g.kind != FontKind::LargeSymbol)
+        .collect();
+    let pool: Vec<&G<'_>> = if candidates.is_empty() {
+        glyphs.iter().collect()
+    } else {
+        candidates
+    };
+    let max = pool.iter().map(|g| g.size).max()?;
+    let mut counts: Vec<(Coord, usize)> = Vec::new();
+    for g in pool.iter().filter(|g| !smaller(g.size, max)) {
+        match counts.iter_mut().find(|(y, _)| *y == g.y) {
+            Some((_, c)) => *c += 1,
+            None => counts.push((g.y, 1)),
+        }
+    }
+    // 同じ数なら上の（y の小さい）ベースラインにする。
+    counts.sort_by_key(|&(y, c)| (core::cmp::Reverse(c), y));
+    counts.first().map(|&(y, _)| (y, max))
+}
+
+/// フォントサイズ `size` が、`base` の 0.85 倍より小さいか（設計書 7 章「数式の字形の見分け方」の上付きと下付き）。
+pub(crate) fn smaller(size: Coord, base: Coord) -> bool {
+    !thresholds::SCRIPT_SIZE.ge(i64::from(size), i64::from(base))
+}
+
+/// `b` が `a` の右にあるときの隙間（重なれば負）。
+fn gap(a: &G<'_>, b: &G<'_>) -> i64 {
+    i64::from(b.x) - i64::from(a.right)
+}
+
+fn is_digit(g: &G<'_>) -> bool {
+    g.ch.is_some_and(|c| c.is_ascii_digit())
+}
+
+fn is_open(g: &G<'_>) -> bool {
+    matches!(g.ch, Some('(' | '['))
+}
+
+fn is_close(g: &G<'_>) -> bool {
+    matches!(g.ch, Some(')' | ']'))
+}
+
+fn is_rel_op(g: &G<'_>) -> bool {
+    g.kind != FontKind::LargeSymbol && g.ch.is_some_and(symbols::is_relation_or_operator)
+}
+
+/// 上付きか下付きの位置にある小さい字形か（設計書 7 章「数式の字形の見分け方」の上付きと下付き）。
+fn script_position(g: &G<'_>, baseline: Coord, body: Coord) -> Option<bool> {
+    if !smaller(g.size, body) {
+        return None;
+    }
+    let raise = i64::from(baseline) - i64::from(g.y);
+    if thresholds::SUPERSCRIPT_RAISE.ge(raise, i64::from(body)) {
+        Some(true)
+    } else if thresholds::SUBSCRIPT_DROP.ge(-raise, i64::from(body)) {
+        Some(false)
+    } else {
+        None
+    }
+}
+
+/// 脚注と所属の記号に使う文字か。
+fn is_footnote_mark(g: &G<'_>) -> bool {
+    matches!(g.ch, Some('0'..='9' | '*' | '∗' | '†' | '‡' | ','))
+}
+
+/// 本文の語の右肩の脚注の番号と、著者名の右肩の所属の番号と、脚注の先頭の記号を見つける
+/// （設計書 7 章「数式の字形の見分け方」の上付きの但し書き）。
+fn footnote_marks(glyphs: &[G<'_>], baseline: Coord, body: Coord) -> Vec<bool> {
+    let n = glyphs.len();
+    let mut marks = vec![false; n];
+    let mut i = 0;
+    while i < n {
+        let raised = |k: usize| {
+            glyphs.get(k).is_some_and(|g| {
+                script_position(g, baseline, body) == Some(true) && is_footnote_mark(g)
+            })
+        };
+        if !raised(i) {
+            i += 1;
+            continue;
+        }
+        let start = i;
+        let mut end = i + 1;
+        while end < n && raised(end) {
+            end += 1;
+        }
+        let Some(first) = glyphs.get(start) else {
+            break;
+        };
+        // 直前の字形が、2 文字以上の英字の語の最後の字形（語のあとの句読点を 1 つまで許す）であること。
+        let mut word_before = false;
+        if start >= 1 {
+            let mut k = start - 1;
+            let mut prev = glyphs.get(k);
+            // 句読点は、語のすぐ後ろ（隙間がフォントサイズの 0.15 倍以下）にあるものだけを挟む。
+            if let Some(punct) = prev
+                && matches!(punct.ch, Some('.' | ',' | ';' | ':'))
+                && k >= 1
+                && glyphs
+                    .get(k - 1)
+                    .is_some_and(|w| gap(w, punct) <= thresholds::SPACE_GAP.of(w.size))
+            {
+                k -= 1;
+                prev = glyphs.get(k);
+            }
+            let adjacent = glyphs.get(start - 1);
+            if let (Some(p), Some(before), Some(adj)) =
+                (prev, k.checked_sub(1).and_then(|j| glyphs.get(j)), adjacent)
+            {
+                let near = gap(adj, first) <= thresholds::SPACE_GAP.of(first.size.max(adj.size));
+                let pair = gap(before, p) <= thresholds::SPACE_GAP.of(p.size);
+                word_before =
+                    near && p.is_letter() && before.is_letter() && pair && !p.kind.is_math();
+            }
+        }
+        // 行の先頭にあり、すぐ後ろに英字が続くもの（脚注の本文の先頭の記号）。
+        let line_start = start == 0
+            && glyphs.get(end).is_some_and(|next| {
+                next.is_letter()
+                    && glyphs
+                        .get(end - 1)
+                        .is_some_and(|last| gap(last, next) <= thresholds::SPACE_GAP.of(next.size))
+            });
+        if word_before || line_start {
+            for m in marks.iter_mut().take(end).skip(start) {
+                *m = true;
+            }
+        }
+        i = end;
+    }
+    marks
+}
+
+/// 行の中で対になる閉じ括弧の位置。
+/// 対の括弧を探す範囲の上限（字形の数）。細工した長い行で、括弧ごとに行の終わりまで探さないため。
+const PAREN_SEARCH: usize = 64;
+
+fn matching_close(glyphs: &[G<'_>], open: usize) -> Option<usize> {
+    let mut depth = 0usize;
+    for (k, g) in glyphs.iter().enumerate().skip(open).take(PAREN_SEARCH) {
+        if is_open(g) {
+            depth += 1;
+        } else if is_close(g) {
+            depth = depth.saturating_sub(1);
+            if depth == 0 {
+                return Some(k);
+            }
+        }
+    }
+    None
+}
+
+/// 行の字形ごとの、数式の字形の判定（範囲を広げた後）。
+pub(crate) struct LineMath {
+    /// 範囲を広げた後の、数式の字形か。
+    pub math: Vec<bool>,
+}
+
+/// 1 本の行の字形から数式の字形を決め、範囲を広げる（設計書 7 章「数式の字形の見分け方」）。
+pub(crate) fn line_math(glyphs: &[G<'_>], body: Coord) -> LineMath {
+    let n = glyphs.len();
+    let baseline = reference_baseline(glyphs).map_or(0, |(y, _)| y);
+    let footnote = footnote_marks(glyphs, baseline, body);
+    let mut script = vec![false; n];
+    let mut math = vec![false; n];
+    for (k, g) in glyphs.iter().enumerate() {
+        if footnote.get(k).copied().unwrap_or(false) {
+            continue;
+        }
+        let is_script = script_position(g, baseline, body).is_some();
+        script[k] = is_script;
+        math[k] = g.kind.is_math() || g.ch.is_some_and(symbols::is_math_unicode) || is_script;
+    }
+    let near = thresholds::MATH_NEIGHBOR_GAP.of(body);
+    // 演算子の名前に合う立体の英字の続き（`\log x` の log）に属する位置。
+    // 細工した長い行でも 1 回で引けるように、位置ごとの表にする。
+    let run_at = operator_run_table(glyphs);
+    let in_op = |j: usize| run_at.get(j).copied().flatten().is_some();
+    // 本文の斜体の 1 文字の英字（2 回当てて、隣の判定で増えた数式の字形も見る）。
+    for _ in 0..2 {
+        for k in 0..n {
+            let Some(g) = glyphs.get(k) else { continue };
+            if math[k]
+                || footnote.get(k).copied().unwrap_or(false)
+                || g.kind != FontKind::BodyItalic
+                || !g.ch.is_some_and(|c| c.is_ascii_alphabetic())
+            {
+                continue;
+            }
+            let prev = k.checked_sub(1).and_then(|j| glyphs.get(j));
+            let next = glyphs.get(k + 1);
+            let word_gap = thresholds::SPACE_GAP.of(g.size);
+            // 添字（`x_{ij}` の i）と演算子の名前（`\log x` の log）は、語の続きに数えない。
+            let joined_prev = prev.is_some_and(|p| {
+                p.is_letter() && gap(p, g) <= word_gap && !script[k - 1] && !in_op(k - 1)
+            });
+            let joined_next = next.is_some_and(|q| {
+                q.is_letter() && gap(g, q) <= word_gap && !script[k + 1] && !in_op(k + 1)
+            });
+            if joined_prev || joined_next {
+                continue;
+            }
+            let neighbor = |j: usize| {
+                math.get(j).copied().unwrap_or(false)
+                    || script.get(j).copied().unwrap_or(false)
+                    || in_op(j)
+            };
+            let mut hit = false;
+            if let Some(p) = prev
+                && gap(p, g) <= near
+                && (neighbor(k - 1) || is_rel_op(p))
+            {
+                hit = true;
+            }
+            if let Some(q) = next {
+                if gap(g, q) <= near && (neighbor(k + 1) || is_rel_op(q)) {
+                    hit = true;
+                }
+                // `f(x)`：直後の `(` から対になる `)` までが、本文の斜体の 1 文字の英字、数字、`,`、数式の字形だけのとき。
+                if !hit
+                    && gap(g, q) <= near
+                    && q.ch == Some('(')
+                    && let Some(close) = matching_close(glyphs, k + 1)
+                {
+                    // 括弧の中の斜体の英字も 1 文字に限る（`f(word)` の斜体の語を数式にしないため）。
+                    let single_letter = |j: usize| {
+                        let Some(c) = glyphs.get(j) else { return false };
+                        let word_gap = thresholds::SPACE_GAP.of(c.size);
+                        let apart = |o: Option<&G<'_>>, left: bool| {
+                            o.is_none_or(|o| {
+                                !o.is_letter()
+                                    || if left {
+                                        gap(o, c) > word_gap
+                                    } else {
+                                        gap(c, o) > word_gap
+                                    }
+                            })
+                        };
+                        apart(j.checked_sub(1).and_then(|i| glyphs.get(i)), true)
+                            && apart(glyphs.get(j + 1), false)
+                    };
+                    let inside_ok = (k + 2..close).all(|j| {
+                        glyphs.get(j).is_some_and(|c| {
+                            c.kind == FontKind::BodyItalic
+                                && c.ch.is_some_and(|ch| ch.is_ascii_alphabetic())
+                                && single_letter(j)
+                                || is_digit(c)
+                                || c.ch == Some(',')
+                                || math.get(j).copied().unwrap_or(false)
+                        })
+                    });
+                    // 中身のない `f()` は数式にしない。
+                    if inside_ok && close > k + 2 {
+                        // 括弧の中身と括弧も同じ数式に入れる（`f(x)` を 1 つのインライン数式にするため）。
+                        for m in math.iter_mut().take(close + 1).skip(k + 1) {
+                            *m = true;
+                        }
+                        hit = true;
+                    }
+                }
+            }
+            if hit {
+                math[k] = true;
+            }
+        }
+    }
+    // 数式の字形の直前に隙間なく付いた、立体の英字 1 文字（`\mathrm{d}t` の d）も数式の字形にする。
+    for k in 0..n {
+        let Some(g) = glyphs.get(k) else { continue };
+        if math[k]
+            || !matches!(g.kind, FontKind::BodyUpright { .. })
+            || !g.ch.is_some_and(|c| c.is_ascii_alphabetic())
+        {
+            continue;
+        }
+        let word_gap = thresholds::SPACE_GAP.of(g.size);
+        let starts_word = k
+            .checked_sub(1)
+            .and_then(|j| glyphs.get(j))
+            .is_none_or(|p| !p.is_letter() || gap(p, g) > word_gap);
+        let glued = glyphs.get(k + 1).is_some_and(|q| {
+            math.get(k + 1).copied().unwrap_or(false)
+                && gap(g, q) <= word_gap
+                && !script.get(k + 1).copied().unwrap_or(false)
+        });
+        if starts_word && glued {
+            math[k] = true;
+        }
+    }
+    expand(glyphs, &mut math, &footnote, &run_at, body);
+    LineMath { math }
+}
+
+/// 位置ごとの、その位置を含む演算子の名前の続きの範囲（[`operator_runs`]）。
+fn operator_run_table(glyphs: &[G<'_>]) -> Vec<Option<(usize, usize)>> {
+    let mut run_at: Vec<Option<(usize, usize)>> = vec![None; glyphs.len()];
+    for (rs, re) in operator_runs(glyphs) {
+        for slot in run_at.iter_mut().take(re).skip(rs) {
+            *slot = Some((rs, re));
+        }
+    }
+    run_at
+}
+
+/// 立体の英字の続きのうち、演算子の名前に合うものの範囲（始まり、終わり（含まない））。
+fn operator_runs(glyphs: &[G<'_>]) -> Vec<(usize, usize)> {
+    let mut runs = Vec::new();
+    let mut i = 0;
+    let n = glyphs.len();
+    while i < n {
+        let upright = |g: &G<'_>| {
+            matches!(g.kind, FontKind::BodyUpright { .. })
+                && g.ch.is_some_and(|c| c.is_ascii_alphabetic())
+        };
+        if !glyphs.get(i).is_some_and(upright) {
+            i += 1;
+            continue;
+        }
+        let mut end = i + 1;
+        while end < n
+            && glyphs.get(end).is_some_and(upright)
+            && glyphs
+                .get(end - 1)
+                .zip(glyphs.get(end))
+                .is_some_and(|(a, b)| gap(a, b) <= thresholds::SPACE_GAP.of(b.size))
+        {
+            end += 1;
+        }
+        let mut word = Vec::new();
+        for g in glyphs.iter().take(end).skip(i) {
+            word.extend_from_slice(g.text);
+        }
+        if symbols::is_operator_name(&word) {
+            runs.push((i, end));
+        }
+        i = end;
+    }
+    runs
+}
+
+/// 数式の字形の続きの左右の端と、はさまれた本文の字形を、同じ数式に入れる
+/// （設計書 7 章「数式の字形の見分け方」の範囲の広げ方）。
+fn expand(
+    glyphs: &[G<'_>],
+    math: &mut [bool],
+    footnote: &[bool],
+    run_at: &[Option<(usize, usize)>],
+    body: Coord,
+) {
+    let n = glyphs.len();
+    let near = thresholds::MATH_EXPAND_GAP.of(body);
+    let run_of = |k: usize| run_at.get(k).copied().flatten();
+    let expandable = |k: usize| {
+        glyphs.get(k).is_some_and(|g| {
+            !footnote.get(k).copied().unwrap_or(false)
+                && (is_digit(g) || is_rel_op(g) || is_open(g) || is_close(g) || run_of(k).is_some())
+        })
+    };
+    let mut added = vec![false; n];
+    // 左から右へ 1 回、右から左へ 1 回たどれば、数式の字形から外へ向かう続きはすべて入る。
+    // 変わらなくなるまで繰り返す書き方にしないのは、細工した長い行で、字形の数の 2 乗の時間がかかるため。
+    let mut k = 0;
+    while k + 1 < n {
+        let j = k + 1;
+        if math[k]
+            && !math[j]
+            && expandable(j)
+            && let (Some(a), Some(b)) = (glyphs.get(k), glyphs.get(j))
+            && gap(a, b) <= near
+        {
+            let (s, e) = run_of(j).unwrap_or((j, j + 1));
+            for m in s..e {
+                math[m] = true;
+                added[m] = true;
+            }
+            k = e.saturating_sub(1).max(j);
+            continue;
+        }
+        k += 1;
+    }
+    let mut k = n;
+    while k > 1 {
+        k -= 1;
+        let j = k - 1;
+        if math[k]
+            && !math[j]
+            && expandable(j)
+            && let (Some(a), Some(b)) = (glyphs.get(j), glyphs.get(k))
+            && gap(a, b) <= near
+        {
+            let (s, e) = run_of(j).unwrap_or((j, j + 1));
+            for m in s..e {
+                math[m] = true;
+                added[m] = true;
+            }
+            k = s + 1;
+        }
+    }
+    // 広げて入れた括弧のうち、対になる括弧が同じ数式にないものを外す（設計書 7 章「括弧は、対になる括弧も同じ数式に入るときだけ入れる」）。
+    // 数式ごとに左から 1 回たどり、開き括弧をスタックに積んで閉じ括弧と対にする。
+    // 対にならない閉じ括弧は、開き括弧が 1 つも開いていないところにしか現れず、
+    // 対にならない開き括弧は、それより後ろの対の外側にあるので、外しても他の対は崩れない。
+    for (start, end) in spans(glyphs, math, body) {
+        let mut opens: Vec<usize> = Vec::new();
+        let mut unpaired: Vec<usize> = Vec::new();
+        for k in start..end {
+            let Some(g) = glyphs.get(k) else { continue };
+            if is_open(g) {
+                opens.push(k);
+            } else if is_close(g) && opens.pop().is_none() {
+                unpaired.push(k);
+            }
+        }
+        unpaired.extend(opens);
+        for k in unpaired {
+            if added.get(k).copied().unwrap_or(false)
+                && let Some(m) = math.get_mut(k)
+            {
+                *m = false;
+            }
+        }
+    }
+    // 括弧を外して分かれた数式のうち、広げて入れた字形しかないもの（数式の字形から切り離された数字など）も外す。
+    for (start, end) in spans(glyphs, math, body) {
+        let only_added = (start..end).all(|k| added.get(k).copied().unwrap_or(false));
+        if only_added {
+            for m in math.iter_mut().take(end).skip(start) {
+                *m = false;
+            }
+        }
+    }
+}
+
+/// 数式の字形の続き（始まり、終わり（含まない））。隙間が本文のフォントサイズの 0.6 倍を超えたら分ける。
+fn spans(glyphs: &[G<'_>], math: &[bool], body: Coord) -> Vec<(usize, usize)> {
+    let near = thresholds::MATH_EXPAND_GAP.of(body);
+    let mut out = Vec::new();
+    let mut k = 0;
+    let n = glyphs.len();
+    while k < n {
+        if !math.get(k).copied().unwrap_or(false) {
+            k += 1;
+            continue;
+        }
+        let start = k;
+        let mut end = k + 1;
+        let mut right = glyphs.get(k).map_or(0, |g| g.right);
+        while end < n && math.get(end).copied().unwrap_or(false) {
+            let Some(g) = glyphs.get(end) else { break };
+            if i64::from(g.x) - i64::from(right) > near {
+                break;
+            }
+            right = right.max(g.right);
+            end += 1;
+        }
+        out.push((start, end));
+        k = end;
+    }
+    out
+}
+
+/// ページの Rule のうち、矩形を本文のフォントサイズの 0.2 倍ずつ広げた範囲に入る横長のもの（設計書 7 章「別行数式とインライン数式」）。
+fn rules_in(input: &Input, page: usize, rect: &Rect, body: Coord) -> Vec<usize> {
+    let pad = clamp(thresholds::MATH_RULE_PAD.of(body));
+    let area = Rect {
+        x: rect.x.saturating_sub(pad),
+        y: rect.y.saturating_sub(pad),
+        w: rect.w.saturating_add(pad.saturating_mul(2)),
+        h: rect.h.saturating_add(pad.saturating_mul(2)),
+    };
+    let Some(info) = input.pages.get(page) else {
+        return Vec::new();
+    };
+    info.rules
+        .range()
+        .filter(|&r| {
+            input.rules.get(r).is_some_and(|rule| {
+                let rr = rule.rect;
+                rr.w > rr.h
+                    && rr.x >= area.x
+                    && rr.right() <= area.right()
+                    && rr.y >= area.y
+                    && rr.bottom() <= area.bottom()
+            })
+        })
+        .collect()
+}
+
+fn clamp(v: i64) -> Coord {
+    Coord::try_from(v.clamp(i64::from(i32::MIN), i64::from(i32::MAX))).unwrap_or(0)
+}
+
+/// 字形の列の外接矩形。
+fn bbox(glyphs: &[&G<'_>]) -> Option<Rect> {
+    let mut r: Option<Rect> = None;
+    for g in glyphs {
+        let gr = g.rect();
+        r = Some(match r {
+            Some(b) => b.union(&gr),
+            None => gr,
+        });
+    }
+    r
+}
+
+/// 段落の行から、インライン数式の字形の続きを見つける（設計書 7 章「数式の字形の見分け方」「別行数式とインライン数式」）。
+pub(crate) fn find_inline(input: &Input, group: &LineGroup, body: Coord) -> Vec<MathSpan> {
+    let mut out = Vec::new();
+    for line in &group.lines {
+        let glyphs = line_glyphs(input, line);
+        let lm = line_math(&glyphs, body);
+        let baseline = reference_baseline(&glyphs).map_or(line.baseline, |(y, _)| y);
+        for (s, e) in spans(&glyphs, &lm.math, body) {
+            let members: Vec<&G<'_>> = glyphs.iter().take(e).skip(s).collect();
+            let Some(rect) = bbox(&members) else { continue };
+            let rules = rules_in(input, line.page, &rect, body);
+            let mut full = rect;
+            for &r in &rules {
+                if let Some(rule) = input.rules.get(r) {
+                    full = full.union(&rule.rect);
+                }
+            }
+            out.push(MathSpan {
+                page: line.page,
+                glyphs: members.iter().map(|g| g.id).collect(),
+                rules,
+                rect: full,
+                baseline_from_bottom: full.bottom().saturating_sub(baseline).max(0),
+                number: None,
+            });
+        }
+    }
+    out
+}
+
+/// 行の右端の式の番号の候補（`(3)`、`(3a)`、`(A.1)`）。前の字形から本文のフォントサイズの 1.0 倍を超えて離れたもの。
+/// 戻り値は `(` の位置と、括弧の中の文字列。
+fn equation_number(glyphs: &[G<'_>], body: Coord) -> Option<(usize, Vec<u8>)> {
+    let n = glyphs.len();
+    let last = glyphs.last()?;
+    if last.ch != Some(')') || n < 4 {
+        return None;
+    }
+    let mut k = n - 1;
+    let mut found = None;
+    while k > 0 && n - k <= 10 {
+        k -= 1;
+        let g = glyphs.get(k)?;
+        if g.ch == Some('(') {
+            found = Some(k);
+            break;
+        }
+        if !g.ch.is_some_and(|c| c.is_ascii_alphanumeric() || c == '.') {
+            return None;
+        }
+    }
+    let open = found?;
+    if open == 0 || open + 2 > n - 1 {
+        return None;
+    }
+    let before = glyphs.get(open - 1)?;
+    let paren = glyphs.get(open)?;
+    if gap(before, paren) <= thresholds::EQUATION_NUMBER_GAP.of(body) {
+        return None;
+    }
+    let mut number = Vec::new();
+    for g in glyphs.iter().take(n - 1).skip(open + 1) {
+        number.extend_from_slice(g.text);
+    }
+    if !number.first().is_some_and(u8::is_ascii_alphanumeric) {
+        return None;
+    }
+    Some((open, number))
+}
+
+/// 1 本の行の判定の結果。
+struct LineInfo<'a> {
+    glyphs: Vec<G<'a>>,
+    math: Vec<bool>,
+    /// 式の番号の候補の、`(` の位置と文字列。
+    number: Option<(usize, Vec<u8>)>,
+    bbox: Option<Rect>,
+}
+
+impl LineInfo<'_> {
+    /// 式の番号の候補を除いた字形の数。
+    fn body_len(&self) -> usize {
+        self.number.as_ref().map_or(self.glyphs.len(), |(p, _)| *p)
+    }
+
+    fn math_count(&self) -> usize {
+        self.math
+            .iter()
+            .take(self.body_len())
+            .filter(|&&m| m)
+            .count()
+    }
+
+    fn math_dominant(&self) -> bool {
+        let total = self.body_len();
+        total > 0 && self.math_count() * 2 >= total
+    }
+
+    /// 数式の字形が半分以上か、英字を含まない行の断片（別行数式の ∫ の右下の `0` など）。
+    fn mathish(&self) -> bool {
+        self.math_dominant()
+            || (self.body_len() > 0
+                && self
+                    .glyphs
+                    .iter()
+                    .take(self.body_len())
+                    .all(|g| !g.is_letter()))
+    }
+}
+
+fn find(parent: &mut [usize], mut a: usize) -> usize {
+    while let Some(&p) = parent.get(a) {
+        if p == a {
+            break;
+        }
+        let gp = parent.get(p).copied().unwrap_or(p);
+        if let Some(slot) = parent.get_mut(a) {
+            *slot = gp;
+        }
+        a = p;
+    }
+    a
+}
+
+fn union(parent: &mut [usize], a: usize, b: usize) {
+    let ra = find(parent, a);
+    let rb = find(parent, b);
+    if ra != rb {
+        let (lo, hi) = if ra < rb { (ra, rb) } else { (rb, ra) };
+        if let Some(slot) = parent.get_mut(hi) {
+            *slot = lo;
+        }
+    }
+}
+
+fn vertical_gap(a: &Rect, b: &Rect) -> i64 {
+    if a.bottom() <= b.y {
+        i64::from(b.y) - i64::from(a.bottom())
+    } else if b.bottom() <= a.y {
+        i64::from(a.y) - i64::from(b.bottom())
+    } else {
+        0
+    }
+}
+
+/// 行の字形のどれかの横の中央が `[x0, x1]` に入るか。
+fn any_center_within(info: &LineInfo<'_>, x0: Coord, x1: Coord) -> bool {
+    info.glyphs
+        .iter()
+        .take(info.body_len())
+        .any(|g| g.center_x() >= x0 && g.center_x() <= x1)
+}
+
+/// 行の字形の横の中央がすべて `[x0, x1]` に入るか。
+fn centers_within(info: &LineInfo<'_>, x0: Coord, x1: Coord) -> bool {
+    !info.glyphs.is_empty()
+        && info
+            .glyphs
+            .iter()
+            .take(info.body_len())
+            .all(|g| g.center_x() >= x0 && g.center_x() <= x1)
+}
+
+/// 1 つの段の行から、別行数式を切り出す（設計書 7 章「別行数式とインライン数式」）。
+/// 段の左右の端（`column`）が `None` なら、行の外接矩形の左右の端を使う。
+pub(crate) fn find_display(
+    input: &Input,
+    lines: &[Line],
+    column: Option<(Coord, Coord)>,
+    body: Coord,
+) -> Vec<DisplayMath> {
+    if lines.is_empty() {
+        return Vec::new();
+    }
+    let infos: Vec<LineInfo<'_>> = lines
+        .iter()
+        .map(|line| {
+            let glyphs = line_glyphs(input, line);
+            let math = line_math(&glyphs, body).math;
+            let number = equation_number(&glyphs, body);
+            let body_len = number.as_ref().map_or(glyphs.len(), |(p, _)| *p);
+            let members: Vec<&G<'_>> = glyphs.iter().take(body_len).collect();
+            let bbox = bbox(&members);
+            LineInfo {
+                glyphs,
+                math,
+                number,
+                bbox,
+            }
+        })
+        .collect();
+    let (col_left, col_right) = match column {
+        Some((l, r)) if r > l => (l, r),
+        _ => (
+            infos
+                .iter()
+                .filter_map(|i| i.bbox)
+                .map(|b| b.x)
+                .min()
+                .unwrap_or(0),
+            infos
+                .iter()
+                .filter_map(|i| i.bbox)
+                .map(|b| b.right())
+                .max()
+                .unwrap_or(0),
+        ),
+    };
+    let n = lines.len();
+    let mut parent: Vec<usize> = (0..n).collect();
+    let mut fraction = vec![false; n];
+    let pad = clamp(thresholds::FRACTION_RULE_PAD.of(body));
+    let near = thresholds::LARGE_OPERATOR_GAP.of(body);
+    let page = lines.first().map_or(0, |l| l.page);
+
+    // 横長の Rule の真上と真下の行と、Rule の高さにある行の断片を、1 つの候補にまとめる（分数）。
+    if let Some(info) = input.pages.get(page) {
+        for r in info.rules.range() {
+            let Some(rule) = input.rules.get(r) else {
+                continue;
+            };
+            let rr = rule.rect;
+            if rr.w <= rr.h {
+                continue;
+            }
+            let mut above = Vec::new();
+            let mut below = Vec::new();
+            let mut side = Vec::new();
+            for (li, info) in infos.iter().enumerate() {
+                let Some(b) = info.bbox else { continue };
+                let line_y = lines.get(li).map_or(0, |l| l.baseline);
+                let base = reference_baseline(&info.glyphs).map_or(line_y, |(y, _)| y);
+                // 真上と真下の行は、字形のどれかが Rule の横の範囲にあればよい。
+                // `e^{\frac{a}{b}}` の分母の b は、e と同じ行に入るため（実測、2026-12-04）。
+                let within = any_center_within(
+                    info,
+                    rr.x.saturating_sub(pad),
+                    rr.right().saturating_add(pad),
+                );
+                if within && base < rr.y && i64::from(rr.y) - i64::from(b.bottom()) <= near {
+                    above.push(li);
+                } else if within
+                    && base > rr.bottom()
+                    && i64::from(b.y) - i64::from(rr.bottom()) <= near
+                {
+                    below.push(li);
+                } else if b.y <= rr.y
+                    && b.bottom() >= rr.y
+                    && i64::from(b.right()) >= i64::from(rr.x) - i64::from(body)
+                    && i64::from(b.x) <= i64::from(rr.right()) + i64::from(body)
+                {
+                    side.push(li);
+                }
+            }
+            if above.is_empty() {
+                // 根号の Rule と上線：Rule の真下の行と、Rule の高さにある行の断片（根号の字形を含む）をまとめる。
+                if let Some(&first) = below.first() {
+                    for &li in below.iter().chain(side.iter()) {
+                        union(&mut parent, first, li);
+                    }
+                }
+                continue;
+            }
+            if below.is_empty() {
+                continue;
+            }
+            // 分子か分母の、Rule の横の範囲にある字形の広がりが、Rule の幅の 8 割以上であること。
+            let x0 = rr.x.saturating_sub(pad);
+            let x1 = rr.right().saturating_add(pad);
+            let spread = |ls: &[usize]| -> i64 {
+                let inside: Vec<&G<'_>> = ls
+                    .iter()
+                    .filter_map(|&li| infos.get(li))
+                    .flat_map(|i| i.glyphs.iter().take(i.body_len()))
+                    .filter(|g| g.center_x() >= x0 && g.center_x() <= x1)
+                    .collect();
+                let l = inside.iter().map(|g| g.x).min();
+                let r = inside.iter().map(|g| g.right).max();
+                match (l, r) {
+                    (Some(l), Some(r)) => i64::from(r) - i64::from(l),
+                    _ => 0,
+                }
+            };
+            let fill = spread(&above).max(spread(&below));
+            if !thresholds::FRACTION_RULE_FILL.ge(fill, i64::from(rr.w)) {
+                continue;
+            }
+            let first = above.first().copied().unwrap_or(0);
+            for &li in above.iter().chain(below.iter()).chain(side.iter()) {
+                union(&mut parent, first, li);
+                if let Some(f) = fraction.get_mut(li) {
+                    *f = true;
+                }
+            }
+        }
+    }
+
+    // 大きな演算子か演算子の名前の真上か真下にあって、その x の範囲に収まる行を、同じ候補にまとめる。
+    for (li, info) in infos.iter().enumerate() {
+        let Some(lb) = info.bbox else { continue };
+        let mut ops: Vec<(Coord, Coord)> = Vec::new();
+        for g in info.glyphs.iter().take(info.body_len()) {
+            if matches!(symbols::lookup(g.kind, g.text), Sym::LargeOp(_)) {
+                ops.push((g.x, g.right));
+            }
+        }
+        for (s, e) in operator_runs(&info.glyphs) {
+            if let (Some(a), Some(b)) = (info.glyphs.get(s), info.glyphs.get(e.saturating_sub(1))) {
+                ops.push((a.x, b.right));
+            }
+        }
+        // 背の高い左の区切り（CMEX）の右から、対になる右の区切り（なければ行の右端）までの範囲。
+        // 行列と cases の各行は、区切りの内側に縦に並ぶ別々の行になるため、区切りの行と同じ候補にまとめる。
+        let mut delims: Vec<(Coord, Coord)> = Vec::new();
+        for (k, g) in info.glyphs.iter().enumerate().take(info.body_len()) {
+            if let Sym::Delim(_, true, _) = symbols::lookup(g.kind, g.text) {
+                if g.kind != FontKind::LargeSymbol {
+                    continue;
+                }
+                let right = info
+                    .glyphs
+                    .iter()
+                    .skip(k + 1)
+                    .find(|h| {
+                        h.kind == FontKind::LargeSymbol
+                            && matches!(symbols::lookup(h.kind, h.text), Sym::Delim(_, false, _))
+                    })
+                    .map_or(lb.right(), |h| h.x);
+                delims.push((g.right, right));
+            }
+        }
+        for (x0, x1) in delims {
+            for (mi, other) in infos.iter().enumerate() {
+                if mi == li {
+                    continue;
+                }
+                let Some(ob) = other.bbox else { continue };
+                if any_center_within(other, x0, x1) && vertical_gap(&lb, &ob) <= near {
+                    union(&mut parent, li, mi);
+                }
+            }
+        }
+        for (x0, x1) in ops {
+            for (mi, other) in infos.iter().enumerate() {
+                if mi == li {
+                    continue;
+                }
+                let Some(ob) = other.bbox else { continue };
+                // 縦の隙間は、演算子の字形ではなく演算子のある行の外接矩形から測る。
+                // pdf.js の CMEX の字形の縦の範囲はフォント全体の値で、別行数式の ∑ の実際の高さを表さないため（実測、2026-12-04）。
+                if centers_within(other, x0.saturating_sub(pad), x1.saturating_add(pad))
+                    && vertical_gap(&lb, &ob) <= near
+                {
+                    union(&mut parent, li, mi);
+                }
+            }
+        }
+    }
+
+    // 数式の字形が半分以上の行の断片どうしで、縦の隙間が本文のフォントサイズの 0.5 倍以内、
+    // 横の隙間が 1.5 倍以内のものを、同じ候補にまとめる。
+    // pdf.js の CMEX の字形の縦の範囲は実際より小さく、別行数式の ∑ や ∫ と、行列の各行は、別々の行の断片になるため（実測、2026-12-04）。
+    let merge_gap = thresholds::DISPLAY_MERGE_GAP.of(body);
+    let fragment_gap = thresholds::DISPLAY_FRAGMENT_GAP.of(body);
+    for a in 0..n {
+        let Some(ia) = infos.get(a) else { continue };
+        let Some(ra) = ia.bbox else { continue };
+        if !ia.mathish() {
+            continue;
+        }
+        for b in a + 1..n {
+            let Some(ib) = infos.get(b) else { continue };
+            let Some(rb) = ib.bbox else { continue };
+            if !ib.mathish() {
+                continue;
+            }
+            let hgap = (i64::from(rb.x) - i64::from(ra.right()))
+                .max(i64::from(ra.x) - i64::from(rb.right()));
+            if vertical_gap(&ra, &rb) <= merge_gap && hgap <= fragment_gap {
+                union(&mut parent, a, b);
+            }
+        }
+    }
+
+    // 候補ごとに、中央揃えと数式の字形の割合を確かめる。
+    let width = i64::from(col_right) - i64::from(col_left);
+    let mut groups: Vec<Vec<usize>> = Vec::new();
+    for li in 0..n {
+        let root = find(&mut parent, li);
+        match groups
+            .iter_mut()
+            .find(|g| g.first().is_some_and(|&f| find_root(&parent, f) == root))
+        {
+            Some(g) => g.push(li),
+            None => groups.push(vec![li]),
+        }
+    }
+    let mut displays: Vec<Vec<usize>> = Vec::new();
+    for g in &groups {
+        let mut rect: Option<Rect> = None;
+        let mut total = 0usize;
+        let mut math = 0usize;
+        let mut has_number = false;
+        let mut has_fraction = false;
+        for &li in g {
+            let Some(info) = infos.get(li) else { continue };
+            if let Some(b) = info.bbox {
+                rect = Some(rect.map_or(b, |r| r.union(&b)));
+            }
+            total += info.body_len();
+            math += info.math_count();
+            has_number |= info.number.is_some();
+            has_fraction |= fraction.get(li).copied().unwrap_or(false);
+        }
+        let Some(rect) = rect else { continue };
+        let left = i64::from(rect.x) - i64::from(col_left);
+        let right = i64::from(col_right) - i64::from(rect.right());
+        // 段の幅が 0 なら、余白の割合は決められないので中央揃えとみなさない。
+        let centered = width > 0
+            && thresholds::DISPLAY_MARGIN.ge(left, width)
+            && thresholds::DISPLAY_MARGIN.ge(right, width)
+            && (left - right).abs() <= i64::from(body);
+        let enough_math = math > 0 && (has_fraction || math * 2 >= total);
+        if (has_number || centered) && enough_math {
+            displays.push(g.clone());
+        }
+    }
+
+    // 別行数式の行と x の範囲が重なり、縦の隙間が本文のフォントサイズの 0.5 倍以内の、数式の字形が半分以上の行もまとめる。
+    let mut used = vec![false; n];
+    for d in &displays {
+        for &li in d {
+            if let Some(u) = used.get_mut(li) {
+                *u = true;
+            }
+        }
+    }
+    for d in displays.iter_mut() {
+        let mut changed = true;
+        while changed {
+            changed = false;
+            let rect = d
+                .iter()
+                .filter_map(|&li| infos.get(li).and_then(|i| i.bbox))
+                .reduce(|a, b| a.union(&b));
+            let Some(rect) = rect else { break };
+            for li in 0..n {
+                if used.get(li).copied().unwrap_or(true) {
+                    continue;
+                }
+                let Some(info) = infos.get(li) else { continue };
+                let Some(b) = info.bbox else { continue };
+                let overlap_x = b.x <= rect.right() && b.right() >= rect.x;
+                if overlap_x && vertical_gap(&rect, &b) <= merge_gap && info.math_dominant() {
+                    d.push(li);
+                    used[li] = true;
+                    changed = true;
+                }
+            }
+        }
+        d.sort_unstable();
+    }
+
+    // 続く 2 つの別行数式の、最初の関係の記号の x がそろっていれば、1 つの別行数式（aligned）にまとめる。
+    // `align*` の各行は、行の間が本文のフォントサイズの 0.5 倍より広く、上のまとめ方では別の別行数式になるため。
+    displays.sort_by_key(|d| d.first().copied().unwrap_or(0));
+    let mut merged: Vec<Vec<usize>> = Vec::new();
+    for d in displays {
+        let joinable = merged
+            .last()
+            .is_some_and(|prev| aligned_with(lines, &infos, prev, &d, &used, body));
+        match merged.last_mut() {
+            Some(prev) if joinable => {
+                prev.extend(d);
+                prev.sort_unstable();
+            }
+            _ => merged.push(d),
+        }
+    }
+    let displays = merged;
+
+    // 式の番号の候補が 2 本以上の行にあれば、番号のある行ごとに分ける。
+    let mut split: Vec<Vec<usize>> = Vec::new();
+    for d in displays {
+        let numbered: Vec<usize> = d
+            .iter()
+            .copied()
+            .filter(|&li| infos.get(li).is_some_and(|i| i.number.is_some()))
+            .collect();
+        if numbered.len() < 2 {
+            split.push(d);
+            continue;
+        }
+        let mut parts: Vec<Vec<usize>> = vec![Vec::new(); numbered.len()];
+        for &li in &d {
+            let y = lines.get(li).map_or(0, |l| l.baseline);
+            let mut best = 0usize;
+            let mut best_d = i64::MAX;
+            for (k, &nl) in numbered.iter().enumerate() {
+                let ny = lines.get(nl).map_or(0, |l| l.baseline);
+                let dist = (i64::from(y) - i64::from(ny)).abs();
+                if dist < best_d {
+                    best_d = dist;
+                    best = k;
+                }
+            }
+            if let Some(p) = parts.get_mut(best) {
+                p.push(li);
+            }
+        }
+        split.extend(parts.into_iter().filter(|p| !p.is_empty()));
+    }
+
+    let mut out: Vec<DisplayMath> = split
+        .into_iter()
+        .filter_map(|d| make_display(input, lines, &infos, d, body))
+        .collect();
+    out.sort_by_key(|d| d.lines.first().copied().unwrap_or(0));
+    out
+}
+
+/// 別行数式の、最初の関係の記号の x（基準のフォントサイズの字形で、基準のベースラインにあるもの）。
+fn relation_x(infos: &[LineInfo<'_>], d: &[usize], body: Coord) -> Option<Coord> {
+    let glyphs: Vec<G<'_>> = d
+        .iter()
+        .filter_map(|&li| infos.get(li))
+        .flat_map(|i| i.glyphs.iter().take(i.body_len()).copied())
+        .collect();
+    let (y, size) = reference_baseline(&glyphs)?;
+    let tol = thresholds::MATH_ROW_SEPARATION.of(body) / 5;
+    glyphs
+        .iter()
+        .filter(|g| {
+            g.kind != FontKind::LargeSymbol
+                && g.ch.is_some_and(symbols::is_relation)
+                && !smaller(g.size, size)
+                && (i64::from(g.y) - i64::from(y)).abs() <= tol
+        })
+        .map(|g| g.x)
+        .min()
+}
+
+/// 2 つの別行数式を 1 つの aligned にまとめてよいか：式の番号がなく、間に別の行がなく、縦の隙間が狭く、
+/// 最初の関係の記号の x がそろう。
+fn aligned_with(
+    lines: &[Line],
+    infos: &[LineInfo<'_>],
+    a: &[usize],
+    b: &[usize],
+    used: &[bool],
+    body: Coord,
+) -> bool {
+    let numbered = |d: &[usize]| {
+        d.iter()
+            .any(|&li| infos.get(li).is_some_and(|i| i.number.is_some()))
+    };
+    if numbered(a) || numbered(b) {
+        return false;
+    }
+    let (Some(&a_last), Some(&b_first)) = (a.iter().max(), b.iter().min()) else {
+        return false;
+    };
+    if (a_last + 1..b_first)
+        .any(|li| !used.get(li).copied().unwrap_or(false) || lines.get(li).is_none())
+    {
+        return false;
+    }
+    let rect = |d: &[usize]| {
+        d.iter()
+            .filter_map(|&li| infos.get(li).and_then(|i| i.bbox))
+            .reduce(|x, y| x.union(&y))
+    };
+    let (Some(ra), Some(rb)) = (rect(a), rect(b)) else {
+        return false;
+    };
+    if vertical_gap(&ra, &rb) > thresholds::ALIGNED_ROW_GAP.of(body) {
+        return false;
+    }
+    match (relation_x(infos, a, body), relation_x(infos, b, body)) {
+        (Some(xa), Some(xb)) => {
+            (i64::from(xa) - i64::from(xb)).abs() <= thresholds::ALIGNED_REL_DX.of(body)
+        }
+        _ => false,
+    }
+}
+
+fn find_root(parent: &[usize], mut a: usize) -> usize {
+    let mut guard = 0usize;
+    while let Some(&p) = parent.get(a) {
+        if p == a || guard > parent.len() {
+            break;
+        }
+        a = p;
+        guard += 1;
+    }
+    a
+}
+
+fn make_display(
+    input: &Input,
+    lines: &[Line],
+    infos: &[LineInfo<'_>],
+    d: Vec<usize>,
+    body: Coord,
+) -> Option<DisplayMath> {
+    let page = lines.get(*d.first()?)?.page;
+    let mut members: Vec<&G<'_>> = Vec::new();
+    let mut number = None;
+    for &li in &d {
+        let info = infos.get(li)?;
+        members.extend(info.glyphs.iter().take(info.body_len()));
+        if number.is_none() {
+            number = info.number.as_ref().map(|(_, s)| s.clone());
+        }
+    }
+    let rect = bbox(&members)?;
+    let rules = rules_in(input, page, &rect, body);
+    let mut full = rect;
+    for &r in &rules {
+        if let Some(rule) = input.rules.get(r) {
+            full = full.union(&rule.rect);
+        }
+    }
+    let owned: Vec<G<'_>> = members.iter().map(|g| **g).collect();
+    let baseline = reference_baseline(&owned).map_or(full.bottom(), |(y, _)| y);
+    let glyphs = members.iter().map(|g| g.id).collect();
+    Some(DisplayMath {
+        lines: d,
+        span: MathSpan {
+            page,
+            glyphs,
+            rules,
+            rect: full,
+            baseline_from_bottom: full.bottom().saturating_sub(baseline).max(0),
+            number,
+        },
+    })
+}

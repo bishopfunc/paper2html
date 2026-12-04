@@ -50,7 +50,8 @@ describe('convert', () => {
   });
 
   it('ASCII でない文字を UTF-8 のバイトの区切りで受け渡す', () => {
-    expect(run(page(['é', '𝐱'])).html).toBe('<section><p data-testid="viewer-paragraph">é𝐱</p></section>');
+    // 4 バイトの文字には、数式の記号（U+1D400〜U+1D7FF は数式の字形になる。設計書 7 章）でない文字を使う。
+    expect(run(page(['é', '𠮷'])).html).toBe('<section><p data-testid="viewer-paragraph">é𠮷</p></section>');
   });
 
   it('字形が 1 つもなければ no-text を投げる', () => {

@@ -1,0 +1,8 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc c26340cf74c1d4e678cdb439171a21027c1624111b0551259a492838f54088d2 # shrinks to tree = Tree { nodes: [Char(0), Cmd(12)], root: 1 }
+cc 74182a6a281d1dd7e211a37501652f4438b392742c8855dfbbb467c63fdb0448 # shrinks to tree = Tree { nodes: [Char(0), AlignMark], root: 1 }

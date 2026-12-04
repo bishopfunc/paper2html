@@ -91,6 +91,10 @@ pub const SUBSCRIPT_DROP: Ratio = Ratio::new(1, 10);
 pub const SCRIPT_SIZE: Ratio = Ratio::new(85, 100);
 /// 数式の字形と隣り合うとみなす隙間：本文のフォントサイズの 0.5 倍以内。
 pub const MATH_NEIGHBOR_GAP: Ratio = Ratio::new(1, 2);
+/// 数式の範囲を広げるとき（端と、はさまれた本文の字形）と、数式の字形の続きを分けるときの隙間：本文のフォントサイズの 0.6 倍以内。
+/// 0.5 倍では、確認用の PDF（CM のフォント）の `$x = 1$` の `=` と `1` の隙間（5.24 pt、本文の 0.53 倍）を越えられなかった。
+/// TextItem の幅を文字数で割った字形の幅が、`=` の実際の幅より 2.5 pt 狭く出たため（実測、2026-12-04）。
+pub const MATH_EXPAND_GAP: Ratio = Ratio::new(6, 10);
 /// 別行数式の左右の余白：段の幅の 10% 以上。
 pub const DISPLAY_MARGIN: Ratio = Ratio::new(10, 100);
 /// 式の番号の前の隙間：本文のフォントサイズの 1.0 倍を超える。
@@ -101,6 +105,35 @@ pub const DISPLAY_MERGE_GAP: Ratio = Ratio::new(1, 2);
 pub const LARGE_OPERATOR_GAP: Ratio = Ratio::new(1, 1);
 /// 数式の Rule を探す範囲の広げ幅：本文のフォントサイズの 0.2 倍（提案）。
 pub const MATH_RULE_PAD: Ratio = Ratio::new(2, 10);
+/// 分数の横線の横の範囲に足す余裕：本文のフォントサイズの 0.1 倍（「TeX の組み立て」の 4。大きな演算子の x の範囲にも使う）。
+pub const FRACTION_RULE_PAD: Ratio = Ratio::new(1, 10);
+/// 分数の横線とみなす Rule：分子か分母の字形の横の広がりが、Rule の幅の 8 割以上（「別行数式とインライン数式」）。
+/// 脚注の区切りの線（確認用の PDF で 137 pt）の上下の行を、分数としてまとめないため（実測、2026-12-04）。
+pub const FRACTION_RULE_FILL: Ratio = Ratio::new(8, 10);
+/// 分子と分母、上線の下の字形を、横線から続けてたどる縦の隙間：本文のフォントサイズの 0.5 倍以内（「TeX の組み立て」の 4、5）。
+pub const FRACTION_STACK_GAP: Ratio = Ratio::new(1, 2);
+/// 分数の箱のベースラインを横線の下に置く距離：箱のフォントサイズの 0.25 倍（数式の軸の高さ。確認用の PDF で 0.25 倍。実測、2026-12-04）。
+pub const FRACTION_AXIS: Ratio = Ratio::new(1, 4);
+/// 根号の中身の下端の余裕：本文のフォントサイズの 0.1 倍（「TeX の組み立て」の 3）。
+pub const ROOT_CONTENT_PAD: Ratio = Ratio::new(1, 10);
+/// 根号の字形の右端と、根号の Rule の左端のずれの上限：本文のフォントサイズの 0.2 倍（「TeX の組み立て」の 3）。
+pub const ROOT_RULE_JOIN: Ratio = Ratio::new(2, 10);
+/// 区切りの部品とみなす、縦に積んだ CMEX の字形の x のずれ：本文のフォントサイズの 0.1 倍以内（「TeX の組み立て」の 0）。
+pub const DELIM_STACK_DX: Ratio = Ratio::new(1, 10);
+/// 区切りの部品とみなす、縦に積んだ CMEX の字形のベースラインの差：本文のフォントサイズの 2 倍以内（「TeX の組み立て」の 0）。
+pub const DELIM_STACK_DY: Ratio = Ratio::new(2, 1);
+/// 複数の行に分けるときの、行のベースラインの差の下限：本文のフォントサイズの 1.0 倍（「TeX の組み立て」の 2）。
+/// これより近いベースラインは同じ行とみなす（アクセントや区切りの字形でベースラインがずれても行を割らないため）。
+pub const MATH_ROW_SEPARATION: Ratio = Ratio::new(1, 1);
+/// 数式の字形が半分以上の行の断片を、別行数式の同じ候補にまとめる横の隙間：本文のフォントサイズの 1.5 倍以内（「別行数式とインライン数式」）。
+/// 行列の列の間（確認用の PDF で 10.4 pt）と、cases の `f =` と各行の間（10.8 pt）を越えるため（実測、2026-12-04）。
+pub const DISPLAY_FRAGMENT_GAP: Ratio = Ratio::new(3, 2);
+/// 揃えの位置が同じ x にある別行数式を 1 つの `aligned` にまとめる、縦の隙間：本文のフォントサイズの 2 倍以内（「別行数式とインライン数式」）。
+pub const ALIGNED_ROW_GAP: Ratio = Ratio::new(2, 1);
+/// 揃えの位置（最初の関係の記号）の x のずれの許容：本文のフォントサイズの 0.2 倍以内（「別行数式とインライン数式」）。
+pub const ALIGNED_REL_DX: Ratio = Ratio::new(2, 10);
+/// アクセントの字形の横の中央と、その下の字形の横の範囲のずれの許容：本文のフォントサイズの 0.1 倍（「TeX の組み立て」の 6）。
+pub const ACCENT_ALIGN: Ratio = Ratio::new(1, 10);
 
 // --- 7 章「図と画像の最適化」「表」 ---
 

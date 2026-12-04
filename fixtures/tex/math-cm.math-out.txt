@@ -1,0 +1,31 @@
+# 組み立てた数式（D は別行数式、I はインライン数式。! は組み立ての失敗）。fixture_tests.rs が書き出す。
+I	x = 1
+I	f(x)
+I	\log x
+I	\mathbb{R}
+I	\mathcal{L}
+I	\sum_{i = 1}^{n}a_{i}
+I	\int_{0}^{1}g
+I	x \in A
+I	e^{-x^{2}}
+I	x_{i_{j}}
+I	x^{\prime}
+I	\sin x
+I	\alpha + \beta
+I	\prod_{k}a_{k}
+I	x^{\prime2}
+I	\mathrm{d}t
+I	\mathfrak{g}
+D	y = \frac{a + b}{c + d}
+D	\frac{x}{\sqrt{a}} + \frac{\sqrt{b}}{c} + \sqrt[3]{x}
+D	1 + \frac{1}{1 + \frac{1}{x}}
+D	\sum_{i = 1}^{n}x_{i} = \int_{0}^{1}f
+D	\left( \frac{a}{b} \right) + \left[ \frac{c}{d} \right] + \left\{\frac{e}{g} \right\}
+D	\prod_{k = 1}^{n}a_{k} + \bigcup_{k}A_{k} + \bigcap_{k}B_{k} + \oint g
+D	\hat{x} + \tilde{y} + \bar{z} + \vec{v} + \overline{w} + \dot{a} + \ddot{b}
+D	\min_{x}f + \lim_{n \to \infty}a_{n}
+D	a^{2} + b^{2} = c^{2}
+D	\begin{aligned} f(x) & = \sum_{i = 1}^{n}x_{i} \\ {}[0,1] & = g(x) \end{aligned}
+D	e^{\frac{a}{b}}
+D	!Unsupported
+D	!Unsupported
