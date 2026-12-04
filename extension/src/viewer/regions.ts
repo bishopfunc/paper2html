@@ -1,0 +1,231 @@
+// 図と、画像にする表と数式を、画面に近づいたときに抽出 Worker で描いて枠に入れる
+// （設計書 7 章「描き方」「描く画素数」「KaTeX での描画とコピー」、9 章「表示の状態」「変換中の状態」、13 章、ADR-0005）。
+// 枠は差し込む前に縦横の比を決めておき、描いた画像が入っても本文の位置がずれないようにする。
+
+import type { ConvertOutput } from '../shared/convert.ts';
+import type { RectUnits, RegionKind } from '../shared/messages.ts';
+import { regionFailureMessage } from './errors.ts';
+import { unitsToCssPx, renderSize } from './render-size.ts';
+import type { RegionRequest } from './worker-client.ts';
+
+/** 描く対象の 1 つ。 */
+export interface RegionTarget {
+  kind: RegionKind;
+  /** 失敗したときの文言と、alt の決め方に使う。 */
+  label: 'figure' | 'table' | 'math';
+  index: number;
+  page: number;
+  rect: RectUnits;
+  frame: HTMLElement;
+  alt: string;
+  pixelCap: { width: number; height: number } | null;
+}
+
+/** 画像にした数式の alt（設計書 7 章「描き方」）。 */
+export const MATH_IMAGE_ALT = '数式';
+
+const RATIO = /^([1-9][0-9]{0,9})\/([1-9][0-9]{0,9})$/;
+
+/** 枠に失敗の文言を出す。 */
+function markFailed(frame: HTMLElement, label: RegionTarget['label']): void {
+  frame.removeAttribute('aria-busy');
+  frame.classList.remove('is-loading');
+  frame.classList.add('is-failed');
+  // 数式の枠は em で大きさを決めているので、文言が収まるよう大きさの指定を外す。
+  if (label === 'math') {
+    frame.style.width = '';
+    frame.style.height = '';
+    frame.style.aspectRatio = '';
+  }
+  const message = frame.ownerDocument.createElement('span');
+  message.className = 'region-failed';
+  message.textContent = regionFailureMessage(label);
+  frame.replaceChildren(message);
+}
+
+/**
+ * 差し込む前の fragment から描く対象を集め、図の枠の縦横の比と最大の幅を決める。
+ * ConvertOutput の figures に番号のない図の枠は、その場で失敗の文言にする。
+ * @param failedMath renderMath が画像にすると決めた数式の番号。
+ */
+export function collectTargets(root: ParentNode, output: ConvertOutput, failedMath: readonly number[]): RegionTarget[] {
+  const targets: RegionTarget[] = [];
+  for (const frame of root.querySelectorAll<HTMLElement>('[data-figure]')) {
+    const index = Number(frame.dataset['figure']);
+    const figure = output.figures[index];
+    const ratio = RATIO.exec(frame.dataset['ratio'] ?? '');
+    if (figure === undefined || figure.index !== index) {
+      markFailed(frame, 'figure');
+      continue;
+    }
+    const label = figure.kind === 'table' ? 'table' : 'figure';
+    if (ratio !== null) {
+      frame.style.aspectRatio = `${ratio[1] ?? '1'} / ${ratio[2] ?? '1'}`;
+    } else if (figure.w > 0 && figure.h > 0) {
+      frame.style.aspectRatio = `${String(figure.w)} / ${String(figure.h)}`;
+    }
+    // 表示の幅は、図の範囲の幅と本文の列の幅の小さいほう（設計書 7 章「描く画素数」）。
+    frame.style.maxWidth = `${String(unitsToCssPx(figure.w))}px`;
+    targets.push({
+      kind: 'figure',
+      label,
+      index,
+      page: figure.page,
+      rect: { x: figure.x, y: figure.y, w: figure.w, h: figure.h },
+      frame,
+      alt: figure.alt,
+      pixelCap:
+        figure.pixelWidth !== null && figure.pixelHeight !== null
+          ? { width: figure.pixelWidth, height: figure.pixelHeight }
+          : null,
+    });
+  }
+  const failed = new Set(failedMath);
+  for (const frame of root.querySelectorAll<HTMLElement>('[data-math]')) {
+    const index = Number(frame.dataset['math']);
+    const item = output.math[index];
+    if (!failed.has(index) || item === undefined) continue;
+    targets.push({
+      kind: 'math',
+      label: 'math',
+      index,
+      page: item.page,
+      rect: { x: item.x, y: item.y, w: item.w, h: item.h },
+      frame,
+      alt: MATH_IMAGE_ALT,
+      pixelCap: null,
+    });
+  }
+  return targets;
+}
+
+/** IntersectionObserver のうち、使う部分。 */
+export interface RegionObserver {
+  observe(target: Element): void;
+  unobserve(target: Element): void;
+  disconnect(): void;
+}
+
+export interface RegionRendererDeps {
+  render: (request: RegionRequest) => Promise<Blob>;
+  /** 入ったかどうかを知らせる観測者を作る。本物は IntersectionObserver で、1 画面ぶん手前から知らせる。 */
+  createObserver: (onEnter: (targets: Element[]) => void) => RegionObserver;
+  createObjectURL: (blob: Blob) => string;
+  revokeObjectURL: (url: string) => void;
+  /** 対象の表示の幅（CSS px）。 */
+  displayWidth: (target: RegionTarget) => number;
+  devicePixelRatio: () => number;
+  /** 描いていない対象がなくなったとき（初めから 0 個のときを含む）に 1 回だけ呼ぶ。 */
+  onIdle: () => void;
+}
+
+/** 本物の IntersectionObserver で、表示領域の 1 画面ぶん手前に入ったことを知らせる観測者を作る。 */
+export function createViewportObserver(onEnter: (targets: Element[]) => void): RegionObserver {
+  return new IntersectionObserver(
+    (entries) => {
+      onEnter(entries.filter((e) => e.isIntersecting).map((e) => e.target));
+    },
+    // rootMargin の % は表示領域の高さに対する割合なので、上下に 1 画面ぶん広げる。
+    { rootMargin: '100% 0px' },
+  );
+}
+
+/** 対象を観測し、近づいたものから描く。 */
+export class RegionRenderer {
+  private readonly deps: RegionRendererDeps;
+  private readonly byFrame = new Map<Element, RegionTarget>();
+  private readonly urls: string[] = [];
+  private observer: RegionObserver | null = null;
+  private remaining: number;
+  private idle = false;
+  private disposed = false;
+
+  constructor(targets: readonly RegionTarget[], deps: RegionRendererDeps) {
+    this.deps = deps;
+    for (const t of targets) this.byFrame.set(t.frame, t);
+    this.remaining = this.byFrame.size;
+  }
+
+  start(): void {
+    if (this.remaining === 0) {
+      this.finishIfIdle();
+      return;
+    }
+    const observer = this.deps.createObserver((frames) => {
+      for (const frame of frames) this.enter(frame);
+    });
+    this.observer = observer;
+    for (const frame of this.byFrame.keys()) observer.observe(frame);
+  }
+
+  /** 観測をやめ、作った blob の URL をすべて解放する（pagehide）。 */
+  dispose(): void {
+    this.disposed = true;
+    this.observer?.disconnect();
+    this.observer = null;
+    for (const url of this.urls.splice(0)) this.deps.revokeObjectURL(url);
+  }
+
+  private enter(frame: Element): void {
+    const target = this.byFrame.get(frame);
+    if (target === undefined || this.disposed) return;
+    this.byFrame.delete(frame);
+    this.observer?.unobserve(frame);
+    const size = renderSize({
+      displayWidth: this.deps.displayWidth(target),
+      rectWidth: target.rect.w,
+      rectHeight: target.rect.h,
+      devicePixelRatio: this.deps.devicePixelRatio(),
+      pixelCap: target.pixelCap,
+    });
+    if (size === null) {
+      markFailed(target.frame, target.label);
+      this.settle();
+      return;
+    }
+    target.frame.setAttribute('aria-busy', 'true');
+    target.frame.classList.add('is-loading');
+    this.deps
+      .render({ kind: target.kind, index: target.index, page: target.page, rect: target.rect, ...size })
+      .then(
+        (blob) => {
+          if (this.disposed) return;
+          this.show(target, blob);
+        },
+        () => {
+          if (this.disposed) return;
+          markFailed(target.frame, target.label);
+        },
+      )
+      .finally(() => {
+        this.settle();
+      });
+  }
+
+  private show(target: RegionTarget, blob: Blob): void {
+    const url = this.deps.createObjectURL(blob);
+    this.urls.push(url);
+    const img = target.frame.ownerDocument.createElement('img');
+    img.className = 'region-image';
+    // alt は PDF から来た生の文字列なので、属性の文字列を組み立てずに DOM のプロパティで入れる（設計書 5 章）。
+    img.alt = target.alt;
+    img.decoding = 'async';
+    img.src = url;
+    target.frame.removeAttribute('aria-busy');
+    target.frame.classList.remove('is-loading');
+    target.frame.replaceChildren(img);
+  }
+
+  private settle(): void {
+    this.remaining -= 1;
+    this.finishIfIdle();
+  }
+
+  private finishIfIdle(): void {
+    if (this.remaining > 0 || this.idle) return;
+    this.idle = true;
+    this.observer?.disconnect();
+    this.observer = null;
+    this.deps.onIdle();
+  }
+}

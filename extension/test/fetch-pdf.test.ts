@@ -125,4 +125,93 @@ describe('fetchPdf（セキュリティ）', () => {
     await fetchPdf(SRC, { fetch: spy });
     expect(seen?.referrerPolicy).toBe('no-referrer');
   });
+
+  it('取得を終えたら制限時間の時計を止める', async () => {
+    const clock = new FakeClock();
+    const { body } = streamOf([enc.encode('%PDF-1.7')]);
+    await fetchPdf(SRC, { fetch: queuedFetch([response(body)]), ...clock.options() });
+    expect(clock.cleared).toBe(1);
+  });
+});
+
+/** setTimeout を記録し、テストが fire() で進める時計。 */
+class FakeClock {
+  pending: (() => void)[] = [];
+  delays: number[] = [];
+  cleared = 0;
+  options() {
+    return {
+      setTimeout: (fn: () => void, ms: number): unknown => {
+        this.pending.push(fn);
+        this.delays.push(ms);
+        return this.pending.length;
+      },
+      clearTimeout: (): void => {
+        this.cleared += 1;
+      },
+    };
+  }
+  fire(): void {
+    for (const fn of this.pending.splice(0)) fn();
+  }
+}
+
+/** 中断の signal を受けたら拒否する fetch（ブラウザの fetch と同じく、AbortError で拒否する）。 */
+function hangingFetch(): typeof fetch {
+  return ((_: string, init?: RequestInit) =>
+    new Promise<Response>((_resolve, reject) => {
+      init?.signal?.addEventListener('abort', () => {
+        reject(new DOMException('aborted', 'AbortError'));
+      });
+    })) as typeof fetch;
+}
+
+describe('fetchPdf（制限時間）', () => {
+  it('既定の制限時間は 60 秒にする', async () => {
+    const clock = new FakeClock();
+    const promise = fetchPdf(SRC, { fetch: hangingFetch(), ...clock.options() });
+    expect(clock.delays).toEqual([60_000]);
+    clock.fire();
+    await expect(promise).rejects.toMatchObject({ kind: 'network' });
+  });
+
+  it('応答が届く前に制限時間を過ぎたら、取得をやめて network にする', async () => {
+    const clock = new FakeClock();
+    const promise = fetchPdf(SRC, { fetch: hangingFetch(), timeoutMs: 5, ...clock.options() });
+    clock.fire();
+    await expect(promise).rejects.toMatchObject({ kind: 'network' });
+  });
+
+  it('本体を読む途中で制限時間を過ぎたら、取得をやめて network にする', async () => {
+    const clock = new FakeClock();
+    let first = true;
+    const slow = ((_: string, init?: RequestInit) => {
+      const body = new ReadableStream<Uint8Array>(
+        {
+          pull(controller) {
+            if (first) {
+              first = false;
+              controller.enqueue(enc.encode('%PDF-1.7'));
+              return undefined;
+            }
+            // 2 つ目のチャンクは届かず、中断されたらストリームを失敗させる（ブラウザの fetch の本体と同じ）。
+            return new Promise<void>((resolve) => {
+              const fail = (): void => {
+                controller.error(new DOMException('aborted', 'AbortError'));
+                resolve();
+              };
+              if (init?.signal?.aborted === true) fail();
+              else init?.signal?.addEventListener('abort', fail);
+            });
+          },
+        },
+        { highWaterMark: 0 },
+      );
+      return Promise.resolve(response(body));
+    }) as typeof fetch;
+    const promise = fetchPdf(SRC, { fetch: slow, ...clock.options() });
+    await Promise.resolve();
+    clock.fire();
+    await expect(promise).rejects.toMatchObject({ kind: 'network' });
+  });
 });
