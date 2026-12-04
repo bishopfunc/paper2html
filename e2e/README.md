@@ -6,7 +6,7 @@
 コアと viewer の統合のあとに通るべき流れは [pending.ts](pending.ts) に挙げる（docs/dev/e2e.md「まだ通らない流れ」）。
 
 ```sh
-npm run e2e   # npm run build のあと playwright test
+npm run e2e   # npm run build と npm run build:site のあと playwright test
 ```
 
 ## 流れと確かめること
@@ -34,6 +34,14 @@ npm run e2e   # npm run build のあと playwright test
 | `paper.pdf` を開く | booktabs の表が、見出しの行とデータの行をもつ HTML の表になる | tables | [paper.spec.ts](paper.spec.ts) |
 | `paper.pdf` を開く | 参考文献の項目と、本文の引用から項目へのリンク | references | [paper.spec.ts](paper.spec.ts) |
 | `paper.pdf` を開く | 図、表、式、節への参照から、それぞれの箇所へのリンク | references | [paper.spec.ts](paper.spec.ts) |
+| `basic.pdf` を変換し、「Web ページとして開く」を押す | 新しいタブに reader が開き、題名、著者、本文の語、KaTeX の数式を viewer と同じに出し、`<html lang>` を `en` にし、URL のフラグメントを消す。ボタンは元の文言に戻る | | [reader.spec.ts](reader.spec.ts) |
+| `paper.pdf` を変換し、「Web ページとして開く」を押す | 数式を KaTeX で描き、図を `blob:` の画像で出し、目次のリンクが本文の節を指す | | [reader.spec.ts](reader.spec.ts) |
+| reader を開いたあと、同じ鍵の URL を別のタブで開き、reader を再読み込みする | どちらも「論文を受け取れませんでした。…」を出し、本文を出さない（鍵は 1 回だけ使える） | | [reader.spec.ts](reader.spec.ts) |
+| viewer が作っていない鍵で reader を開く | 「論文を受け取れませんでした。…」を出し、本文を出さない | | [reader.spec.ts](reader.spec.ts) |
+| 鍵の期限（60 秒）を過ぎてから、または鍵を作った viewer のタブを閉じてから reader を開く | 「論文を受け取れませんでした。…」を出し、本文を出さない | | [reader.spec.ts](reader.spec.ts) |
+| reader をほかのページの枠（iframe）に入れる | 中身を求めずに「論文を受け取れませんでした。…」を出し、鍵は使われずに残る | | [reader.spec.ts](reader.spec.ts) |
+| 入っていない拡張の ID で reader を開く | 「論文を受け取れませんでした。…」を出す | | [reader.spec.ts](reader.spec.ts) |
+| ページに `chrome.runtime.sendMessage` がない状態で reader を開く | 「pdf2html の拡張に接続できませんでした。…」を出す | | [reader.spec.ts](reader.spec.ts) |
 | ローカルの HTTP サーバーに、挙げていないパスを要求する | `..` や符号化した `/` を含むパスも 404 になる | | [harness.spec.ts](harness.spec.ts) |
 | viewer のページから外へ `fetch` する | 要求を遮断して記録する（記録があればテストが落ちる） | | [harness.spec.ts](harness.spec.ts) |
 | viewer のページで捕まえない例外を投げる | 例外を集める（集めたものがあればテストが落ちる） | | [harness.spec.ts](harness.spec.ts) |

@@ -227,4 +227,65 @@ describe('RegionRenderer', () => {
     expect(figure.frame.textContent).toBe('図を描けませんでした。');
     expect(s.idle()).toBe(1);
   });
+
+  it('renderAll で、画面から遠い対象も描き、描いている途中のものを待ってから、対象ごとの結果を返す', async () => {
+    const s = setup();
+    s.renderer.start();
+    const [figure, table, math] = s.targets;
+    if (figure === undefined || table === undefined || math === undefined) throw new Error('対象がない');
+    s.observer().enter(figure.frame);
+    const first = webp();
+    s.requests[0]?.resolve(first);
+    await flush();
+    const all = s.renderer.renderAll();
+    // 描き終えた図は描き直さず、残りの 2 つだけを求める。
+    expect(s.requests).toHaveLength(3);
+    const second = webp();
+    s.requests[1]?.resolve(second);
+    s.requests[2]?.reject(new Error('x'));
+    expect(await all).toEqual([
+      // displayWidth は、描く画素数を決めたときの表示の幅（reader に渡す。ADR-0008）。
+      { kind: figure.kind, index: figure.index, blob: first, displayWidth: 300 },
+      { kind: table.kind, index: table.index, blob: second, displayWidth: 300 },
+      { kind: math.kind, index: math.index, blob: null, displayWidth: 40 },
+    ]);
+    expect(s.idle()).toBe(1);
+  });
+
+  it('renderAll は、結果の出た対象の数と対象の数を onProgress に渡す', async () => {
+    const s = setup();
+    s.renderer.start();
+    const progress: [number, number][] = [];
+    const all = s.renderer.renderAll((done, total) => progress.push([done, total]));
+    expect(progress).toEqual([[0, 3]]);
+    s.requests[0]?.resolve(webp());
+    s.requests[1]?.reject(new Error('x'));
+    s.requests[2]?.resolve(webp());
+    await all;
+    expect(progress).toEqual([
+      [0, 3],
+      [1, 3],
+      [2, 3],
+      [3, 3],
+    ]);
+  });
+
+  it('failAll のあとの renderAll は、描いていない対象を null にして、新しくは描かない', async () => {
+    const s = setup();
+    s.renderer.start();
+    s.renderer.failAll();
+    const results = await s.renderer.renderAll();
+    expect(results.map((r) => r.blob)).toEqual([null, null, null]);
+    expect(results.map((r) => r.displayWidth)).toEqual([null, null, null]);
+    expect(s.requests).toEqual([]);
+  });
+
+  it('dispose のあとの renderAll は、新しくは描かない', async () => {
+    const s = setup();
+    s.renderer.start();
+    s.renderer.dispose();
+    const results = await s.renderer.renderAll();
+    expect(results.map((r) => r.blob)).toEqual([null, null, null]);
+    expect(s.requests).toEqual([]);
+  });
 });

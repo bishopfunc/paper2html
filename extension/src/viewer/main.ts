@@ -1,6 +1,8 @@
 // viewer の入口。PDF を取得し、抽出 Worker で受け渡しの型にし、WASM で変換し、KaTeX で数式を描いて差し込み、
 // 図と画像にする表と数式を画面に近づいたときに描く（設計書 3 章、7 章「ワンクリック変換」「描き方」、9 章、13 章）。
-// 画面に依らない処理は、各モジュール（fetch-pdf、worker-client、document-view、regions、copy-tex、toc-toggle）に分け、単体テストで確かめる。
+// 「Web ページとして開く」で、変換した論文を GitHub Pages の reader に渡す（ADR-0008）。
+// 画面に依らない処理は、各モジュール（fetch-pdf、worker-client、document-view、regions、copy-tex、toc-toggle、
+// export-reader、reader-bridge）に分け、単体テストで確かめる。
 
 import 'katex/dist/katex.min.css';
 import 'katex/contrib/copy-tex';
@@ -13,9 +15,12 @@ import type { PdfjsResources } from '../shared/messages.ts';
 import { createCopyTex } from './copy-tex.ts';
 import { buildArticle, buildToc } from './document-view.ts';
 import { errorMessage, type ViewerError } from './errors.ts';
+import { buildReaderDocument } from './export-reader.ts';
 import { FetchError, fetchPdf } from './fetch-pdf.ts';
 import { createViewportObserver, RegionRenderer, type RegionTarget } from './regions.ts';
 import { figureDisplayWidth } from './render-size.ts';
+import { ReaderBridge } from './reader-bridge.ts';
+import { buildReaderUrl } from '../shared/reader-messages.ts';
 import { parseSrc } from './src.ts';
 import { setupTocToggle } from './toc-toggle.ts';
 import { ExtractClient, ExtractError } from './worker-client.ts';
@@ -32,6 +37,8 @@ const ui = {
   authors: byId('viewer-authors', HTMLElement),
   tocToggle: byId('viewer-toc-toggle', HTMLButtonElement),
   openOriginal: byId('viewer-open-original', HTMLButtonElement),
+  openReader: byId('viewer-open-reader', HTMLButtonElement),
+  openReaderMessage: byId('viewer-open-reader-message', HTMLElement),
   status: byId('viewer-status', HTMLElement),
   error: byId('viewer-error', HTMLElement),
   errorMessage: byId('viewer-error-message', HTMLElement),
@@ -181,6 +188,82 @@ function startRegions(targets: RegionTarget[], client: ExtractClient): RegionRen
   return renderer;
 }
 
+/** 「Web ページとして開く」のボタンの文言と、開けなかったときの文言（設計書 9 章「Web ページとして開く」、13 章）。 */
+const READER_BUTTON_LABEL = 'Web ページとして開く';
+const READER_OPENING_LABEL = '開いています';
+const READER_TOO_LARGE = '論文が大きすぎて Web ページとして開けません。';
+const READER_TAB_FAILED = '新しいタブを開けませんでした。もう一度押してください。';
+// コアの html は表示の前に同じ検査を通っているので、ここに来るのは想定の外の失敗（invalid-html と例外）だけである（13 章の reader の行）。
+const READER_FAILED = 'Web ページとして開けませんでした。もう一度押してください。';
+
+let readerBridge: ReaderBridge | null = null;
+
+/** reader からの要求を受け付ける。初めて押されたときに 1 回だけ登録し、押されなければ外からのメッセージを受けない。 */
+function getReaderBridge(): ReaderBridge {
+  if (readerBridge !== null) return readerBridge;
+  const bridge = new ReaderBridge({
+    fillRandom: (bytes) => {
+      crypto.getRandomValues(bytes);
+    },
+    now: () => Date.now(),
+    setTimeout: (fn, ms) => globalThis.setTimeout(fn, ms),
+    clearTimeout: (h) => {
+      globalThis.clearTimeout(h as ReturnType<typeof globalThis.setTimeout>);
+    },
+  });
+  chrome.runtime.onMessageExternal.addListener(bridge.listener());
+  readerBridge = bridge;
+  return bridge;
+}
+
+/** ボタンの右の文言を出す。null なら消す（設計書 9 章「Web ページとして開く」）。 */
+function setReaderMessage(text: string | null): void {
+  ui.openReaderMessage.textContent = text ?? '';
+  ui.openReaderMessage.hidden = text === null;
+}
+
+/**
+ * 「Web ページとして開く」：図と画像にする表と数式をすべて描いてから中身を組み立て、鍵を付けて reader を開く
+ * （ADR-0008、設計書 9 章「Web ページとして開く」）。
+ */
+function setupOpenReader(output: ConvertOutput, renderer: RegionRenderer): void {
+  ui.openReader.hidden = false;
+  ui.openReader.addEventListener('click', () => {
+    if (ui.openReader.disabled) return;
+    ui.openReader.disabled = true;
+    setReaderMessage(null);
+    void (async () => {
+      try {
+        const regions = await renderer.renderAll((done, total) => {
+          if (total > 0) ui.openReader.textContent = `図を描いています（${String(done)}/${String(total)}）`;
+        });
+        ui.openReader.textContent = READER_OPENING_LABEL;
+        const result = await buildReaderDocument(output, regions, document);
+        if (!result.ok) {
+          setReaderMessage(result.reason === 'too-large' ? READER_TOO_LARGE : READER_FAILED);
+          return;
+        }
+        const bridge = getReaderBridge();
+        const key = bridge.issue(result.doc);
+        try {
+          await chrome.tabs.create({ url: buildReaderUrl(chrome.runtime.id, key) });
+        } catch (e) {
+          bridge.revoke(key);
+          console.error('pdf2html: reader のタブを開けなかった', e instanceof Error ? e.name : typeof e);
+          setReaderMessage(READER_TAB_FAILED);
+        }
+      } catch (e) {
+        // 詳しいことはコンソールにだけ出す（論文の中身は出さない。docs/dev/security.md「秘密情報」）。
+        console.error('pdf2html: Web ページとして開けなかった', e instanceof Error ? e.name : typeof e);
+        setReaderMessage(READER_FAILED);
+      } finally {
+        ui.openReader.textContent = READER_BUTTON_LABEL;
+        ui.openReader.disabled = false;
+      }
+    })();
+  });
+}
+
 async function run(): Promise<void> {
   const params = new URLSearchParams(location.search);
   ui.errorOpenDetails.addEventListener('click', () => {
@@ -257,6 +340,7 @@ async function run(): Promise<void> {
     performance.measure('pdf2html:after-fetch', { start: 'pdf2html:fetched', end: performance.now() });
     // 図と画像にする数式の描画は、変換の 1 秒に含めない（設計書 7 章「描き方」、U4）。
     renderer = startRegions(article.targets, client);
+    setupOpenReader(output, renderer);
   } catch (e) {
     client.release();
     showError(toViewerError(e), src);

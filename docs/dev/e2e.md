@@ -111,6 +111,22 @@ test.describe('viewer', () => {
   フォントと OS で画像が変わり、見た目が同じでも落ちるため。
 - 既存の製品に見た目を合わせた画面は、大きさ、色、位置を数値で確かめる。
 
+## reader
+
+`e2e/reader.spec.ts` は、viewer で変換して「Web ページとして開く」を押し、新しいタブに開いた GitHub Pages の reader（ADR-0008）を確かめる。
+
+- `npm run e2e` は、`npm run build` のあとに `npm run build:site` で `dist-site/` を作ってから Playwright を流す。
+- `e2e/fixtures.ts` は、`https://bishopfunc.github.io/pdf2html_chrome_extension/reader/` の下の要求に、`dist-site/reader/` のファイルを `route.fulfill` で返す。
+  `dist-site/reader/` にないファイルへの要求と、ほかの外への要求は、これまでどおり遮断して記録する。
+  ページの URL は本物と同じなので、manifest の `externally_connectable` と reader の CSP（パスに絞った `script-src`）が本物と同じ形で効く。
+- 2026-12-04 に Playwright 1.65.2 の Chromium で、`route.fulfill` で返した reader に `chrome.runtime.sendMessage` があり、viewer から中身を受け取れることを確かめた。
+- 開いた URL のフラグメントの鍵は、reader が読んだらすぐ消すので、テストは viewer の `chrome.tabs.create` を包んで、開いた URL を記録する。
+- 2026-12-04 に Playwright 1.65.2 の Chromium で、viewer のタブがない（受け手がいない）ときも、拡張の ID が違うときも、`chrome.runtime.lastError` は同じ「Could not establish connection. Receiving end does not exist.」だった。
+  reader はこの 2 つを分けられないので、どちらも「受け取れない」の文言にする（設計書 13 章）。
+  「拡張に接続できない」の文言は、ページに `chrome.runtime.sendMessage` がないときだけ出る。
+  E2E のブラウザには pdf2html が入っているので、この文言は単体テストで確かめる。
+- 鍵の期限切れは、viewer のページの時計を `page.clock` で進めて確かめる（設計書 14 章「E2E」）。
+
 ## E2E で確かめられないこと
 
 E2E は viewer を直接開き、テスト用 PDF だけを使うので、次のものは確かめられない。
@@ -122,6 +138,13 @@ E2E は viewer を直接開き、テスト用 PDF だけを使うので、次の
 - 「ファイルの URL へのアクセスを許可」をオンにしたときとオフのときの、file:// の PDF の扱い（設計書 15 章「未確定事項」の U6）。
 - 実在の第三者の論文の PDF での変換（[testing.md](testing.md)「実在の論文で確かめる」）。
 - 利用者の PC での変換の時間（`npm run bench` は、開発者の手元の PC か CI の環境で測るだけ）。
+- GitHub Pages に公開した reader（本物の `github.io` の応答、Pages の設定、`deploy-pages` の結果）。
+  E2E は `dist-site/` から応答するので、公開したあとに本物の Chrome で「Web ページとして開く」を押して確かめる。
+- 本物の Chrome での `sender.origin` と `sender.url`、viewer のタブを複数開いたときの応答、`externally_connectable` の `matches`（reader のパス）の外のページに `chrome.runtime` が見えないこと（設計書 12 章「manifest の権限」）。
+- 上限の近くの大きさの中身を 1 つのメッセージで渡せること（設計書 6 章「上限」）。
+  fixtures の PDF からは上限の近くの大きさの中身を作れないため（設計書 14 章「E2E」）。
+  上限の近くの中身を手でどう作るかは、まだ決めていない。
+- ほかの拡張（PLaMo 翻訳）が reader を訳せること（設計書 15 章 U17）。
 
 ## 新しい画面を足すとき
 

@@ -1,4 +1,4 @@
-# 型検査と単体テストと結合テスト（npm run check）、E2E（npm run e2e）を流す（AGENTS.md「コマンド」、docs/dev/testing.md）。
+# 型検査と単体テストと結合テスト（npm run check）、reader のビルド（npm run build:site）、E2E（npm run e2e。reader のビルドを含む）を流す（AGENTS.md「コマンド」、docs/dev/testing.md）。
 # 外部の Action はコミットの SHA で固定し、checkout は認証情報を残さない（docs/dev/security.md「プロセスとビルド」）。
 # このワークフローは秘密の値を使わないので、依存パッケージの install スクリプトを動かしてよい。
 name: ci
@@ -37,6 +37,8 @@ jobs:
         run: node scripts/install-tools.ts
       - run: npm ci
       - run: npm run check
+      # GitHub Pages の reader（ADR-0008）がビルドできることを、main に入る前に確かめる（公開は pages.yml）。
+      - run: npm run build:site
 
   e2e:
     runs-on: ubuntu-latest
