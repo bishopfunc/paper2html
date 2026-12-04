@@ -21,6 +21,7 @@
 //! | 8 | [`tables::build_table`]（図と表は段落より先に Document に入れる。キャプションと表のセルのインライン数式も、ここで 11 の関数で組み立てる） | 7 章「HTML の表にする条件」 | 図・表・参考文献 |
 //! | 9 | [`paragraph::group_blocks`]（中で [`math::find_display`]） | 同 8、9、7 章「別行数式とインライン数式」 | コアの文字の流れ、数式 |
 //! | 10 | [`headings::detect`]、[`headings::front_matter`]、[`headings::assign_ids`] | 7 章「目次と見出し」 | コアの文字の流れ |
+//! | 10a | [`refs::find_references`]（参考文献の節の行を項目に分ける。項目の本文も 11 の関数で組み立てる） | 7 章「参考文献の一覧」 | 図・表・参考文献 |
 //! | 11 | [`math::find_inline`]、[`math::assemble`]、[`paragraph::inlines`]（段落ごと） | 7 章「数式の TeX 化」、「段組みと読み順の復元」の 10 | 数式、コアの文字の流れ |
 //! | 12 | [`refs::link`] | 7 章「参考文献と相互参照のリンク」 | 図・表・参考文献 |
 //! | 13 | [`html::render_document`]、[`output::build`] | 5 章「変換の出力」「HTML のエスケープと許可するタグ」 | 土台 |
@@ -61,7 +62,7 @@ pub use types::Input;
 
 use types::{
     Block, Document, DraftBlock, ExcludedCounts, FigureItem, FigureKind, Heading, IdKind, Inline,
-    MathItem, Region, Section, TableCell, TableContent, TableItem, TableRow,
+    MathItem, Reference, Region, Section, TableCell, TableContent, TableItem, TableRow,
 };
 
 /// 上限を超えた項目（設計書 6 章「上限」、13 章）。viewer がエラーの文言の括弧の中に出す。
@@ -254,6 +255,8 @@ pub fn convert(input: &Input) -> Result<ConvertOutput, ConvertError> {
         .collect();
     let refs: Vec<&types::HeadingInfo> = body_headings.iter().map(|(_, h)| *h).collect();
     let ids = headings::assign_ids(&refs);
+    // 参考文献の節の段落の候補は、行の位置で項目に分けるので、段落にせずに項目にする。
+    let references = refs::find_references(input, &drafts, &body_headings);
 
     let mut current = Section {
         heading: None,
@@ -300,6 +303,15 @@ pub fn convert(input: &Input) -> Result<ConvertOutput, ConvertError> {
             );
             if finished.heading.is_some() || !finished.blocks.is_empty() {
                 b.doc.sections.push(finished);
+            }
+            continue;
+        }
+        if let Some(rs) = &references
+            && rs.blocks.binary_search(&i).is_ok()
+        {
+            if rs.blocks.first() == Some(&i) {
+                let block = b.push_references(&rs.items);
+                current.blocks.push(block);
             }
             continue;
         }
@@ -409,6 +421,20 @@ impl Builder<'_> {
         Block::Figure(index)
     }
 
+    fn push_references(&mut self, items: &[refs::RefDraft]) -> Block {
+        let mut indices = Vec::with_capacity(items.len());
+        for item in items {
+            let body = self.inline_content(&item.group);
+            indices.push(self.doc.references.len());
+            self.doc.references.push(Reference {
+                id: item.id.clone(),
+                label: item.label.clone(),
+                body,
+            });
+        }
+        Block::References(indices)
+    }
+
     fn push_table(
         &mut self,
         region: &Region,
@@ -446,7 +472,7 @@ impl Builder<'_> {
 
 /// 図、表、数式の番号から ID を作る（設計書 7 章「図、表、数式、節への参照」）。
 /// 英小文字にし、`.` を `-` にする。英数字と `.` の外の文字を含めば `None`。
-/// 重なったときの `--2` の付け方（[`types::Id::with_suffix`]）は、図・表・参考文献の担当が [`refs::link`] とあわせて実装する。
+/// 重なったときの `--2` の付け方（[`types::Id::with_suffix`]）は、[`refs::link`] が文書の中のブロックの順で決める。
 pub fn number_id(kind: IdKind, number: &[u8]) -> Option<types::Id> {
     let mut rest = Vec::with_capacity(number.len());
     for &b in number {

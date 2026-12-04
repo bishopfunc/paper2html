@@ -239,6 +239,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "pdf2html-proof-html"
+version = "0.1.0"
+dependencies = [
+ "pdf2html-core",
+ "proptest",
+]
+
+[[package]]
 name = "pdf2html-wasm"
 version = "0.1.0"
 dependencies = [

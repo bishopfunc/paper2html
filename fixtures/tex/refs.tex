@@ -1,0 +1,62 @@
+% 数字のラベルの参考文献と、引用と相互参照のリンクを確かめる論文（設計書 7 章「参考文献と相互参照のリンク」）。
+% [3, 7] と [3–5] の引用、Figure、Table、Eq.、Section への参照、続きの行に [Online] が来る項目を含む。
+% コアの単体テスト（crates/pdf2html-core/src/refs/tests.rs）は、この組み方を写した配置で書く。
+% npm run fixtures で fixtures/pdf/refs.pdf を作り直す。
+\pdftrailerid{pdf2html-refs}
+\documentclass{article}
+\usepackage{amsmath}
+\usepackage{booktabs}
+\usepackage{cite}
+\title{References for pdf2html}
+\author{Alice Example}
+\date{}
+\begin{document}
+\maketitle
+
+\section{Introduction}
+Prior work~\cite{c3,c7} studied this problem, and a series of papers~\cite{c3,c4,c5} followed.
+We define the energy in Eq.~(\ref{eq:energy}) and show it in Figure~\ref{fig:box} and Table~\ref{tab:small}.
+Section~\ref{sec:method} describes the method, and Sec.~\ref{sec:method} also uses Equation~\ref{eq:energy}.
+The interval [0, 1] is not a citation.
+
+\section{Method}
+\label{sec:method}
+\begin{equation}
+  E = m c^2
+  \label{eq:energy}
+\end{equation}
+
+\begin{figure}[h]
+  \centering
+  \rule{4cm}{2cm}
+  \caption{A filled box.}
+  \label{fig:box}
+\end{figure}
+
+\begin{table}[h]
+  \centering
+  \caption{A small table that cites~\cite{c1}.}
+  \label{tab:small}
+  \begin{tabular}{lr}
+    \toprule
+    Key & Value \\
+    \midrule
+    a & 1 \\
+    b & 2 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\begin{thebibliography}{9}
+\bibitem{c1} A. Author. A first title. In \emph{Proceedings of a Conference}, 2018.
+\bibitem{c2} B. Writer and C. Other. A second title with a long name that continues on the next line of the list.
+  [Online]. Available: example.com
+\bibitem{c3} C. Third. A third title. 2019.
+\bibitem{c4} D. Fourth. A fourth title. 2019.
+\bibitem{c5} E. Fifth. A fifth title. 2020.
+\bibitem{c6} F. Sixth. A sixth title. 2020.
+\bibitem{c7} G. Seventh. A seventh title. 2021.
+\bibitem{c8} H. Eighth. An eighth title. 2021.
+\end{thebibliography}
+
+\end{document}

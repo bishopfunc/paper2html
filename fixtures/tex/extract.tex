@@ -1,0 +1,65 @@
+% 抽出 Worker のテスト用の PDF（設計書 5 章「受け渡しの型の作り方」、14 章「図と画像」）。
+% extension/test/extract-pdfjs.test.ts が、pdfjs-dist（legacy）で開いて受け渡しの型を確かめる。
+% 期待値を手で計算できるよう、線と画像の多くはページの座標（左下が原点、pt）で直に書く。
+% ページは article の既定の letter（612 × 792 bp）。npm run fixtures で fixtures/pdf/extract.pdf を作り直す。
+\pdftrailerid{pdf2html-extract}
+\pdfcompresslevel=0
+\documentclass{article}
+\usepackage{graphicx}
+\pagestyle{empty}
+% 2 × 3 画素の灰色の画像（ASCIIHex）。Form XObject に入れて置く。
+\immediate\pdfobj stream attr {/Type /XObject /Subtype /Image /Width 2 /Height 3
+  /ColorSpace /DeviceGray /BitsPerComponent 8 /Filter /ASCIIHexDecode} {00FF00FF00FF>}
+\edef\imgobj{\the\pdflastobj}
+\setbox0\hbox to 100bp{\vrule width 0bp height 50bp\pdfliteral{q 100 0 0 50 0 0 cm /Im1 Do Q}\hss}
+\immediate\pdfxform resources {/XObject << /Im1 \imgobj\space 0 R >>} 0
+\edef\imgform{\the\pdflastxform}
+% 太さ 0.4 bp、長さ 50 bp の線を入れた Form XObject。
+\setbox0\hbox{\vrule width 50bp height 0.4bp depth 0bp}
+\immediate\pdfxform 0
+\edef\ruleform{\the\pdflastxform}
+\begin{document}
+% 1 ページ目：ページの座標で書いた線と面と画像。
+% (1) ページ全体を覆う薄い灰色の面（背景。PathBox にしない）。
+% (2) 白で塗る面（PathBox にしない）。
+% (3) 1 回の stroke に入れた 2 本の水平線（線幅 0.5）。Rule が 2 つ。
+% (4) 線幅 0 の垂直線。太さ 1/64 pt の Rule。
+% (5) 塗った細長い矩形（高さ 0.5）。Rule。
+% (6) 斜めの線。PathBox。
+% (7) 重なる 2 つの赤い矩形と、離れた 1 つの矩形。まとめて PathBox が 2 つ。
+% (8) 曲線で描いた青い面。PathBox。
+% (9) クリップだけのパス（描かない）。
+% (10) 2 × 2 画素の小さいインライン画像を 20 bp 四方に置く。
+\pdfliteral page{0.95 g 0 0 595 842 re f}
+\pdfliteral page{1 g 50 50 100 100 re f}
+\pdfliteral page{0 G 0.5 w 100 200 m 300 200 l 100 220 m 300 220 l S}
+\pdfliteral page{0 w 320 100 m 320 180 l S}
+\pdfliteral page{0 g 100 300 200 0.5 re f}
+\pdfliteral page{1 w 400 300 m 450 350 l S}
+\pdfliteral page{1 0 0 rg 400 100 50 50 re 440 140 50 50 re 520 100 20 20 re f}
+\pdfliteral page{0 0 1 rg 100 500 m 150 600 200 600 250 500 c h f}
+\pdfliteral page{q 0 0 100 100 re W n Q}
+\pdfliteral page{q 20 0 0 20 450 700 cm BI /W 2 /H 2 /CS /G /BPC 8 /F /AHx ID 00FF00FF> EI Q}
+\noindent Hello World.\par
+\newpage
+% 2 ページ目：TeX が組んだ数式、表、回した文字、Form XObject の線と画像。
+\noindent Fraction $\frac{a}{b}$.\par
+\medskip
+\noindent\begin{tabular}{|c|c|}\hline
+x & y \\\hline
+\end{tabular}\par
+\medskip
+\noindent\rotatebox{90}{Up}\par
+\medskip
+\noindent\pdfrefxform\imgform\par
+\medskip
+\noindent\rotatebox{90}{\pdfrefxform\imgform}\par
+\medskip
+\noindent\scalebox{2}{\pdfrefxform\ruleform}\par
+\newpage
+% 3 ページ目：/Rotate 90 のページ。PDF の座標で水平な線と文字は、画面では縦になる。
+\pdfpageattr{/Rotate 90}
+\pdfliteral page{0 G 1 w 100 700 m 200 700 l S}
+\noindent Side\par
+\noindent\rotatebox{90}{Across}\par
+\end{document}
