@@ -31,7 +31,7 @@ export function buildArticle(
 }
 
 /** 目次の深さ（1〜3）。範囲の外は近いほうにそろえる。 */
-function tocLevel(level: number): number {
+export function tocLevel(level: number): number {
   return Number.isInteger(level) ? Math.min(3, Math.max(1, level)) : 1;
 }
 

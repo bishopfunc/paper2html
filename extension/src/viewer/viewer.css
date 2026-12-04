@@ -68,6 +68,16 @@ body {
   line-height: var(--line-height-tight);
 }
 
+/* 「Web ページとして開く」で開けなかったときの文言（設計書 9 章「Web ページとして開く」）。 */
+.topbar-message {
+  flex: 0 1 auto;
+  max-width: 20rem;
+  margin: 0;
+  color: var(--color-error);
+  font-size: var(--font-size-small);
+  line-height: var(--line-height-tight);
+}
+
 /* ---- ボタン ---- */
 
 .button,

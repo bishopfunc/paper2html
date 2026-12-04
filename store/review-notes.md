@@ -1,6 +1,6 @@
 # 審査に添える説明（下書き）
 
-Chrome Web Store の管理画面の「プライバシーへの取り組み」の各欄に書く文の下書き（設計書 16 章 Phase 5 の（2）〜（4）、ADR-0001、ADR-0003）。
+Chrome Web Store の管理画面の「プライバシーへの取り組み」の各欄に書く文の下書き（設計書 16 章 Phase 5 の（2）〜（4）、ADR-0001、ADR-0003、ADR-0008）。
 審査をする人が読むので、欄に書く文は英語にする（仮の決定、2026-12-04）。
 各欄の下に、その文の根拠を日本語で書く。
 
@@ -38,13 +38,24 @@ U2 で `activeTab` だけでは PDF を取得できないと分かり、`optiona
 あわせて、上の activeTab の文から PDF の取得の記述を外し、U2 で確かめた activeTab の役割（タブの URL を読むことなど）だけを書く。
 直さないと、activeTab で取得できるとする文と、取得できないので求めるとする文が食い違うため。
 
+### externally_connectable：https://bishopfunc.github.io/pdf2html_chrome_extension/reader/*
+
+`externally_connectable` は権限ではないが、Web のページから拡張にメッセージを送れるようにする設定なので、権限の理由の欄か、審査をする人への補足の欄に次の文を書く。
+どちらの欄に書くかは、申請のときに管理画面の実物で決める。
+
+```text
+The manifest declares externally_connectable with a single match pattern, https://bishopfunc.github.io/pdf2html_chrome_extension/reader/*, and no "ids". This is for the "Open as a web page" button: some users want to use other extensions (such as translation extensions) on the converted paper, but content scripts cannot run on the extension's own chrome-extension:// page. When the user clicks the button, the extension page creates a random single-use 128-bit key and opens our static display page on GitHub Pages in a new tab, with the key in the URL fragment (which is never sent to the server). The display page then calls chrome.runtime.sendMessage once with that key. The extension page answers only if the sender's origin and URL path are the display page, the key matches, and it is within 60 seconds; each key works only once. The paper's contents are passed inside the browser and are never sent to GitHub or any other server. The display page contains no paper content itself, loads all of its code from its own path, and its Content Security Policy sets connect-src 'none' so it cannot send what it receives. No other web page and no other extension can message the extension.
+```
+
+根拠：ADR-0008「決定」「結果」、設計書 6 章「viewer と reader」、12 章「manifest の権限」「reader の公開」。
+
 ## リモートのコード（Remote code）
 
 「No, I am not using remote code」を選ぶ。
 添える説明が要るときは、次の文を書く。
 
 ```text
-All JavaScript and WebAssembly (pdf.js, the conversion core, KaTeX) is bundled in the extension package. 'wasm-unsafe-eval' in the extension pages' CSP is required only to instantiate the bundled WebAssembly modules; no code is downloaded at runtime.
+All JavaScript and WebAssembly (pdf.js, the conversion core, KaTeX) is bundled in the extension package. 'wasm-unsafe-eval' in the extension pages' CSP is required only to instantiate the bundled WebAssembly modules; no code is downloaded at runtime. The "Open as a web page" button opens a separate static web page on GitHub Pages in an ordinary tab; that page runs as a normal website, and the extension never loads or executes its code.
 ```
 
 根拠：ADR-0003「同梱」、設計書 12 章「manifest の権限」の `content_security_policy.extension_pages` の行。
@@ -76,6 +87,7 @@ pdf2html が Limited Use の決まりに合う理由は次のとおり。
 - データを第三者に移さず、売らず、広告と与信に使わない（ADR-0001「外部サービス」「計測」）。
 - 人がデータを読むことはない（作者のサーバーがない）。
 - データを保存しない（設計書 8 章、15 章 U15）。
+- 「Web ページとして開く」で表示用のページに渡す中身は、ブラウザの中だけで渡し、作者のサーバーにも GitHub にも届かない（ADR-0008「決定」）。
 
 ## プライバシーポリシーの URL
 

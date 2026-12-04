@@ -2,17 +2,47 @@
 // - dist/ を読み込んだ Chromium を、テストごとに新しい持続的なコンテキストで起動する。
 // - fixtures/pdf/ の PDF（bench では引数で渡した手元の PDF も）を、テストの間だけ立てるローカルの HTTP サーバーから配る（CORS を許す）。
 // - ローカルの HTTP サーバーと拡張のほかへの要求は遮断して記録し、あればテストを失敗させる。
+//   GitHub Pages の reader の URL（READER_URL の下）だけは、npm run build:site で作った dist-site/reader/ のファイルで
+//   その場で応答し、外には出さない（ADR-0008、docs/dev/e2e.md「reader」）。
 // - ページ、抽出 Worker、service worker のエラーとコンソールのエラーを集め、テストのあとで空であることを確かめる。
 
 import { test as base, chromium, expect, type BrowserContext, type Page, type Worker } from '@playwright/test';
 import { createReadStream, existsSync, readdirSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { join } from 'node:path';
+import { extname, join, resolve, sep } from 'node:path';
+import { READER_URL } from '../extension/src/shared/reader-messages.ts';
 
 const repoRoot = join(import.meta.dirname, '..');
 const distDir = join(repoRoot, 'dist');
 export const fixturePdfDir = join(repoRoot, 'fixtures', 'pdf');
+const readerDir = join(repoRoot, 'dist-site', 'reader');
+
+/** dist-site/reader/ のファイルの Content-Type（Vite が出す種類だけ）。 */
+const READER_CONTENT_TYPES: Readonly<Record<string, string>> = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.woff2': 'font/woff2',
+  '.woff': 'font/woff',
+  '.ttf': 'font/ttf',
+};
+
+/**
+ * reader の URL（READER_URL の下）に当たる dist-site/reader/ のファイルのパスを返す。当たらなければ null。
+ * 要求のパスを decode せずに使い、`..` を含むものと、解決した先が dist-site/reader/ の外になるものは通さない。
+ */
+function readerFilePath(url: string): string | null {
+  const { pathname } = new URL(url);
+  const prefix = new URL(READER_URL).pathname;
+  if (!pathname.startsWith(prefix)) return null;
+  const rest = pathname.slice(prefix.length);
+  if (rest.split('/').includes('..') || rest.includes('%') || rest.includes('\\')) return null;
+  const path = resolve(readerDir, rest === '' ? 'index.html' : rest);
+  if (!path.startsWith(readerDir + sep)) return null;
+  return READER_CONTENT_TYPES[extname(path)] === undefined || !existsSync(path) ? null : path;
+}
 
 /** fixtures/pdf/ の PDF の名前（ファイル名）を、名前の順に返す。 */
 export function fixturePdfNames(): string[] {
@@ -145,6 +175,14 @@ export const test = base.extend<Fixtures, WorkerFixtures>({
         const url = route.request().url();
         if (url.startsWith(`${pdfOrigin}/`) || url.startsWith('chrome-extension://')) {
           await route.continue();
+        } else if (url.startsWith(READER_URL) && readerFilePath(url) !== null) {
+          // reader は GitHub Pages の代わりに dist-site/reader/ から応答する。外の名前の解決はしない。
+          const path = readerFilePath(url) ?? '';
+          await route.fulfill({
+            status: 200,
+            contentType: READER_CONTENT_TYPES[extname(path)] ?? 'application/octet-stream',
+            body: await readFile(path),
+          });
         } else {
           // 外への通信は遮断し、テストを失敗させる（ADR-0001、docs/dev/e2e.md「環境をそろえる」）。
           externalRequests.push(url);

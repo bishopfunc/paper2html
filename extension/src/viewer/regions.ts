@@ -139,10 +139,20 @@ export function createViewportObserver(onEnter: (targets: Element[]) => void): R
   );
 }
 
+/** 対象を描いた結果。blob は描けなかったら null。 */
+export interface RenderedRegion {
+  kind: RegionKind;
+  index: number;
+  blob: Blob | null;
+}
+
 /** 対象を観測し、近づいたものから描く。 */
 export class RegionRenderer {
   private readonly deps: RegionRendererDeps;
+  private readonly targets: readonly RegionTarget[];
   private readonly byFrame = new Map<Element, RegionTarget>();
+  /** 描き始めた対象ごとの結果。Web ページとして開くときに、描いた画像を渡すため（ADR-0008）。 */
+  private readonly results = new Map<RegionTarget, Promise<Blob | null>>();
   private readonly urls: string[] = [];
   private observer: RegionObserver | null = null;
   private remaining: number;
@@ -151,6 +161,7 @@ export class RegionRenderer {
 
   constructor(targets: readonly RegionTarget[], deps: RegionRendererDeps) {
     this.deps = deps;
+    this.targets = targets;
     for (const t of targets) this.byFrame.set(t.frame, t);
     this.remaining = this.byFrame.size;
   }
@@ -176,10 +187,32 @@ export class RegionRenderer {
     for (const target of this.byFrame.values()) {
       this.observer?.unobserve(target.frame);
       markFailed(target.frame, target.label);
+      this.results.set(target, Promise.resolve(null));
       this.remaining -= 1;
     }
     this.byFrame.clear();
     this.finishIfIdle();
+  }
+
+  /**
+   * 画面から遠い対象も含め、描いていない対象をすべて描き、描き終えたら対象ごとの結果を返す
+   * （「Web ページとして開く」で、図と画像にする数式をすべて描いてから渡すため。ADR-0008）。
+   * 描いている途中の対象は、その結果を待つ。dispose のあとは、新しくは描かない。
+   * onProgress には、結果の出た対象の数と対象の数を渡す（ボタンの「図を描いています（3/12）」。設計書 9 章）。
+   */
+  async renderAll(onProgress?: (done: number, total: number) => void): Promise<RenderedRegion[]> {
+    for (const frame of [...this.byFrame.keys()]) this.enter(frame);
+    const total = this.targets.length;
+    let done = 0;
+    onProgress?.(done, total);
+    return Promise.all(
+      this.targets.map(async (target) => {
+        const blob = (await this.results.get(target)) ?? null;
+        done += 1;
+        onProgress?.(done, total);
+        return { kind: target.kind, index: target.index, blob };
+      }),
+    );
   }
 
   /** 観測をやめ、作った blob の URL をすべて解放する（pagehide）。 */
@@ -204,26 +237,29 @@ export class RegionRenderer {
     });
     if (size === null) {
       markFailed(target.frame, target.label);
+      this.results.set(target, Promise.resolve(null));
       this.settle();
       return;
     }
     target.frame.setAttribute('aria-busy', 'true');
     target.frame.classList.add('is-loading');
-    this.deps
+    const result = this.deps
       .render({ kind: target.kind, index: target.index, page: target.page, rect: target.rect, ...size })
       .then(
-        (blob) => {
-          if (this.disposed) return;
+        (blob): Blob | null => {
+          if (this.disposed) return null;
           this.show(target, blob);
+          return blob;
         },
-        () => {
-          if (this.disposed) return;
-          markFailed(target.frame, target.label);
+        (): null => {
+          if (!this.disposed) markFailed(target.frame, target.label);
+          return null;
         },
       )
       .finally(() => {
         this.settle();
       });
+    this.results.set(target, result);
   }
 
   private show(target: RegionTarget, blob: Blob): void {

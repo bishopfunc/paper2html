@@ -8,5 +8,7 @@
     "types": ["vite/client"],
     "skipLibCheck": true
   },
-  "include": ["extension/src/extract/**/*.ts", "extension/src/shared/**/*.ts"]
+  "include": ["extension/src/extract/**/*.ts", "extension/src/shared/**/*.ts"],
+  // shared/dom/ は viewer と reader が共有する DOM のコードで、抽出 Worker は使わない。DOM の型が要るので tsconfig.json だけが検査する。
+  "exclude": ["extension/src/shared/dom/**"]
 }

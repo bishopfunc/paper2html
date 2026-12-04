@@ -1,0 +1,171 @@
+// viewer と GitHub Pages の reader の間のメッセージの検査（ADR-0008「渡し方」「reader での検査」）。
+
+import { describe, expect, it } from 'vitest';
+import {
+  MAX_READER_HTML_BYTES,
+  MAX_READER_IMAGE_BYTES,
+  MAX_READER_META_BYTES,
+  MAX_READER_TOTAL_BYTES,
+  READER_URL,
+  buildReaderUrl,
+  isExtensionId,
+  parseGetDocumentRequest,
+  parseReaderDocumentResponse,
+  parseReaderFragment,
+  type ReaderDocument,
+} from '../src/shared/reader-messages.ts';
+
+const EXT = 'abcdefghijklmnopabcdefghijklmnop';
+const KEY = '0123456789abcdef0123456789abcdef';
+
+function b64(bytes: number[]): string {
+  return Buffer.from(bytes).toString('base64');
+}
+
+const PNG = b64([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48]);
+/** PNG の先頭の形を持ち、base64 の文字数が chars（4 の倍数）の値。 */
+function pngOfChars(chars: number): string {
+  const head = PNG.slice(0, 12);
+  return head + 'A'.repeat(chars - head.length);
+}
+const WEBP = b64([0x52, 0x49, 0x46, 0x46, 0, 0, 0, 0, 0x57, 0x45, 0x42, 0x50, 0x56, 0x50]);
+
+function doc(overrides: Partial<ReaderDocument> = {}): ReaderDocument {
+  return {
+    title: 'A Paper',
+    authors: 'Alice',
+    lang: 'en',
+    toc: [{ id: 'sec-1', level: 1, number: '1', text: 'Intro' }],
+    html: '<p>text</p>',
+    images: [
+      { id: 'img-0', type: 'image/png', data: PNG },
+      { id: 'img-1', type: 'image/webp', data: WEBP },
+    ],
+    ...overrides,
+  };
+}
+
+describe('parseGetDocumentRequest', () => {
+  it('小文字の 16 進 32 文字の鍵だけを通す', () => {
+    expect(parseGetDocumentRequest({ type: 'getDocument', key: KEY })).toEqual({ type: 'getDocument', key: KEY });
+    expect(parseGetDocumentRequest({ type: 'getDocument', key: KEY.toUpperCase() })).toBeNull();
+    expect(parseGetDocumentRequest({ type: 'getDocument', key: KEY.slice(1) })).toBeNull();
+    expect(parseGetDocumentRequest({ type: 'getDocument', key: 1 })).toBeNull();
+  });
+
+  it('型の違うメッセージ、余分なキー、配列、null を拒む', () => {
+    expect(parseGetDocumentRequest({ type: 'other', key: KEY })).toBeNull();
+    expect(parseGetDocumentRequest({ type: 'getDocument', key: KEY, extra: 1 })).toBeNull();
+    expect(parseGetDocumentRequest([KEY])).toBeNull();
+    expect(parseGetDocumentRequest(null)).toBeNull();
+  });
+
+  it('プロトタイプにある値をキーとみなさない', () => {
+    const proto = { type: 'getDocument', key: KEY };
+    expect(parseGetDocumentRequest(Object.create(proto) as unknown)).toBeNull();
+  });
+});
+
+describe('parseReaderDocumentResponse', () => {
+  it('形の合う中身と unavailable を通す', () => {
+    expect(parseReaderDocumentResponse({ type: 'document', doc: doc() })).toEqual({ type: 'document', doc: doc() });
+    expect(parseReaderDocumentResponse({ type: 'unavailable' })).toEqual({ type: 'unavailable' });
+  });
+
+  it('undefined と、型の違う応答を拒む', () => {
+    expect(parseReaderDocumentResponse(undefined)).toBeNull();
+    expect(parseReaderDocumentResponse({ type: 'unavailable', doc: doc() })).toBeNull();
+    expect(parseReaderDocumentResponse({ type: 'document' })).toBeNull();
+  });
+
+  it('画像の id の形が違うか重なれば拒む', () => {
+    for (const id of ['img-', 'img-12345', 'image-0', 'img-0 ']) {
+      expect(parseReaderDocumentResponse({ type: 'document', doc: doc({ images: [{ id, type: 'image/png', data: PNG }] }) })).toBeNull();
+    }
+    const dup = [
+      { id: 'img-0', type: 'image/png' as const, data: PNG },
+      { id: 'img-0', type: 'image/png' as const, data: PNG },
+    ];
+    expect(parseReaderDocumentResponse({ type: 'document', doc: doc({ images: dup }) })).toBeNull();
+  });
+
+  it('許さない画像の型、base64 でない値、宣言した型と先頭のバイト列の合わない画像を拒む', () => {
+    const bad = [
+      { id: 'img-0', type: 'image/svg+xml', data: PNG },
+      { id: 'img-0', type: 'image/png', data: 'not base64!' },
+      { id: 'img-0', type: 'image/png', data: WEBP },
+      { id: 'img-0', type: 'image/webp', data: PNG },
+    ];
+    for (const image of bad) {
+      expect(parseReaderDocumentResponse({ type: 'document', doc: { ...doc(), images: [image] } })).toBeNull();
+    }
+  });
+
+  it('言語の形が違えば拒む', () => {
+    for (const lang of ['', 'EN', 'en_US', 'en-US', 'e', '"><script>']) {
+      expect(parseReaderDocumentResponse({ type: 'document', doc: doc({ lang }) })).toBeNull();
+    }
+    expect(parseReaderDocumentResponse({ type: 'document', doc: doc({ lang: 'ja' }) })).not.toBeNull();
+  });
+
+  it('目次の ID の形と深さが違えば拒む', () => {
+    expect(parseReaderDocumentResponse({ type: 'document', doc: doc({ toc: [{ id: 'fig-1', level: 1, number: '', text: '' }] }) })).toBeNull();
+    expect(parseReaderDocumentResponse({ type: 'document', doc: doc({ toc: [{ id: 'sec-1', level: 0, number: '', text: '' }] }) })).toBeNull();
+    expect(parseReaderDocumentResponse({ type: 'document', doc: doc({ toc: [{ id: 'sec-1', level: 1.5, number: '', text: '' }] }) })).toBeNull();
+  });
+
+  it('上限の内で最大の大きさの画像は通す', () => {
+    const data = pngOfChars(Math.floor(MAX_READER_IMAGE_BYTES / 3) * 4);
+    expect(parseReaderDocumentResponse({ type: 'document', doc: doc({ images: [{ id: 'img-0', type: 'image/png', data }] }) })).not.toBeNull();
+  });
+
+  it('HTML、画像 1 枚、合計の上限を超えれば拒む', () => {
+    expect(parseReaderDocumentResponse({ type: 'document', doc: doc({ html: 'a'.repeat(MAX_READER_HTML_BYTES + 1) }) })).toBeNull();
+    // 1 文字 3 バイトの文字は、文字数が上限の内でもバイト数で超える。
+    expect(
+      parseReaderDocumentResponse({ type: 'document', doc: doc({ html: 'あ'.repeat(MAX_READER_HTML_BYTES / 3 + 1) }) }),
+    ).toBeNull();
+    const big = pngOfChars(Math.ceil((MAX_READER_IMAGE_BYTES + 1) / 3) * 4);
+    expect(parseReaderDocumentResponse({ type: 'document', doc: doc({ images: [{ id: 'img-0', type: 'image/png', data: big }] }) })).toBeNull();
+    // 1 枚は上限の内でも、base64 の文字数の和が合計の上限を超える。
+    const part = pngOfChars(Math.floor(MAX_READER_IMAGE_BYTES / 3) * 4);
+    const count = Math.ceil(MAX_READER_TOTAL_BYTES / part.length);
+    const images = Array.from({ length: count }, (_, i) => ({ id: `img-${String(i)}`, type: 'image/png' as const, data: part }));
+    expect(parseReaderDocumentResponse({ type: 'document', doc: doc({ images: images.slice(0, count - 1) }) })).not.toBeNull();
+    expect(parseReaderDocumentResponse({ type: 'document', doc: doc({ images }) })).toBeNull();
+  });
+
+  it('題名、著者、目次の文字列の合計が上限を超えれば拒む', () => {
+    const half = 'a'.repeat(MAX_READER_META_BYTES / 2);
+    expect(parseReaderDocumentResponse({ type: 'document', doc: doc({ title: half, authors: half, toc: [] }) })).not.toBeNull();
+    // 題名と著者は上限の内でも、目次の文字列を足すと超える。
+    expect(parseReaderDocumentResponse({ type: 'document', doc: doc({ title: half, authors: half }) })).toBeNull();
+  });
+});
+
+describe('parseReaderFragment と buildReaderUrl', () => {
+  it('作った URL のフラグメントを読み戻せる', () => {
+    const url = new URL(buildReaderUrl(EXT, KEY));
+    expect(url.href.startsWith(READER_URL)).toBe(true);
+    expect(parseReaderFragment(url.hash)).toEqual({ ext: EXT, key: KEY });
+  });
+
+  it('余分な項目、重なった項目、形の違う ID と鍵を拒む', () => {
+    expect(parseReaderFragment(`#ext=${EXT}&key=${KEY}&x=1`)).toBeNull();
+    expect(parseReaderFragment(`#ext=${EXT}&key=${KEY}&key=${KEY}`)).toBeNull();
+    expect(parseReaderFragment(`#ext=${EXT.toUpperCase()}&key=${KEY}`)).toBeNull();
+    expect(parseReaderFragment(`#ext=${EXT}&key=${KEY}0`)).toBeNull();
+    expect(parseReaderFragment('')).toBeNull();
+  });
+
+  it('拡張の ID は a〜p の 32 文字だけ', () => {
+    expect(isExtensionId(EXT)).toBe(true);
+    expect(isExtensionId('q'.repeat(32))).toBe(false);
+    expect(isExtensionId('a'.repeat(31))).toBe(false);
+  });
+
+  it('形の違う ID か鍵では URL を作らない', () => {
+    expect(() => buildReaderUrl('x', KEY)).toThrow();
+    expect(() => buildReaderUrl(EXT, 'x')).toThrow();
+  });
+});
