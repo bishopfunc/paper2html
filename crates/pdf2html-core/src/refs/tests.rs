@@ -544,3 +544,10 @@ mod safety {
         }
     }
 }
+
+#[test]
+fn 空の数字の列は数にしない() {
+    assert_eq!(parse_u64(b""), None);
+    assert_eq!(parse_u64(b"12"), Some(12));
+    assert_eq!(parse_u64(b"1234567890"), None);
+}

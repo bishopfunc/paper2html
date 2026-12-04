@@ -130,6 +130,17 @@ impl PageBuilder {
         });
     }
 
+    /// 段の左右の端を pt で与えて、段を読み順に足す（行の端より広い段）。
+    pub fn column_span(&mut self, page: usize, lines: Vec<Line>, x_min: i32, x_max: i32) {
+        self.columns.push(ColumnLines {
+            page,
+            full_width: false,
+            x_min: x_min * PT,
+            x_max: x_max * PT,
+            lines,
+        });
+    }
+
     pub fn rule(&mut self, page: usize, rect: Rect) {
         self.rules[page].push(Rule { rect });
     }

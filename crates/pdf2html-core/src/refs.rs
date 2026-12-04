@@ -162,9 +162,12 @@ fn parse_label(text: &[u8]) -> Option<Label> {
 }
 
 fn parse_u64(digits: &[u8]) -> Option<u64> {
+    if digits.is_empty() || digits.len() > 9 {
+        return None;
+    }
     let mut v: u64 = 0;
     for &b in digits {
-        if !b.is_ascii_digit() || digits.len() > 9 {
+        if !b.is_ascii_digit() {
             return None;
         }
         v = v * 10 + u64::from(b - b'0');

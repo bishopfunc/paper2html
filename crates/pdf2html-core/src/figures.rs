@@ -6,7 +6,7 @@
 
 use crate::lines;
 use crate::thresholds;
-use crate::types::{Coord, Input, Line, ReadingOrder, Rect, Region};
+use crate::types::{ColumnLines, Coord, Input, Line, ReadingOrder, Rect, Region};
 
 /// 図の範囲を求める。段落を作る前に呼ぶ（設計書 7 章「段組みと読み順の復元」の 7）。
 ///
@@ -323,7 +323,7 @@ fn bold_head_then_regular(input: &Input, line: &Line, head_bytes: usize) -> bool
         .glyphs
         .iter()
         .copied()
-        .filter(|&gi| input.glyph_text(gi).iter().any(|&b| b != b' '));
+        .filter(|&gi| !blank_glyph(input, gi));
     while count < head_bytes {
         let Some(gi) = glyphs.next() else {
             return false;
@@ -341,6 +341,11 @@ fn bold_head_then_regular(input: &Input, line: &Line, head_bytes: usize) -> bool
         Some(gi) => !input.glyph_font(gi).is_some_and(|f| f.bold()),
         None => false,
     }
+}
+
+/// 空白だけの字形（空の字形を含む）か。
+fn blank_glyph(input: &Input, gi: usize) -> bool {
+    input.glyph_text(gi).iter().all(|&b| b == b' ')
 }
 
 // --- ページの行と仕切りの行 ---
@@ -371,12 +376,19 @@ pub(crate) struct Caption {
     pub left: Coord,
     /// 段の右端。
     pub right: Coord,
+    /// 要素（ImageRef、Rule、PathBox）と足す行の断片を探す横の範囲の左端。
+    /// 読み順の段の左端（全幅の段ならページの左端）と `left` の小さいほう。
+    pub span_left: Coord,
+    /// 要素を探す横の範囲の右端。読み順の段の右端（全幅の段ならページの右端）と `right` の大きいほう。
+    pub span_right: Coord,
 }
 
 /// 1 ページの行の分類とキャプション。図と表の範囲を求めるときに共有する。
 pub(crate) struct PageCtx<'a> {
     /// ページの番号。
     pub page: usize,
+    /// ページの幅。
+    pub width: Coord,
     /// ページの高さ。
     pub height: Coord,
     /// 本文のフォントサイズ。
@@ -396,24 +408,38 @@ impl<'a> PageCtx<'a> {
         body_size: Coord,
     ) -> PageCtx<'a> {
         let height = input.pages.get(page).map_or(0, |p| p.height);
+        let width = input.pages.get(page).map_or(0, |p| p.width);
         let mut ctx = PageCtx {
             page,
+            width,
             height,
             body_size,
             lines: Vec::new(),
             captions: Vec::new(),
         };
         for column in order.columns.iter().filter(|c| c.page == page) {
-            ctx.push_column(input, &column.lines, page);
+            ctx.push_column(input, column);
         }
         ctx
     }
 
-    fn push_column(&mut self, input: &Input, col: &'a [Line], page: usize) {
+    fn push_column(&mut self, input: &Input, column: &'a ColumnLines) {
+        let col: &'a [Line] = &column.lines;
+        let page = self.page;
         let Some(left) = col.iter().map(|l| l.bbox.x).min() else {
             return;
         };
         let right = col.iter().map(|l| l.bbox.right()).max().unwrap_or(left);
+        // 要素を探す横の範囲は、行の端でなく読み順の段の端まで広げる。
+        // 図だけのページや全幅の図では段の行が短いキャプションだけになり、行の端で探すと、
+        // キャプションより横に広い図の要素（中央の画像、左右 2 枚のパネル）を取りこぼすため。
+        let (col_left, col_right) = if column.full_width {
+            (0, self.width)
+        } else {
+            (column.x_min, column.x_max)
+        };
+        let span_left = left.min(col_left);
+        let span_right = right.max(col_right);
         let width = right.saturating_sub(left);
         let base = self.lines.len();
         // 本文の段落とみなせる行の続き：本文のフォントサイズで段の幅の 90% 以上の行が 2 行以上続く（「図の範囲」）。
@@ -512,6 +538,8 @@ impl<'a> PageCtx<'a> {
                     .map_or(start.baseline, |l| l.baseline),
                 left,
                 right,
+                span_left,
+                span_right,
             });
             k = j;
         }
@@ -630,11 +658,14 @@ const HEADING_NAMES: [&[u8]; 8] = [
 /// 見出しの判定より前に使う、見出しらしい行か（設計書 7 章「図の範囲」）。
 /// 太字か本文より 1 pt 以上大きい行で、番号の形か名前の一覧に合うもの。
 fn heading_like(input: &Input, line: &Line, body_size: Coord) -> bool {
-    let all_bold = !line.glyphs.is_empty()
-        && line
-            .glyphs
-            .iter()
-            .all(|&gi| input.glyph_font(gi).is_some_and(|f| f.bold()));
+    // 空白だけの字形は太字の判定から外す（[`bold_head_then_regular`] と同じ）。
+    let mut visible = line
+        .glyphs
+        .iter()
+        .filter(|&&gi| !blank_glyph(input, gi))
+        .peekable();
+    let all_bold = visible.peek().is_some()
+        && visible.all(|&gi| input.glyph_font(gi).is_some_and(|f| f.bold()));
     let bigger = mode_size(input, line)
         .is_some_and(|s| s.saturating_sub(body_size) >= thresholds::HEADING_SIZE_DIFF);
     if !(all_bold || bigger) {
@@ -652,6 +683,15 @@ fn heading_number_form(text: &[u8]) -> bool {
     let digits = text.iter().take_while(|b| b.is_ascii_digit()).count();
     if digits > 0 {
         let n = number_len(text);
+        // `3D view`、`10ms` のような数字で始まる語を見出しの番号にしない。
+        if !text
+            .get(..n)
+            .unwrap_or(&[])
+            .iter()
+            .all(|b| b.is_ascii_digit() || *b == b'.')
+        {
+            return false;
+        }
         let rest = text.get(n..).unwrap_or(&[]);
         let rest = rest.strip_prefix(b".").unwrap_or(rest);
         return rest.first() == Some(&b' ');
@@ -746,7 +786,7 @@ fn collect_elements(
         .iter()
         .enumerate()
         .filter(|(k, _)| !used.get(*k).copied().unwrap_or(true))
-        .filter(|(_, e)| in_range(center_x(&e.rect), cap.left, cap.right))
+        .filter(|(_, e)| in_range(center_x(&e.rect), cap.span_left, cap.span_right))
         .filter(|(_, e)| {
             let cy = center_y(&e.rect);
             cy > lo && cy < hi
@@ -767,8 +807,8 @@ fn add_label_fragments(
     body_size: Coord,
 ) -> Rect {
     let limit = thresholds::FIGURE_LABEL_GAP.of(body_size);
-    let left = cap.left.min(union.x);
-    let right = cap.right.max(union.right());
+    let left = cap.span_left.min(union.x);
+    let right = cap.span_right.max(union.right());
     let mut rect = union;
     let mut added = vec![false; ctx.lines.len()];
     for _ in 0..thresholds::FIGURE_LABEL_PASSES {

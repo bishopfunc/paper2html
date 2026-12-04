@@ -444,6 +444,30 @@ fn 空白だけの字形は太字の判定で読み飛ばす() {
     );
 }
 
+#[test]
+fn 段の行が短いキャプションだけでも読み順の段の端までの要素を図にする() {
+    // 図だけのページ：中央揃えの短いキャプションの上に、左右 2 枚のパネルがある。
+    // パネルの横の中心はキャプションの行の端の外にあるが、読み順の段（72〜523 pt）の中にある。
+    let mut b = PageBuilder::new(1);
+    let cap = vec![b.line(0, 270, 400, 10, "Figure 1: Two.")];
+    b.column_span(0, cap, 72, 523);
+    b.image(0, rect_pt(80, 200, 170, 150), 64, 64);
+    b.image(0, rect_pt(345, 200, 170, 150), 64, 64);
+    let (input, order) = b.finish();
+    let figs = find_figures(&input, &order, BODY);
+    assert_eq!(figs.len(), 1);
+    assert_eq!(figs[0].number.as_deref(), Some(b"1".as_slice()));
+    assert_eq!(figs[0].rect, rect_pt(80, 200, 435, 150));
+}
+
+#[test]
+fn 数字で始まる語は見出しの番号の形にしない() {
+    assert!(heading_number_form(b"3 Method"));
+    assert!(heading_number_form(b"3.2. Data"));
+    assert!(!heading_number_form(b"3D mesh"));
+    assert!(!heading_number_form(b"10ms latency"));
+}
+
 mod safety {
     // 設計書 14 章「安全性」：どんな入力でも panic しない。字形 1 つずつを行にした読み順に、
     // 無作為な Rule、PathBox、ImageRef と、キャプションの始まりの形の行を混ぜる。

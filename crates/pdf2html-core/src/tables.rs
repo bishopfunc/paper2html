@@ -104,7 +104,7 @@ fn rule_rect(
         .map(|r| r.rect)
         .filter(horizontal)
         .filter(|r| !ctx.in_header_footer(r))
-        .filter(|r| in_range(center_x(r), cap.left, cap.right))
+        .filter(|r| in_range(center_x(r), cap.span_left, cap.span_right))
         .filter(|r| {
             let cy = center_y(r);
             cy > lo && cy < hi
@@ -131,7 +131,7 @@ fn line_rect(ctx: &PageCtx<'_>, ci: usize, dir: Direction, avoid: &[Rect]) -> Op
             .iter()
             .filter(|l| !l.barrier && l.caption.is_none())
             .map(|l| l.line.bbox)
-            .filter(|b| in_range(center_x(b), cap.left, cap.right))
+            .filter(|b| in_range(center_x(b), cap.span_left, cap.span_right))
             .filter(|b| {
                 let cy = center_y(b);
                 cy > lo && cy < hi
