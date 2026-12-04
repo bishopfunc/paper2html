@@ -1,7 +1,7 @@
 # Cargo のワークスペース。コアと、コアを wasm-bindgen で包む層を分ける（ADR-0002、設計書 4 章）。
 [workspace]
 resolver = "3"
-members = ["crates/pdf2html-core", "crates/pdf2html-wasm"]
+members = ["crates/pdf2html-core", "crates/pdf2html-wasm", "proofs/html-escape"]
 
 [workspace.package]
 version = "0.1.0"
