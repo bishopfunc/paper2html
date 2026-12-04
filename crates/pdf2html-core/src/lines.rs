@@ -1,27 +1,27 @@
-//! 字形から行を作る（設計書 7 章「段組みと読み順の復元」の 1 と 2）と、行の文字列と本文のフォントサイズ。
+//! 字形から行の断片を作る（設計書 7 章「段組みと読み順の復元」の 1 と 2）と、行の文字列と本文のフォントサイズ
+//! （7 章「本文のフォントサイズ」）。
 //!
 //! 担当：コアの文字の流れ。
-//! 今は仮の実装で、ページの中の字形を入力の順に 1 本の行にまとめるだけである。
 
 use crate::thresholds;
-use crate::types::{Input, Line, Rect};
+use crate::types::{Coord, Glyph, Input, Line, Rect};
 use std::collections::BTreeMap;
 
-/// 1 ページの字形から行を作る。
+/// 1 ページの字形から行の断片を作る。
 ///
 /// - 入力：検査済みの `input` と、ページの番号 `page`（`input.pages` の中の位置）。
-/// - 出力：行の列（ページの中の上から下、同じ高さなら左から右の順）と、ページの外にあるとして除いた字形の番号。
-///   行の字形と除いた字形を合わせると、そのページの字形の番号をちょうど 1 回ずつ含む。
-/// - 行は、段を見つけるために横の隙間で仮に分けた断片でよい（手順 2）。
+/// - 出力：行の断片の列（ページの中の上から下、同じ高さなら左から右の順）と、ページの外にあるとして除いた字形の番号。
+///   断片の字形と除いた字形を合わせると、そのページの字形の番号をちょうど 1 回ずつ含む。
+/// - 断片は、段を見つけるために横の隙間で仮に分けたものである（手順 2）。
 ///   断片のつなぎ直しは [`crate::layout::layout_page`] が段を決めたあとに行う（手順 5）。
 ///
-/// 設計書 7 章「段組みと読み順の復元」の 1、2 で実装する（今は仮の実装）。
+/// ページの外の字形は、外接矩形の中心がページの矩形（端を含む）の外にあるものとする（手順 1）。
+/// ベースラインの左端で判定すると、ページの左端にかかる字形の扱いが字形の幅で変わるため。
 pub fn build_page_lines(input: &Input, page: usize) -> (Vec<Line>, Vec<usize>) {
-    let mut glyphs = Vec::new();
+    let mut inside = Vec::new();
     let mut outside = Vec::new();
-    let info = match input.pages.get(page) {
-        Some(p) => p,
-        None => return (Vec::new(), Vec::new()),
+    let Some(info) = input.pages.get(page) else {
+        return (Vec::new(), Vec::new());
     };
     let page_rect = Rect {
         x: 0,
@@ -31,20 +31,136 @@ pub fn build_page_lines(input: &Input, page: usize) -> (Vec<Line>, Vec<usize>) {
     };
     for gi in info.glyphs.range() {
         match input.glyphs.get(gi) {
-            Some(g) if page_rect.contains_point(g.x, g.y) => glyphs.push(gi),
-            _ => outside.push(gi),
+            Some(g) => {
+                let (cx, cy) = center(&g.rect());
+                if page_rect.contains_point(cx, cy) {
+                    inside.push(gi);
+                } else {
+                    outside.push(gi);
+                }
+            }
+            None => outside.push(gi),
         }
     }
-    let mut lines = Vec::new();
-    if let Some(line) = make_line(input, page, glyphs) {
-        lines.push(line);
-    }
-    (lines, outside)
+    (fragments(input, page, inside), outside)
 }
 
-/// 字形の番号の列から [`Line`] を作る。外接矩形と、基準の字形（最もフォントサイズの大きい字形、
-/// 同じなら最初の字形）のベースラインとフォントサイズを求める。列が空なら `None`。
-pub fn make_line(input: &Input, page: usize, glyphs: Vec<usize>) -> Option<Line> {
+/// 矩形の中心。
+pub fn center(r: &Rect) -> (Coord, Coord) {
+    (r.x.saturating_add(r.w / 2), r.y.saturating_add(r.h / 2))
+}
+
+/// 作りかけの断片。
+struct Open {
+    glyphs: Vec<usize>,
+    /// 基準の字形（最もフォントサイズの大きい字形、同じなら最初の字形）。
+    base: usize,
+    /// 字形の右端の最大値。
+    right: Coord,
+}
+
+/// 2 つの縦の範囲（上端と下端）の重なり。重ならなければ 0 以下。
+pub fn vertical_overlap(a: &Rect, b: &Rect) -> i64 {
+    i64::from(a.bottom().min(b.bottom())) - i64::from(a.y.max(b.y))
+}
+
+/// 2 つの縦の範囲が、背の低いほうの高さの半分以上重なるか（手順 2 の 1 つ目の条件）。
+pub fn overlaps_enough(a: &Rect, b: &Rect) -> bool {
+    let overlap = vertical_overlap(a, b);
+    let shorter = i64::from(a.h.min(b.h));
+    overlap > 0 && thresholds::LINE_VERTICAL_OVERLAP.ge(overlap, shorter)
+}
+
+/// 字形の番号の列から断片を作る（手順 2）。字形を x の順に見ていき、条件を満たす断片のうち
+/// 縦の重なりの最も大きい断片に足す。
+fn fragments(input: &Input, page: usize, mut glyphs: Vec<usize>) -> Vec<Line> {
+    glyphs.sort_by_key(|&gi| {
+        let g = input.glyphs.get(gi).copied().unwrap_or_default();
+        (g.x, g.y, gi)
+    });
+    // 断片に足せる隙間の上限は、その断片と字形のフォントサイズで決まる。
+    // ページの最大のフォントサイズより右に離れた断片には、もう足せないので、作りかけの列から外して探す数を抑える。
+    let max_size = glyphs
+        .iter()
+        .filter_map(|&gi| input.glyphs.get(gi))
+        .map(|g| g.size)
+        .max()
+        .unwrap_or(0);
+    let max_gap = thresholds::LINE_FRAGMENT_GAP.of(max_size);
+    let mut open: Vec<Open> = Vec::new();
+    let mut done: Vec<Open> = Vec::new();
+    for gi in glyphs {
+        let Some(g) = input.glyphs.get(gi) else {
+            continue;
+        };
+        let rect = g.rect();
+        // x の順に見ているので、右端が遠く左にある断片は、この後の字形も足せない。
+        let mut k = 0;
+        while k < open.len() {
+            let far = open
+                .get(k)
+                .is_some_and(|o| i64::from(o.right) + max_gap < i64::from(g.x));
+            if far {
+                done.push(open.swap_remove(k));
+            } else {
+                k += 1;
+            }
+        }
+        let mut best: Option<(usize, i64)> = None;
+        for (k, o) in open.iter().enumerate() {
+            let Some(base) = input.glyphs.get(o.base) else {
+                continue;
+            };
+            let base_rect = base.rect();
+            if !overlaps_enough(&rect, &base_rect) {
+                continue;
+            }
+            let gap = i64::from(g.x) - i64::from(o.right);
+            if gap > thresholds::LINE_FRAGMENT_GAP.of(g.size.max(base.size)) {
+                continue;
+            }
+            let overlap = vertical_overlap(&rect, &base_rect);
+            if best.is_none_or(|(_, b)| overlap > b) {
+                best = Some((k, overlap));
+            }
+        }
+        match best.and_then(|(k, _)| open.get_mut(k)) {
+            Some(o) => {
+                o.glyphs.push(gi);
+                o.right = o.right.max(rect.right());
+                let base_size = input.glyphs.get(o.base).map_or(0, |b| b.size);
+                if g.size > base_size {
+                    o.base = gi;
+                }
+            }
+            None => open.push(Open {
+                glyphs: vec![gi],
+                base: gi,
+                right: rect.right(),
+            }),
+        }
+    }
+    done.extend(open);
+    let mut lines: Vec<Line> = done
+        .into_iter()
+        .filter_map(|o| make_line(input, page, o.glyphs))
+        .collect();
+    sort_lines(&mut lines);
+    lines
+}
+
+/// 行を上から下（ベースラインの順）、同じベースラインなら左から右に並べる。
+pub fn sort_lines(lines: &mut [Line]) {
+    lines.sort_by_key(|l| (l.baseline, l.bbox.x, l.glyphs.first().copied()));
+}
+
+/// 字形の番号の列から [`Line`] を作る。字形を x の順に並べ、外接矩形と、基準の字形（最もフォントサイズの大きい字形、
+/// 同じなら x の順で最初の字形）のベースラインとフォントサイズを求める。列が空なら `None`。
+pub fn make_line(input: &Input, page: usize, mut glyphs: Vec<usize>) -> Option<Line> {
+    glyphs.sort_by_key(|&gi| {
+        let g = input.glyphs.get(gi).copied().unwrap_or_default();
+        (g.x, g.y, gi)
+    });
     let mut bbox: Option<Rect> = None;
     let mut baseline = 0;
     let mut size = 0;
@@ -70,6 +186,38 @@ pub fn make_line(input: &Input, page: usize, glyphs: Vec<usize>) -> Option<Line>
     })
 }
 
+/// 行の基準の字形（最もフォントサイズの大きい字形、同じなら最初の字形）。
+pub fn base_glyph<'a>(input: &'a Input, line: &Line) -> Option<&'a Glyph> {
+    let mut best: Option<&Glyph> = None;
+    for &gi in &line.glyphs {
+        if let Some(g) = input.glyphs.get(gi)
+            && best.is_none_or(|b| g.size > b.size)
+        {
+            best = Some(g);
+        }
+    }
+    best
+}
+
+/// 行の字形のフォントサイズの最頻値（同じ数なら小さいほう）。字形がなければ行の `size`。
+pub fn size_mode(input: &Input, line: &Line) -> Coord {
+    let mut counts: BTreeMap<Coord, usize> = BTreeMap::new();
+    for &gi in &line.glyphs {
+        if let Some(g) = input.glyphs.get(gi) {
+            *counts.entry(g.size).or_insert(0) += 1;
+        }
+    }
+    let mut best = line.size;
+    let mut best_count = 0;
+    for (&size, &count) in &counts {
+        if count > best_count {
+            best = size;
+            best_count = count;
+        }
+    }
+    best
+}
+
 /// 行の文字列（生の UTF-8）。字形の間の隙間が、後ろの字形のフォントサイズの 0.15 倍を超えたら空白を 1 つ入れる
 /// （設計書 7 章「段組みと読み順の復元」の 2。空白は字形の隙間だけから決める）。
 pub fn line_text(input: &Input, line: &Line) -> Vec<u8> {
@@ -80,16 +228,76 @@ pub fn line_text(input: &Input, line: &Line) -> Vec<u8> {
             Some(g) => g,
             None => continue,
         };
-        if let Some(right) = prev_right {
-            let gap = i64::from(g.x) - i64::from(right);
-            if gap > thresholds::SPACE_GAP.of(g.size) {
-                out.push(b' ');
-            }
+        if let Some(right) = prev_right
+            && needs_space(right, g)
+        {
+            out.push(b' ');
         }
         out.extend_from_slice(input.glyph_text(gi));
         prev_right = Some(g.x.saturating_add(g.w));
     }
     out
+}
+
+/// [`line_text`] と同じ文字列と、そのバイトごとの字形の番号（入れた空白では `None`）。
+pub fn line_text_with_glyphs(input: &Input, line: &Line) -> (Vec<u8>, Vec<Option<usize>>) {
+    let mut out = Vec::new();
+    let mut owners = Vec::new();
+    let mut prev_right: Option<i32> = None;
+    for &gi in &line.glyphs {
+        let Some(g) = input.glyphs.get(gi) else {
+            continue;
+        };
+        if let Some(right) = prev_right
+            && needs_space(right, g)
+        {
+            out.push(b' ');
+            owners.push(None);
+        }
+        let t = input.glyph_text(gi);
+        out.extend_from_slice(t);
+        owners.extend(core::iter::repeat_n(Some(gi), t.len()));
+        prev_right = Some(g.x.saturating_add(g.w));
+    }
+    (out, owners)
+}
+
+/// 合字（U+FB00〜U+FB06）を構成する文字に分ける（設計書 7 章「段組みと読み順の復元」の 10）。
+/// 正しくない UTF-8 のバイトはそのまま残す（検査を通った入力では起きない）。
+pub fn decompose_ligatures(text: &[u8]) -> Vec<u8> {
+    let Ok(s) = core::str::from_utf8(text) else {
+        return text.to_vec();
+    };
+    let mut out = Vec::with_capacity(text.len());
+    for ch in s.chars() {
+        match ligature(ch) {
+            Some(parts) => out.extend_from_slice(parts.as_bytes()),
+            None => {
+                let mut buf = [0u8; 4];
+                out.extend_from_slice(ch.encode_utf8(&mut buf).as_bytes());
+            }
+        }
+    }
+    out
+}
+
+/// 合字の構成する文字（Unicode の互換分解と同じ）。合字でなければ `None`。
+pub fn ligature(ch: char) -> Option<&'static str> {
+    match ch {
+        '\u{FB00}' => Some("ff"),
+        '\u{FB01}' => Some("fi"),
+        '\u{FB02}' => Some("fl"),
+        '\u{FB03}' => Some("ffi"),
+        '\u{FB04}' => Some("ffl"),
+        '\u{FB05}' | '\u{FB06}' => Some("st"),
+        _ => None,
+    }
+}
+
+/// 前の字形の右端 `prev_right` と字形 `g` の間に空白を入れるか（手順 2）。
+pub fn needs_space(prev_right: Coord, g: &Glyph) -> bool {
+    let gap = i64::from(g.x) - i64::from(prev_right);
+    gap > thresholds::SPACE_GAP.of(g.size)
 }
 
 /// 本文のフォントサイズ：すべての字形のフォントサイズのうち最も多いもの（設計書 7 章「本文のフォントサイズ」）。
@@ -114,31 +322,127 @@ pub fn body_font_size(input: &Input) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::{one_page_input, push_glyph};
+    use crate::test_support::{arbitrary_input, one_page_input, push_glyph};
     use crate::types::PT;
+    use proptest::prelude::*;
 
-    #[test]
-    fn 字形の隙間がフォントサイズの_0_15_倍を超えたら空白を入れる() {
+    /// 字形のない A4 の 1 ページ。
+    fn empty_page() -> Input {
         let mut input = one_page_input();
         input.glyphs.clear();
         input.text.clear();
+        input
+    }
+
+    fn finish(input: &mut Input) {
+        input.pages[0].glyphs.len = input.glyphs.len();
+    }
+
+    fn texts(input: &Input, lines: &[Line]) -> Vec<String> {
+        lines
+            .iter()
+            .map(|l| String::from_utf8(line_text(input, l)).expect("UTF-8"))
+            .collect()
+    }
+
+    /// `text` の各文字を、幅 5 pt の字形として x から左に詰めて置く。
+    fn word(input: &mut Input, text: &str, x: i32, y: i32) {
+        for (i, ch) in text.chars().enumerate() {
+            push_glyph(input, &ch.to_string(), x + i as i32 * 5 * PT, y);
+        }
+    }
+
+    #[test]
+    fn 字形の隙間がフォントサイズの_0_15_倍を超えたら空白を入れる() {
+        let mut input = empty_page();
         // 10 pt の字形で、幅 5 pt。隙間 1 pt（0.1 倍）では空白を入れず、2 pt（0.2 倍）では入れる。
         push_glyph(&mut input, "a", 0, 100 * PT);
         push_glyph(&mut input, "b", 6 * PT, 100 * PT);
         push_glyph(&mut input, "c", 13 * PT, 100 * PT);
-        input.pages[0].glyphs.len = input.glyphs.len();
+        finish(&mut input);
         let (lines, _) = build_page_lines(&input, 0);
-        assert_eq!(line_text(&input, &lines[0]), b"ab c".to_vec());
+        assert_eq!(texts(&input, &lines), vec!["ab c"]);
     }
 
     #[test]
     fn ページの外の字形を除く() {
         let mut input = one_page_input();
         push_glyph(&mut input, "z", -5 * PT, 100 * PT);
-        input.pages[0].glyphs.len = input.glyphs.len();
+        finish(&mut input);
         let (lines, outside) = build_page_lines(&input, 0);
         assert_eq!(outside, vec![input.glyphs.len() - 1]);
         assert_eq!(lines.len(), 1);
+    }
+
+    #[test]
+    fn 外接矩形の中心がページの中にあれば左端がページの外でも除かない() {
+        let mut input = empty_page();
+        push_glyph(&mut input, "a", -2 * PT, 100 * PT);
+        finish(&mut input);
+        let (lines, outside) = build_page_lines(&input, 0);
+        assert_eq!(outside, Vec::<usize>::new());
+        assert_eq!(lines.len(), 1);
+    }
+
+    #[test]
+    fn 横の隙間がフォントサイズの_1_0_倍を超えたら断片を分ける() {
+        let mut input = empty_page();
+        // 左の段の語の右端は 85 pt。右の段の語は 11 pt 離す（10 pt の字形の 1.1 倍）。
+        word(&mut input, "left", 65 * PT, 100 * PT);
+        word(&mut input, "right", 96 * PT, 100 * PT);
+        finish(&mut input);
+        let (lines, _) = build_page_lines(&input, 0);
+        assert_eq!(texts(&input, &lines), vec!["left", "right"]);
+    }
+
+    #[test]
+    fn 横の隙間がフォントサイズの_1_0_倍以下なら同じ断片に足す() {
+        let mut input = empty_page();
+        word(&mut input, "left", 65 * PT, 100 * PT);
+        word(&mut input, "right", 95 * PT, 100 * PT);
+        finish(&mut input);
+        let (lines, _) = build_page_lines(&input, 0);
+        assert_eq!(texts(&input, &lines), vec!["left right"]);
+    }
+
+    #[test]
+    fn 上付きと下付きの字形は本文の行に入る() {
+        let mut input = empty_page();
+        word(&mut input, "x", 100 * PT, 100 * PT);
+        // 7 pt の上付き：ベースラインが 3 pt 高い。縦の範囲は 92〜98.4 pt で、本文の 93〜102 pt と 5.4 pt 重なる。
+        push_glyph(&mut input, "2", 105 * PT, 97 * PT);
+        let last = input.glyphs.len() - 1;
+        input.glyphs[last].size = 7 * PT;
+        input.glyphs[last].h = 5 * PT;
+        input.glyphs[last].depth = PT + 26;
+        finish(&mut input);
+        let (lines, _) = build_page_lines(&input, 0);
+        assert_eq!(texts(&input, &lines), vec!["x2"]);
+        assert_eq!(lines[0].size, 10 * PT);
+    }
+
+    #[test]
+    fn 半行ずれた左右の段の行は_1_本の断片にまとまらない() {
+        let mut input = empty_page();
+        // 左の段の 2 行（ベースライン 100 pt と 112 pt）と、右の段の 1 行（106 pt）。段間は 4 pt しかないが、
+        // 右の行は左の 2 行のどちらとも縦の範囲が半分以上は重ならない。
+        word(&mut input, "aaaa", 60 * PT, 100 * PT);
+        word(&mut input, "bbbb", 60 * PT, 112 * PT);
+        word(&mut input, "cccc", 84 * PT, 106 * PT);
+        finish(&mut input);
+        let (lines, _) = build_page_lines(&input, 0);
+        assert_eq!(texts(&input, &lines), vec!["aaaa", "cccc", "bbbb"]);
+    }
+
+    #[test]
+    fn 断片は上から下同じ高さなら左から右に並べる() {
+        let mut input = empty_page();
+        word(&mut input, "lower", 60 * PT, 200 * PT);
+        word(&mut input, "right", 300 * PT, 100 * PT);
+        word(&mut input, "left", 60 * PT, 100 * PT);
+        finish(&mut input);
+        let (lines, _) = build_page_lines(&input, 0);
+        assert_eq!(texts(&input, &lines), vec!["left", "right", "lower"]);
     }
 
     #[test]
@@ -148,5 +452,19 @@ mod tests {
         let last = input.glyphs.len() - 1;
         input.glyphs[last].size = 20 * PT;
         assert_eq!(body_font_size(&input), 10 * PT);
+    }
+
+    proptest! {
+        // 設計書 14 章「読み順と段落」：行の断片と除いた字形を合わせると、ページの字形をちょうど 1 回ずつ含む。
+        #[test]
+        fn 断片と除いた字形を合わせるとページの字形をちょうど_1_回ずつ含む(input in arbitrary_input()) {
+            for (p, info) in input.pages.iter().enumerate() {
+                let (lines, outside) = build_page_lines(&input, p);
+                let mut all: Vec<usize> = lines.iter().flat_map(|l| l.glyphs.iter().copied()).chain(outside).collect();
+                all.sort_unstable();
+                let expected: Vec<usize> = info.glyphs.range().collect();
+                prop_assert_eq!(all, expected);
+            }
+        }
     }
 }

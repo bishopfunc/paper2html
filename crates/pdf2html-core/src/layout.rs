@@ -1,37 +1,890 @@
-//! ページを帯に分け、帯ごとに段を見つける（設計書 7 章「段組みと読み順の復元」の 3〜5）。
+//! ページを帯に分け、帯ごとに段を見つけ、段の中で行の断片をつなぎ直す（設計書 7 章「段組みと読み順の復元」の 3〜5）。
 //!
 //! 担当：コアの文字の流れ。
-//! 今は仮の実装で、ページ全体を 1 つの帯、1 つの段として扱う。
+//!
+//! 段の境は、ページ全体ではなく帯ごとに探す。
+//! 全幅の題名、概要、キャプション、ヘッダーが段間を覆うと、ページ全体の x のヒストグラムでは段間が見つからないため
+//! （Phase 0 の Kim18a の実測、2026-12-04）。
 
-use crate::types::{Band, Column, Input, Line, PageLayout};
+use crate::lines::{self, center};
+use crate::thresholds;
+use crate::types::{Band, Column, Coord, Input, Line, PageLayout, Rect};
 
-/// 1 ページの行を、帯と段に分ける。
+/// x の区間 `[start, end)`（1/64 pt）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct XRange {
+    /// 左端。
+    pub start: Coord,
+    /// 右端（含まない）。
+    pub end: Coord,
+}
+
+impl XRange {
+    /// 区間の中央。
+    pub fn center(&self) -> Coord {
+        self.start
+            .saturating_add(self.end.saturating_sub(self.start) / 2)
+    }
+
+    /// 矩形が区間を横切る（区間と重なる）か。
+    pub fn crossed_by(&self, r: &Rect) -> bool {
+        r.x < self.end && r.right() > self.start
+    }
+}
+
+/// 1 ページの行の断片を、帯と段に分ける。
 ///
-/// - 入力：検査済みの `input`、ページの番号 `page`、[`crate::lines::build_page_lines`] が作った行と、
-///   ページの外にあるとして除いた字形の番号 `outside`。
+/// - 入力：検査済みの `input`、ページの番号 `page`、[`crate::lines::build_page_lines`] が作った断片と、
+///   ページの外にあるとして除いた字形の番号 `outside`、本文のフォントサイズ `body_size`。
 /// - 出力：帯を上から下、帯の中の段を左から右に並べた [`PageLayout`]。段の中の行は上から下の順。
 ///   同じ段の中の断片は、手順 5 の条件でつなぎ直したあとの行にする。
-///   入力の行の字形は、どれかの段の行にちょうど 1 回ずつ入れ、落とさない（`outside` はそのまま渡す）。
+///   入力の断片の字形は、どれかの段の行にちょうど 1 回ずつ入れ、落とさない（`outside` はそのまま渡す）。
 /// - Rule、PathBox、ImageRef は帯を分ける手がかりにだけ使う（手順 4）。
-///
-/// 設計書 7 章「段組みと読み順の復元」の 3、4、5 で実装する（今は仮の実装）。
+/// - 段の境の候補が見つからないページは、全幅の帯 1 つ、段 1 つにする（手順 3）。
 pub fn layout_page(
     input: &Input,
     page: usize,
     lines: Vec<Line>,
     outside: Vec<usize>,
+    body_size: i32,
 ) -> PageLayout {
     let width = input.pages.get(page).map_or(0, |p| p.width);
+    let height = input.pages.get(page).map_or(0, |p| p.height);
+    let bands = match column_gap_candidate(&lines, width, height, body_size) {
+        None => {
+            if lines.is_empty() {
+                Vec::new()
+            } else {
+                vec![Band {
+                    full_width: true,
+                    columns: vec![make_column(input, lines, body_size)],
+                }]
+            }
+        }
+        Some(gap) => {
+            let full = full_width_flags(input, page, &lines, gap, body_size);
+            split_bands(input, lines, &full, gap, width, height, body_size)
+        }
+    };
     PageLayout {
         page,
-        bands: vec![Band {
-            full_width: true,
-            columns: vec![Column {
-                x_min: 0,
-                x_max: width,
-                lines,
-            }],
-        }],
+        bands,
         outside,
     }
 }
+
+/// ページの横幅の中央 3 分の 1 の範囲。
+fn search_range(width: Coord) -> XRange {
+    let inner = thresholds::COLUMN_SEARCH_CENTER.of(width);
+    let start = (i64::from(width) - inner) / 2;
+    let start = Coord::try_from(start).unwrap_or(0);
+    let inner = Coord::try_from(inner).unwrap_or(0);
+    XRange {
+        start,
+        end: start.saturating_add(inner),
+    }
+}
+
+/// `range` を 1 pt ごとの区間に分け、区間ごとに覆う矩形の数を数える（x のヒストグラム）。
+fn histogram<'a>(rects: impl Iterator<Item = &'a Rect>, range: XRange) -> Vec<u32> {
+    let bin = thresholds::COLUMN_HISTOGRAM_BIN;
+    let n = usize::try_from(range.end.saturating_sub(range.start) / bin).unwrap_or(0);
+    // 差分の列で数え、矩形の数と区間の数の和に比例する時間で終える。
+    let mut diff = vec![0i64; n + 1];
+    for r in rects {
+        if !range.crossed_by(r) {
+            continue;
+        }
+        let lo = (i64::from(r.x) - i64::from(range.start)).max(0) / i64::from(bin);
+        // 右端の区間は、矩形の右端が区間の左端より右にあるときだけ覆う。
+        let hi =
+            (i64::from(r.right()) - i64::from(range.start) + i64::from(bin) - 1) / i64::from(bin);
+        let lo = usize::try_from(lo).unwrap_or(0).min(n);
+        let hi = usize::try_from(hi).unwrap_or(0).min(n);
+        if lo < hi {
+            if let Some(d) = diff.get_mut(lo) {
+                *d += 1;
+            }
+            if let Some(d) = diff.get_mut(hi) {
+                *d -= 1;
+            }
+        }
+    }
+    let mut out = Vec::with_capacity(n);
+    let mut acc = 0i64;
+    for d in diff.iter().take(n) {
+        acc += d;
+        out.push(u32::try_from(acc.max(0)).unwrap_or(u32::MAX));
+    }
+    out
+}
+
+/// 段の境の候補の最小の幅（8 pt）にあたる区間の数。
+fn min_gap_bins() -> usize {
+    usize::try_from(thresholds::COLUMN_GAP_MIN / thresholds::COLUMN_HISTOGRAM_BIN)
+        .unwrap_or(1)
+        .max(1)
+}
+
+/// 幅 8 pt 以上の区間の連なりのうち、覆う行の数の最大値が最も小さいものの、その最大値。
+/// 区間が 8 pt に満たなければ `None`。
+fn least_covered(hist: &[u32]) -> Option<u32> {
+    hist.windows(min_gap_bins())
+        .filter_map(|w| w.iter().copied().max())
+        .min()
+}
+
+/// ヒストグラムの中で、値が `value` 以下の区間の連なりのうち、幅が 8 pt 以上のものを左から順に返す。
+fn runs_at_most(hist: &[u32], value: u32, range: XRange) -> Vec<XRange> {
+    let bin = thresholds::COLUMN_HISTOGRAM_BIN;
+    let min_bins = min_gap_bins();
+    let mut out = Vec::new();
+    let mut start: Option<usize> = None;
+    for i in 0..=hist.len() {
+        let hit = hist.get(i).is_some_and(|&c| c <= value);
+        match (hit, start) {
+            (true, None) => start = Some(i),
+            (false, Some(s)) => {
+                if i - s >= min_bins {
+                    let to = |k: usize| {
+                        range
+                            .start
+                            .saturating_add(Coord::try_from(k).unwrap_or(0).saturating_mul(bin))
+                    };
+                    out.push(XRange {
+                        start: to(s),
+                        end: to(i),
+                    });
+                }
+                start = None;
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+/// 行の外接矩形の中心が、ページの上端か下端からページの高さの 6% の範囲（手順 6 のヘッダーとフッターの範囲）にあるか。
+pub fn in_furniture_zone(line: &Line, height: Coord) -> bool {
+    let band = thresholds::HEADER_FOOTER_BAND.of(height);
+    let (_, cy) = center(&line.bbox);
+    let cy = i64::from(cy);
+    cy <= band || cy >= i64::from(height) - band
+}
+
+/// 手順 3：段の境の候補。幅 8 pt 以上の区間の連なりのうち、覆う行の数が最も少ないもの（同じなら最も広いもの）。
+/// 候補より左だけにある断片が、候補を横切る断片をはさまずに縦に 5 行以上並ぶ箇所がなければ `None`。
+///
+/// ヘッダーとフッターの範囲の行は、ヒストグラムにも行の数にも数えない。
+/// `twoside` で版面が中央からずれると、ページ番号が段間に置かれて段間を覆い、段の境が見つからなくなるため。
+pub fn column_gap_candidate(
+    lines: &[Line],
+    width: Coord,
+    height: Coord,
+    body_size: i32,
+) -> Option<XRange> {
+    let range = search_range(width);
+    let body: Vec<&Line> = lines
+        .iter()
+        .filter(|l| !in_furniture_zone(l, height))
+        .collect();
+    let hist = histogram(body.iter().map(|l| &l.bbox), range);
+    let least = least_covered(&hist)?;
+    let gap = runs_at_most(&hist, least, range)
+        .into_iter()
+        .max_by_key(|r| (r.end - r.start, core::cmp::Reverse(r.start)))?;
+    if left_column_rows(&body, gap, body_size) >= thresholds::LEFT_COLUMN_MIN_LINES {
+        Some(gap)
+    } else {
+        None
+    }
+}
+
+/// 候補より左だけにある断片が、候補を横切る断片をはさまずに縦に並ぶ行の数の最大値。
+/// ベースラインの差が本文のフォントサイズの 0.2 倍以下の断片は、同じ行として数える。
+fn left_column_rows(lines: &[&Line], gap: XRange, body_size: i32) -> usize {
+    let mut order: Vec<&Line> = lines.to_vec();
+    order.sort_by_key(|l| (l.baseline, l.bbox.x));
+    let same_row = thresholds::FRAGMENT_BASELINE_JOIN.of(body_size);
+    let mut best = 0usize;
+    let mut run = 0usize;
+    let mut last: Option<Coord> = None;
+    for l in order {
+        if gap.crossed_by(&l.bbox) {
+            run = 0;
+            last = None;
+        } else if l.bbox.right() <= gap.start {
+            let new_row = last.is_none_or(|b| i64::from(l.baseline) - i64::from(b) > same_row);
+            if new_row {
+                run += 1;
+                last = Some(l.baseline);
+            }
+            best = best.max(run);
+        }
+    }
+    best
+}
+
+/// 縦の範囲 `[top, bottom]`。
+#[derive(Clone, Copy, Debug)]
+struct YRange {
+    top: Coord,
+    bottom: Coord,
+}
+
+impl YRange {
+    fn contains(&self, y: Coord) -> bool {
+        y >= self.top && y <= self.bottom
+    }
+}
+
+/// 手順 4：全幅の行の印。候補を横切る行と、候補を横切る要素の縦の範囲にある行、
+/// 全幅の帯のすぐ上か下の短い行とキャプションを全幅にする。
+fn full_width_flags(
+    input: &Input,
+    page: usize,
+    lines: &[Line],
+    gap: XRange,
+    body_size: i32,
+) -> Vec<bool> {
+    let mut full: Vec<bool> = lines.iter().map(|l| gap.crossed_by(&l.bbox)).collect();
+    let elements = full_width_elements(input, page, lines, gap, body_size);
+    mark_by_ranges(lines, &mut full, &elements);
+    absorb_neighbors(input, lines, &mut full, gap, body_size);
+    full
+}
+
+/// 全幅の行の縦の範囲に中心がある行と、全幅の要素の縦の範囲に中心がある行を全幅にする。
+fn mark_by_ranges(lines: &[Line], full: &mut [bool], elements: &[YRange]) {
+    let mut ranges: Vec<YRange> = elements.to_vec();
+    for (l, f) in lines.iter().zip(full.iter()) {
+        if *f {
+            ranges.push(YRange {
+                top: l.bbox.y,
+                bottom: l.bbox.bottom(),
+            });
+        }
+    }
+    // 重なる範囲をまとめて上から並べ、行ごとに二分探索する。行の数と範囲の数の積に比例する時間をかけないため。
+    ranges.sort_by_key(|r| (r.top, r.bottom));
+    let mut merged: Vec<YRange> = Vec::with_capacity(ranges.len());
+    for r in ranges {
+        match merged.last_mut() {
+            Some(m) if r.top <= m.bottom => m.bottom = m.bottom.max(r.bottom),
+            _ => merged.push(r),
+        }
+    }
+    for (l, f) in lines.iter().zip(full.iter_mut()) {
+        let (_, cy) = center(&l.bbox);
+        let k = merged.partition_point(|r| r.top <= cy);
+        let inside = k
+            .checked_sub(1)
+            .and_then(|k| merged.get(k))
+            .is_some_and(|r| r.contains(cy));
+        if !*f && inside {
+            *f = true;
+        }
+    }
+}
+
+/// 候補を横切る横長の Rule、ImageRef、PathBox と、組にした Rule の間の縦の範囲（手順 4）。
+fn full_width_elements(
+    input: &Input,
+    page: usize,
+    lines: &[Line],
+    gap: XRange,
+    body_size: i32,
+) -> Vec<YRange> {
+    let Some(info) = input.pages.get(page) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    let mut wide_rules: Vec<Rect> = Vec::new();
+    for r in input.rules.get(info.rules.range()).unwrap_or(&[]) {
+        if r.rect.w > r.rect.h && gap.crossed_by(&r.rect) {
+            out.push(YRange {
+                top: r.rect.y,
+                bottom: r.rect.bottom(),
+            });
+            wide_rules.push(r.rect);
+        }
+    }
+    for p in input.paths.get(info.paths.range()).unwrap_or(&[]) {
+        if gap.crossed_by(&p.rect) {
+            out.push(YRange {
+                top: p.rect.y,
+                bottom: p.rect.bottom(),
+            });
+        }
+    }
+    for im in input.images.get(info.images.range()).unwrap_or(&[]) {
+        if gap.crossed_by(&im.rect) {
+            out.push(YRange {
+                top: im.rect.y,
+                bottom: im.rect.bottom(),
+            });
+        }
+    }
+    out.extend(rule_pairs(lines, &wide_rules, gap, info.height, body_size));
+    out
+}
+
+/// 上下に続く 2 本の横長の Rule の間の縦の範囲（手順 4）。表の罫線の間にあるセルの行を全幅にするため。
+/// ヘッダーとフッターの範囲の Rule は数えず、間に 2 段組みの本文の行が 2 行以上続く組は使わない。
+fn rule_pairs(
+    lines: &[Line],
+    rules: &[Rect],
+    gap: XRange,
+    height: Coord,
+    body_size: i32,
+) -> Vec<YRange> {
+    let band = thresholds::HEADER_FOOTER_BAND.of(height);
+    let mut rs: Vec<Rect> = rules
+        .iter()
+        .copied()
+        .filter(|r| {
+            let (_, cy) = center(r);
+            i64::from(cy) > band && i64::from(cy) < i64::from(height) - band
+        })
+        .collect();
+    rs.sort_by_key(|r| (r.y, r.x));
+    // 左右の段の幅（本文の行の幅と比べる）。
+    let left_edge = lines
+        .iter()
+        .filter(|l| l.bbox.right() <= gap.start)
+        .map(|l| l.bbox.x)
+        .min()
+        .unwrap_or(gap.start);
+    let right_edge = lines
+        .iter()
+        .filter(|l| l.bbox.x >= gap.end)
+        .map(|l| l.bbox.right())
+        .max()
+        .unwrap_or(gap.end);
+    let left_width = i64::from(gap.start) - i64::from(left_edge);
+    let right_width = i64::from(right_edge) - i64::from(gap.end);
+    let mut by_center: Vec<(Coord, &Line)> = lines.iter().map(|l| (center(&l.bbox).1, l)).collect();
+    by_center.sort_by_key(|(cy, _)| *cy);
+    let mut out = Vec::new();
+    for pair in rs.windows(2) {
+        let [a, b] = pair else { continue };
+        let tolerance = i64::from(body_size);
+        let aligned = (i64::from(a.x) - i64::from(b.x)).abs() <= tolerance
+            && (i64::from(a.right()) - i64::from(b.right())).abs() <= tolerance;
+        if !aligned {
+            continue;
+        }
+        let between = YRange {
+            top: a.y,
+            bottom: b.bottom(),
+        };
+        if body_text_between(&by_center, between, left_width, right_width, body_size) {
+            continue;
+        }
+        out.push(between);
+    }
+    out
+}
+
+/// 範囲の中に、本文のフォントサイズで左か右の段の幅の 90% 以上に広がる行が 2 行以上続くか。
+/// `by_center` は行を外接矩形の中心の y の順に並べたもの（中心の y、行）。
+fn body_text_between(
+    by_center: &[(Coord, &Line)],
+    range: YRange,
+    left_width: i64,
+    right_width: i64,
+    body_size: i32,
+) -> bool {
+    let from = by_center.partition_point(|(cy, _)| *cy < range.top);
+    let to = by_center.partition_point(|(cy, _)| *cy <= range.bottom);
+    let mut inside: Vec<&Line> = by_center
+        .get(from..to)
+        .unwrap_or(&[])
+        .iter()
+        .map(|(_, l)| *l)
+        .collect();
+    inside.sort_by_key(|l| (l.baseline, l.bbox.x));
+    let mut run = 0usize;
+    for l in inside {
+        let w = i64::from(l.bbox.w);
+        let wide = l.size == body_size
+            && ((left_width > 0 && thresholds::BODY_LINE_WIDTH.ge(w, left_width))
+                || (right_width > 0 && thresholds::BODY_LINE_WIDTH.ge(w, right_width)));
+        if wide {
+            run += 1;
+            if run >= thresholds::BODY_LINE_MIN_RUN {
+                return true;
+            }
+        } else {
+            run = 0;
+        }
+    }
+    false
+}
+
+/// 断片の並び。ベースラインの順に並べた断片の位置の列。
+fn by_baseline(lines: &[Line]) -> Vec<usize> {
+    let mut order: Vec<usize> = (0..lines.len()).collect();
+    order.sort_by_key(|&i| lines.get(i).map(|l| (l.baseline, l.bbox.x)));
+    order
+}
+
+/// 段の側（候補より左、右、横切る）。
+fn side(l: &Line, gap: XRange) -> i8 {
+    if gap.crossed_by(&l.bbox) {
+        0
+    } else if l.bbox.right() <= gap.start {
+        -1
+    } else {
+        1
+    }
+}
+
+/// ページの行間の中央値。段の側ごとに、ベースラインの順に続く行のベースラインの差を集める。
+/// 2 段組みでは左右の段の行が交互に並ぶので、側を分けずに差をとると行間が半分に見えるため。
+fn page_line_spacing(lines: &[Line], gap: XRange, body_size: i32) -> Option<i64> {
+    let same_row = thresholds::FRAGMENT_BASELINE_JOIN.of(body_size);
+    let mut deltas = Vec::new();
+    for s in [-1i8, 0, 1] {
+        let mut last: Option<Coord> = None;
+        for i in by_baseline(lines) {
+            let Some(l) = lines.get(i) else { continue };
+            if side(l, gap) != s {
+                continue;
+            }
+            if let Some(b) = last {
+                let d = i64::from(l.baseline) - i64::from(b);
+                if d > same_row {
+                    deltas.push(d);
+                    last = Some(l.baseline);
+                }
+            } else {
+                last = Some(l.baseline);
+            }
+        }
+    }
+    median(&mut deltas)
+}
+
+/// 中央値（偶数個なら小さいほう）。空なら `None`。
+pub fn median(values: &mut [i64]) -> Option<i64> {
+    if values.is_empty() {
+        return None;
+    }
+    values.sort_unstable();
+    values.get((values.len() - 1) / 2).copied()
+}
+
+/// 全幅の帯のすぐ上か下の、全幅でない短い行とキャプションを全幅の帯に入れる（手順 4 の後半）。
+fn absorb_neighbors(input: &Input, lines: &[Line], full: &mut [bool], gap: XRange, body_size: i32) {
+    let Some(spacing) = page_line_spacing(lines, gap, body_size) else {
+        return;
+    };
+    let limit = thresholds::FULL_WIDTH_ABSORB_SPACING.of(Coord::try_from(spacing).unwrap_or(0));
+    let same_row = thresholds::FRAGMENT_BASELINE_JOIN.of(body_size);
+    let order = by_baseline(lines);
+    // キャプションの始まりの行とその続きを、行間の条件だけで全幅の帯に入れる。
+    let captions = caption_blocks(input, lines, &order, gap, limit);
+    for block in &captions {
+        let (Some(&first), Some(&last)) = (block.first(), block.last()) else {
+            continue;
+        };
+        let (Some(fl), Some(ll)) = (lines.get(first), lines.get(last)) else {
+            continue;
+        };
+        let near_full = order.iter().any(|&j| {
+            let Some(l) = lines.get(j) else { return false };
+            if !full.get(j).copied().unwrap_or(false) || block.contains(&j) {
+                return false;
+            }
+            let above = i64::from(fl.baseline) - i64::from(l.baseline);
+            let below = i64::from(l.baseline) - i64::from(ll.baseline);
+            (above > 0 && above <= limit) || (below > 0 && below <= limit)
+        });
+        if near_full {
+            for &k in block {
+                if let Some(f) = full.get_mut(k) {
+                    *f = true;
+                }
+            }
+        }
+    }
+    // 全幅でない行の続き（ベースラインの順）のうち、2 行以下のものを調べる。
+    let mut runs: Vec<(usize, usize)> = Vec::new();
+    let mut k = 0;
+    while k < order.len() {
+        let is_full = |p: usize| {
+            order
+                .get(p)
+                .and_then(|&i| full.get(i))
+                .copied()
+                .unwrap_or(false)
+        };
+        if is_full(k) {
+            k += 1;
+            continue;
+        }
+        let start = k;
+        while k < order.len() && !is_full(k) {
+            k += 1;
+        }
+        runs.push((start, k));
+    }
+    for (start, end) in runs {
+        let members: Vec<usize> = order.get(start..end).unwrap_or(&[]).to_vec();
+        let mut rows: Vec<Coord> = Vec::new();
+        for &i in &members {
+            let Some(l) = lines.get(i) else { continue };
+            if rows
+                .last()
+                .is_none_or(|&b| i64::from(l.baseline) - i64::from(b) > same_row)
+            {
+                rows.push(l.baseline);
+            }
+        }
+        if rows.len() > thresholds::FULL_WIDTH_ABSORB_LINES {
+            continue;
+        }
+        let above = start.checked_sub(1).and_then(|p| order.get(p)).copied();
+        let below = order.get(end).copied();
+        let fits = |neighbor: Option<usize>| -> bool {
+            let Some(n) = neighbor.and_then(|n| lines.get(n)) else {
+                return false;
+            };
+            let size = lines::size_mode(input, n);
+            // 行どうしの行間と、隣の全幅の行との行間を、ベースラインの順に確かめる。
+            let mut chain: Vec<Coord> = members
+                .iter()
+                .filter_map(|&i| lines.get(i).map(|l| l.baseline))
+                .collect();
+            chain.push(n.baseline);
+            chain.sort_unstable();
+            chain.dedup();
+            let spaced = chain.windows(2).all(|w| match w {
+                [a, b] => i64::from(*b) - i64::from(*a) <= limit,
+                _ => true,
+            });
+            spaced
+                && members.iter().all(|&i| {
+                    lines
+                        .get(i)
+                        .is_some_and(|l| lines::size_mode(input, l) == size)
+                })
+        };
+        if fits(above) || fits(below) {
+            for &i in &members {
+                if let Some(f) = full.get_mut(i) {
+                    *f = true;
+                }
+            }
+        }
+    }
+    // 吸い込んだ行と同じ高さの行も全幅にそろえる（同じ行の断片が別の帯に分かれないように）。
+    mark_by_ranges(lines, full, &[]);
+}
+
+/// キャプションの始まりの行と、その続きの行（同じ側で、行間が `limit` 以下で続く行）の位置の列。
+fn caption_blocks(
+    input: &Input,
+    lines: &[Line],
+    order: &[usize],
+    gap: XRange,
+    limit: i64,
+) -> Vec<Vec<usize>> {
+    let mut out = Vec::new();
+    for (p, &i) in order.iter().enumerate() {
+        let Some(l) = lines.get(i) else { continue };
+        if !caption_start(input, l) {
+            continue;
+        }
+        let s = side(l, gap);
+        let mut block = vec![i];
+        let mut last = l.baseline;
+        for &j in order.get(p + 1..).unwrap_or(&[]) {
+            let Some(n) = lines.get(j) else { continue };
+            if side(n, gap) != s {
+                continue;
+            }
+            let d = i64::from(n.baseline) - i64::from(last);
+            if d > limit || caption_start(input, n) {
+                break;
+            }
+            block.push(j);
+            last = n.baseline;
+        }
+        out.push(block);
+    }
+    out
+}
+
+/// キャプションの始まりの行か（設計書 7 章「図の範囲」「表の範囲」）。
+///
+/// 行頭が `Figure 番号`、`Fig. 番号`、`Table 番号` で、番号の直後が `:`、`.`、`|`、`—`、`–` のどれかか、
+/// 番号で行が終わるか、`Figure 番号` までが太字でその直後の字形が太字でない行。
+/// 番号は、数字のほかに付録の接頭辞と枝番を含む形（`3`、`A.1`、`S1`、`2a`）も許す。
+pub fn caption_start(input: &Input, line: &Line) -> bool {
+    let (text, owners) = lines::line_text_with_glyphs(input, line);
+    let rest = if let Some(r) = text.strip_prefix(b"Figure ") {
+        r
+    } else if let Some(r) = text.strip_prefix(b"Fig. ") {
+        r
+    } else if let Some(r) = text.strip_prefix(b"Table ") {
+        r
+    } else {
+        return false;
+    };
+    let n = caption_number_len(rest);
+    if n == 0 {
+        return false;
+    }
+    let label_len = text.len() - rest.len() + n;
+    let after = text.get(label_len..).unwrap_or(&[]);
+    if after.is_empty() {
+        return true;
+    }
+    for p in [&b":"[..], b".", b"|", "—".as_bytes(), "–".as_bytes()] {
+        if after.starts_with(p) {
+            return true;
+        }
+    }
+    // `Figure 番号` までが太字で、その直後の字形が太字でない。
+    let bold = |gi: usize| input.glyph_font(gi).is_some_and(|f| f.bold());
+    let label_bold = owners
+        .get(..label_len)
+        .unwrap_or(&[])
+        .iter()
+        .flatten()
+        .all(|&gi| bold(gi));
+    let next = owners
+        .get(label_len..)
+        .unwrap_or(&[])
+        .iter()
+        .flatten()
+        .next();
+    label_bold && next.is_some_and(|&gi| !bold(gi))
+}
+
+/// キャプションの番号（`3`、`A.1`、`S1`、`2a`）のバイト数。番号でなければ 0。
+fn caption_number_len(s: &[u8]) -> usize {
+    let mut i = 0;
+    let upper = s.first().is_some_and(u8::is_ascii_uppercase);
+    if upper {
+        i = 1;
+    }
+    let digits = |from: usize| {
+        s.get(from..)
+            .unwrap_or(&[])
+            .iter()
+            .take_while(|b| b.is_ascii_digit())
+            .count()
+    };
+    let d = digits(i);
+    if d == 0 && !upper {
+        return 0;
+    }
+    i += d;
+    // 枝番（`.1`）を続ける。
+    loop {
+        if s.get(i) == Some(&b'.') {
+            let d = digits(i + 1);
+            if d > 0 {
+                i += 1 + d;
+                continue;
+            }
+        }
+        break;
+    }
+    if i == 1 && upper {
+        // 英字 1 文字だけ（`A`）は番号にしない。
+        return 0;
+    }
+    if s.get(i).is_some_and(u8::is_ascii_lowercase)
+        && !s.get(i + 1).is_some_and(u8::is_ascii_alphabetic)
+    {
+        i += 1;
+    }
+    i
+}
+
+/// 手順 4、5：全幅の印から帯を作り、全幅でない帯は段に分ける。
+fn split_bands(
+    input: &Input,
+    lines: Vec<Line>,
+    full: &[bool],
+    gap: XRange,
+    width: Coord,
+    height: Coord,
+    body_size: i32,
+) -> Vec<Band> {
+    let order = by_baseline(&lines);
+    let mut slots: Vec<Option<Line>> = lines.into_iter().map(Some).collect();
+    let mut bands = Vec::new();
+    let mut k = 0;
+    while k < order.len() {
+        let flag = order
+            .get(k)
+            .and_then(|&i| full.get(i))
+            .copied()
+            .unwrap_or(false);
+        let mut members = Vec::new();
+        while k < order.len() {
+            let Some(&i) = order.get(k) else { break };
+            if full.get(i).copied().unwrap_or(false) != flag {
+                break;
+            }
+            if let Some(l) = slots.get_mut(i).and_then(Option::take) {
+                members.push(l);
+            }
+            k += 1;
+        }
+        if members.is_empty() {
+            continue;
+        }
+        if flag {
+            bands.push(Band {
+                full_width: true,
+                columns: vec![make_column(input, members, body_size)],
+            });
+        } else {
+            bands.push(Band {
+                full_width: false,
+                columns: split_columns(input, members, gap, width, height, body_size),
+            });
+        }
+    }
+    bands
+}
+
+/// 手順 5：全幅でない帯の行を段に分ける。帯の中の行だけで x のヒストグラムを作り、
+/// 候補の区間を覆う行が 0 ならその中央を、0 でなければ中央 3 分の 1 の中で覆う行が 0 の幅 8 pt 以上の区間の中央を、段の境にする。
+/// 手順 3 と同じく、ヘッダーとフッターの範囲の行はヒストグラムに数えない。
+fn split_columns(
+    input: &Input,
+    members: Vec<Line>,
+    gap: XRange,
+    width: Coord,
+    height: Coord,
+    body_size: i32,
+) -> Vec<Column> {
+    let range = search_range(width);
+    let counted: Vec<&Line> = members
+        .iter()
+        .filter(|l| !in_furniture_zone(l, height))
+        .collect();
+    let hist = histogram(counted.iter().map(|l| &l.bbox), range);
+    let zero_runs = runs_at_most(&hist, 0, range);
+    let gap_clear = !counted.iter().any(|l| gap.crossed_by(&l.bbox));
+    let mut borders: Vec<Coord> = Vec::new();
+    for r in &zero_runs {
+        if gap_clear && r.start <= gap.start && r.end >= gap.end {
+            borders.push(gap.center());
+        } else {
+            borders.push(r.center());
+        }
+    }
+    if gap_clear && borders.is_empty() {
+        // 候補の区間は覆われていないが、中央 3 分の 1 の端にかかって 8 pt に満たない連なりになったとき。
+        borders.push(gap.center());
+    }
+    borders.sort_unstable();
+    borders.dedup();
+    let mut buckets: Vec<Vec<Line>> = vec![Vec::new(); borders.len() + 1];
+    for l in members {
+        let (cx, _) = center(&l.bbox);
+        let k = borders.iter().take_while(|&&b| cx >= b).count();
+        if let Some(bucket) = buckets.get_mut(k) {
+            bucket.push(l);
+        }
+    }
+    buckets
+        .into_iter()
+        .filter(|b| !b.is_empty())
+        .map(|b| make_column(input, b, body_size))
+        .collect()
+}
+
+/// 1 つの段の断片をつなぎ直し、上から下に並べた段にする（手順 5）。
+fn make_column(input: &Input, fragments: Vec<Line>, body_size: i32) -> Column {
+    let lines = join_fragments(input, fragments, body_size);
+    let x_min = lines.iter().map(|l| l.bbox.x).min().unwrap_or(0);
+    let x_max = lines.iter().map(|l| l.bbox.right()).max().unwrap_or(0);
+    Column {
+        x_min,
+        x_max,
+        lines,
+    }
+}
+
+/// 同じ段の中で、基準の字形の縦の範囲が背の低いほうの高さの半分以上重なり、ベースラインの差が本文のフォントサイズの
+/// 0.2 倍以下の断片を 1 つの行につなぐ（手順 5）。わずかに重なるだけの上下の行の断片を、1 つの行にしないため。
+pub fn join_fragments(input: &Input, mut fragments: Vec<Line>, body_size: i32) -> Vec<Line> {
+    lines::sort_lines(&mut fragments);
+    let limit = thresholds::FRAGMENT_BASELINE_JOIN.of(body_size);
+    // つなぐ先の行ごとに、基準の字形（最もフォントサイズの大きい字形）のベースライン、縦の範囲、フォントサイズと、
+    // つなぐ断片の位置を集め、最後に 1 回だけ行を作る。断片をつなぐたびに行を作り直すと、
+    // 1 本の行に断片が多いときに、断片の数の 2 乗に比例する時間がかかるため。
+    struct Group {
+        baseline: Coord,
+        rect: Option<Rect>,
+        size: Coord,
+        members: Vec<usize>,
+    }
+    let mut groups: Vec<Group> = Vec::new();
+    for (fi, f) in fragments.iter().enumerate() {
+        let base = lines::base_glyph(input, f);
+        let base_f = base.map(|g| g.rect());
+        let mut target = None;
+        for (k, m) in groups.iter().enumerate().rev() {
+            let d = i64::from(f.baseline) - i64::from(m.baseline);
+            if d > limit {
+                // ベースラインの順に並べたので、これより前の行はさらに上にある。
+                break;
+            }
+            let overlap = match (base_f, m.rect) {
+                (Some(a), Some(b)) => lines::overlaps_enough(&a, &b),
+                _ => false,
+            };
+            if overlap && d.abs() <= limit {
+                target = Some(k);
+                break;
+            }
+        }
+        match target.and_then(|k| groups.get_mut(k)) {
+            Some(m) => {
+                m.members.push(fi);
+                if f.size > m.size {
+                    m.baseline = f.baseline;
+                    m.rect = base_f;
+                    m.size = f.size;
+                }
+            }
+            None => groups.push(Group {
+                baseline: f.baseline,
+                rect: base_f,
+                size: f.size,
+                members: vec![fi],
+            }),
+        }
+    }
+    let mut slots: Vec<Option<Line>> = fragments.into_iter().map(Some).collect();
+    let mut out: Vec<Line> = Vec::with_capacity(groups.len());
+    for g in groups {
+        let mut parts: Vec<Line> = g
+            .members
+            .iter()
+            .filter_map(|&fi| slots.get_mut(fi).and_then(Option::take))
+            .collect();
+        if parts.len() == 1 {
+            out.extend(parts.pop());
+            continue;
+        }
+        let page = parts.first().map_or(0, |l| l.page);
+        let glyphs: Vec<usize> = parts.into_iter().flat_map(|l| l.glyphs).collect();
+        out.extend(lines::make_line(input, page, glyphs));
+    }
+    lines::sort_lines(&mut out);
+    out
+}
+
+#[cfg(test)]
+mod tests;

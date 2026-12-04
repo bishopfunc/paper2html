@@ -1,0 +1,246 @@
+// 段の境の候補、帯、段、断片のつなぎ直し（設計書 7 章「段組みと読み順の復元」の 3〜5、14 章「読み順と段落」）。
+
+use super::*;
+use crate::test_flow::{self, Doc, column_texts};
+use crate::test_support::arbitrary_input;
+use crate::types::PT;
+use proptest::prelude::*;
+
+/// 左の段（x 50〜280 pt）と右の段（315〜545 pt）に、行間 12 pt で `rows` 行ずつ置く。行の文字列は `L1`、`R1` などで始める。
+fn two_columns(d: &mut Doc, top: i32, rows: i32, tag: &str) {
+    for r in 0..rows {
+        let y = top + r * 12;
+        d.text(&pad(&format!("{tag}L{}", r + 1)), 50, y);
+        d.text(&pad(&format!("{tag}R{}", r + 1)), 315, y);
+    }
+}
+
+/// 46 文字（幅 230 pt）にそろえた行の文字列。
+fn pad(s: &str) -> String {
+    format!("{s:x<46}")
+}
+
+fn first_words(texts: Vec<Vec<String>>) -> Vec<Vec<String>> {
+    texts
+        .into_iter()
+        .map(|c| {
+            c.into_iter()
+                .map(|t| t.trim_end_matches('x').to_string())
+                .collect()
+        })
+        .collect()
+}
+
+#[test]
+fn 全幅の題名のある_2_段組みのページは題名の帯と左の段と右の段の順に読む() {
+    let mut d = Doc::new();
+    d.page(595, 842);
+    d.text("A Title That Spans the Whole Page Width", 200, 60);
+    two_columns(&mut d, 100, 6, "");
+    let input = d.build();
+    let order = test_flow::reading_order(&input);
+    assert_eq!(
+        first_words(column_texts(&input, &order)),
+        vec![
+            vec!["A Title That Spans the Whole Page Width".to_string()],
+            (1..=6).map(|r| format!("L{r}")).collect(),
+            (1..=6).map(|r| format!("R{r}")).collect(),
+        ]
+    );
+    assert!(order.columns[0].full_width);
+    assert!(!order.columns[1].full_width);
+}
+
+#[test]
+fn 全幅のキャプションをはさむページは上の_2_段と全幅の行と下の_2_段に分ける() {
+    let mut d = Doc::new();
+    d.page(595, 842);
+    two_columns(&mut d, 100, 6, "a");
+    d.text(
+        &format!("{:x<99}", "Figure 1: A caption spanning both columns"),
+        50,
+        190,
+    );
+    two_columns(&mut d, 220, 6, "b");
+    let input = d.build();
+    let order = test_flow::reading_order(&input);
+    let texts = first_words(column_texts(&input, &order));
+    assert_eq!(texts.len(), 5);
+    assert_eq!(texts[0][0], "aL1");
+    assert_eq!(texts[1][0], "aR1");
+    assert_eq!(texts[2], vec!["Figure 1: A caption spanning both columns"]);
+    assert_eq!(texts[3][0], "bL1");
+    assert_eq!(texts[4][0], "bR1");
+}
+
+#[test]
+fn 左に寄せた短い見出しは隣の全幅の行と同じフォントサイズなら全幅の帯に入れる() {
+    let mut d = Doc::new();
+    d.page(595, 842);
+    d.text("Abstract", 50, 88);
+    for r in 0..3 {
+        d.text(
+            &format!("{:x<99}", format!("abstract line {}", r + 1)),
+            50,
+            100 + r * 12,
+        );
+    }
+    two_columns(&mut d, 150, 6, "");
+    let input = d.build();
+    let order = test_flow::reading_order(&input);
+    let texts = first_words(column_texts(&input, &order));
+    assert_eq!(texts[0][0], "Abstract");
+    assert_eq!(texts[0].len(), 4);
+    assert_eq!(texts[1][0], "L1");
+}
+
+#[test]
+fn 段の境を横切る行がなく左の段が_5_行に満たないページは_1_段にする() {
+    let mut d = Doc::new();
+    d.page(595, 842);
+    two_columns(&mut d, 100, 4, "");
+    let input = d.build();
+    let order = test_flow::reading_order(&input);
+    assert_eq!(order.columns.len(), 1);
+    assert!(order.columns[0].full_width);
+}
+
+#[test]
+fn 段間が中央からずれたページでも段の境を見つける() {
+    // 左の段は 30〜250 pt、右の段は 268〜488 pt（ページの幅 540 pt の中央は 270 pt）。
+    let mut d = Doc::new();
+    d.page(540, 700);
+    for r in 0..6 {
+        let y = 100 + r * 12;
+        d.text(&format!("{:x<44}", format!("L{}", r + 1)), 30, y);
+        d.text(&format!("{:x<44}", format!("R{}", r + 1)), 268, y);
+    }
+    let input = d.build();
+    let order = test_flow::reading_order(&input);
+    let texts = first_words(column_texts(&input, &order));
+    assert_eq!(texts.len(), 2);
+    assert_eq!(texts[0][0], "L1");
+    assert_eq!(texts[1][0], "R1");
+}
+
+#[test]
+fn 同じ段の中で隙間で分かれた断片を_1_行につなぎ直す() {
+    let mut d = Doc::new();
+    d.page(595, 842);
+    two_columns(&mut d, 100, 6, "");
+    // 左の段の中の式と、右端の式の番号（間に 1.0 倍を超える隙間）。
+    d.text("a = b", 120, 190);
+    d.text("(1)", 265, 190);
+    let input = d.build();
+    let order = test_flow::reading_order(&input);
+    let texts = column_texts(&input, &order);
+    assert_eq!(texts[0].last().map(String::as_str), Some("a = b (1)"));
+    assert_eq!(texts[1].len(), 6);
+}
+
+#[test]
+fn 罫線の組の間にある表のセルの行は全幅の帯に入れる() {
+    let mut d = Doc::new();
+    d.page(595, 842);
+    // 2 段にわたる表（罫線 2 本の間に、段の境を横切らない左右のセル）を上に置く。
+    d.rule(50, 60, 495);
+    d.text("cell a1", 120, 75).text("cell b1", 400, 75);
+    d.text("cell a2", 120, 87).text("cell b2", 400, 87);
+    d.rule(50, 95, 495);
+    two_columns(&mut d, 120, 6, "");
+    let input = d.build();
+    let order = test_flow::reading_order(&input);
+    let texts = first_words(column_texts(&input, &order));
+    assert_eq!(texts[0], vec!["cell a1 cell b1", "cell a2 cell b2"]);
+    assert_eq!(texts[1][0], "L1");
+    assert_eq!(texts[2][0], "R1");
+}
+
+#[test]
+fn 上下の表の罫線の間に_2_段組みの本文があれば罫線を組にしない() {
+    let mut d = Doc::new();
+    d.page(595, 842);
+    d.rule(50, 80, 495);
+    two_columns(&mut d, 100, 6, "");
+    d.rule(50, 180, 495);
+    let input = d.build();
+    let order = test_flow::reading_order(&input);
+    let texts = first_words(column_texts(&input, &order));
+    assert_eq!(texts.len(), 2);
+    assert_eq!(texts[0][0], "L1");
+    assert_eq!(texts[1][0], "R1");
+}
+
+#[test]
+fn ヘッダーとフッターの範囲の罫線は組にしない() {
+    let mut d = Doc::new();
+    d.page(595, 842);
+    // ヘッダーの下の線とフッターの上の線（上端と下端から 6% の範囲）。
+    d.rule(50, 30, 495);
+    two_columns(&mut d, 100, 6, "");
+    d.rule(50, 815, 495);
+    let input = d.build();
+    let order = test_flow::reading_order(&input);
+    assert_eq!(order.columns.len(), 2);
+}
+
+#[test]
+fn キャプションの始まりの形に合う行を見分ける() {
+    let mut d = Doc::new();
+    d.page(595, 842);
+    d.text("Figure 3: A plot.", 50, 100);
+    d.text("Fig. A.1 shows", 50, 120);
+    d.text("Table S2. Results", 50, 140);
+    d.text("Figure 3 shows the plot", 50, 160);
+    d.text("Figure 2a", 50, 180);
+    let input = d.build();
+    let (ls, _) = lines::build_page_lines(&input, 0);
+    let got: Vec<bool> = ls.iter().map(|l| caption_start(&input, l)).collect();
+    assert_eq!(got, vec![true, false, true, false, true]);
+}
+
+#[test]
+fn 番号まで太字で直後が太字でないキャプションの始まりを見分ける() {
+    let mut d = Doc::new();
+    d.page(595, 842);
+    d.styled(
+        "Figure 3",
+        50 * PT,
+        100 * PT,
+        10 * PT,
+        crate::test_flow::BOLD,
+    );
+    d.styled(
+        "A plot",
+        95 * PT,
+        100 * PT,
+        10 * PT,
+        crate::test_flow::REGULAR,
+    );
+    let input = d.build();
+    let (ls, _) = lines::build_page_lines(&input, 0);
+    assert!(caption_start(&input, &ls[0]));
+}
+
+proptest! {
+    // 設計書 14 章「読み順と段落」：帯と段に分けても、断片の字形を落とさず重ねない。
+    #[test]
+    fn 帯と段に分けても断片の字形をちょうど_1_回ずつ含む(input in arbitrary_input()) {
+        let body = lines::body_font_size(&input);
+        for p in 0..input.pages.len() {
+            let (ls, outside) = lines::build_page_lines(&input, p);
+            let mut expected: Vec<usize> = ls.iter().flat_map(|l| l.glyphs.iter().copied()).collect();
+            expected.sort_unstable();
+            let layout = layout_page(&input, p, ls, outside, body);
+            let mut got: Vec<usize> = layout
+                .bands
+                .iter()
+                .flat_map(|b| b.columns.iter())
+                .flat_map(|c| c.lines.iter())
+                .flat_map(|l| l.glyphs.iter().copied())
+                .collect();
+            got.sort_unstable();
+            prop_assert_eq!(got, expected);
+        }
+    }
+}

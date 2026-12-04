@@ -1,0 +1,52 @@
+% 1 段組みの読み順と見出しの確認用（設計書 14 章「読み順と段落」「見出しと目次」）。
+% 題名、著者、Abstract の見出しと概要、番号つきの節と小節と小小節、番号のない節、番号つきの箇条書き、
+% 脚注、ページ番号を含む。段落の先頭は「Paragraph 番号」で始め、テストが最初の 5 語を照合できるようにする。
+% コアの単体テスト（crates/pdf2html-core/tests/fixtures.rs）が、抽出した fixtures/extracted/onecol.json を使う。
+% ページを小さくするのは、抽出した JSON を小さく保つため。
+\pdftrailerid{pdf2html-onecol}
+\documentclass[10pt]{article}
+\usepackage[paperwidth=420pt,paperheight=520pt,top=40pt,bottom=48pt,left=44pt,right=44pt,footskip=24pt]{geometry}
+\newcounter{para}
+\newcommand{\para}{\stepcounter{para}Paragraph \arabic{para} begins here}
+\newcommand{\filler}{and the reader follows the text from the left edge to the right edge of the page.
+The layout has one column, so every line belongs to the same column and the order is simply top to bottom.
+A careful converter keeps the sentences in this order without inventing extra breaks.}
+\title{Reading Order in a Single Column}
+\author{Alice Example \and Bob Example}
+\date{}
+\begin{document}
+\maketitle
+\begin{abstract}
+This fixture checks the reading order, the headings and the front matter of a one column paper.
+\end{abstract}
+
+\section{Introduction}
+\para{} \filler
+
+\para{} \filler\footnote{This footnote must not become a heading.}
+
+\section{Method}
+\para{} \filler
+
+\subsection{Data}
+\para{} \filler
+\begin{enumerate}
+\item First item of a numbered list that must not become a heading.
+\item Second item of the same numbered list.
+\end{enumerate}
+
+\subsection{Model}
+\para{} \filler
+
+\subsubsection{Loss}
+\para{} \filler
+
+\section{Results}
+\para{} \filler
+
+\para{} \filler
+
+\section*{Acknowledgments}
+\para{} \filler
+
+\end{document}
