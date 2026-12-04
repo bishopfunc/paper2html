@@ -37,7 +37,10 @@ export async function startPdfServer(files: ReadonlyMap<string, string>): Promis
     }
     // viewer を直接開くと activeTab の権限がないので、CORS で取得できるようにする（docs/dev/e2e.md「しくみ」）。
     res.writeHead(200, { 'Content-Type': 'application/pdf', 'Access-Control-Allow-Origin': '*' });
-    createReadStream(path).pipe(res);
+    const stream = createReadStream(path);
+    // 配っている間にファイルが消えても、テストのプロセスを落とさず、応答を切るだけにする。
+    stream.on('error', () => res.destroy());
+    stream.pipe(res);
   });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   const { port } = server.address() as AddressInfo;
@@ -71,6 +74,16 @@ function collectWorkerErrors(worker: Worker, errors: string[]): void {
   });
 }
 
+/** ページと、そのページが作る Worker のコンソールのエラーを errors に集める。 */
+function collectPageErrors(page: Page, errors: string[]): void {
+  page.on('console', (m) => {
+    if (m.type() === 'error') errors.push(m.text());
+  });
+  page.on('worker', (worker) => {
+    collectWorkerErrors(worker, errors);
+  });
+}
+
 export const test = base.extend<Fixtures, WorkerFixtures>({
   extraPdfs: [{}, { scope: 'worker', option: true }],
 
@@ -83,8 +96,11 @@ export const test = base.extend<Fixtures, WorkerFixtures>({
         files.set(name, path);
       }
       const { server, origin } = await startPdfServer(files);
-      await use(origin);
-      await new Promise<void>((resolve) => server.close(() => resolve()));
+      try {
+        await use(origin);
+      } finally {
+        await new Promise<void>((resolve) => server.close(() => resolve()));
+      }
     },
     { scope: 'worker' },
   ],
@@ -131,28 +147,28 @@ export const test = base.extend<Fixtures, WorkerFixtures>({
         await route.abort();
       }
     });
-    // ページの例外は、どのページで起きたものも集める（新しいタブで開いたページを含む）。
+    // 例外とコンソールのエラーは、どのページ（テストの中で新しいタブに開いたものを含む）と Worker のものも集める。
     context.on('weberror', (e) => pageErrors.push(e.error().message));
+    for (const page of context.pages()) collectPageErrors(page, pageErrors);
+    context.on('page', (page) => {
+      collectPageErrors(page, pageErrors);
+    });
     for (const worker of context.serviceWorkers()) collectWorkerErrors(worker, pageErrors);
     context.on('serviceworker', (worker) => {
       collectWorkerErrors(worker, pageErrors);
     });
-    await use(context);
-    await context.close();
+    try {
+      await use(context);
+    } finally {
+      await context.close();
+    }
+    // 閉じるまでに起きたもの（ページを閉じるときの例外を含む）を確かめるため、閉じたあとに確かめる。
     expect(externalRequests, '外への要求があった').toEqual([]);
+    expect(pageErrors, 'ページか Worker で例外かコンソールのエラーが出た').toEqual([]);
   },
 
-  page: async ({ context, pageErrors }, use) => {
-    const page = await context.newPage();
-    page.on('console', (m) => {
-      if (m.type() === 'error') pageErrors.push(m.text());
-    });
-    // 抽出 Worker のコンソールは、ページの console のイベントに届かないので別に集める。
-    page.on('worker', (worker) => {
-      collectWorkerErrors(worker, pageErrors);
-    });
-    await use(page);
-    expect(pageErrors, 'ページかコンソールにエラーが出た').toEqual([]);
+  page: async ({ context }, use) => {
+    await use(await context.newPage());
   },
 
   extensionId: async ({ context }, use) => {

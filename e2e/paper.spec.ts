@@ -52,10 +52,8 @@ test.describe('viewer（2 段組みの論文）', () => {
     expectPending('headings');
     await openPaper(page, viewerUrl);
 
-    // 概要の見出し（Abstract）を見出しとして出すかは設計書 7 章で決めていないので、比べる対象から除く。
-    const headings = (await page.getByTestId('viewer-heading').allTextContents())
-      .map(squash)
-      .filter((h) => h.toLowerCase() !== 'abstract');
+    // 概要の見出し（Abstract）は、本文の見出しに出さない（コアの FrontMatter::abstract_heading）。
+    const headings = (await page.getByTestId('viewer-heading').allTextContents()).map(squash);
     expect(headings).toEqual(HEADINGS);
   });
 
@@ -100,10 +98,11 @@ test.describe('viewer（2 段組みの論文）', () => {
     expectPending('math');
     await openPaper(page, viewerUrl);
 
-    const equations = page.locator('.equation');
-    await expect(equations).toHaveCount(2);
-    await expect(equations.locator('.equation-number')).toHaveText(['(1)', '(2)']);
-    // 別行数式 2 個とインライン数式（$x_t$ など）がどれも KaTeX で描かれている。
+    // 別行数式は、式の番号から作った ID（設計書 7 章「図、表、数式、節への参照」）で探す。
+    await expect(page.locator('#eq-1').getByText('(1)', { exact: true })).toBeVisible();
+    await expect(page.locator('#eq-2').getByText('(2)', { exact: true })).toBeVisible();
+    await expect(page.locator('#eq-3')).toHaveCount(0);
+    // 別行数式 2 個とインライン数式（$x_t$ など）がどれも KaTeX で描かれている（.katex は KaTeX が出す要素）。
     const math = page.getByTestId('viewer-math');
     expect(await math.count()).toBeGreaterThan(2);
     for (const el of await math.all()) {
@@ -122,7 +121,7 @@ test.describe('viewer（2 段組みの論文）', () => {
     await context.grantPermissions(['clipboard-read', 'clipboard-write']);
     await openPaper(page, viewerUrl);
 
-    const first = page.locator('.equation').first();
+    const first = page.locator('#eq-1');
     // KaTeX の MathML の出力は、描いた TeX を annotation に持つ。描いた TeX とコピーした TeX が同じであることを確かめる。
     const annotation = first.locator('annotation[encoding="application/x-tex"]');
     await expect(annotation).toHaveCount(1);
@@ -138,7 +137,7 @@ test.describe('viewer（2 段組みの論文）', () => {
     expectPending('figures');
     await openPaper(page, viewerUrl);
 
-    const figure = page.locator('figure#fig-1');
+    const figure = page.locator('#fig-1');
     await expect(figure.getByTestId('viewer-figure')).toHaveCount(1);
     await expect(figure.locator('figcaption')).toHaveText(
       /^Figure 1: Error of the plain average for each window length\. The error is smallest at a length of four\.$/,
@@ -149,10 +148,8 @@ test.describe('viewer（2 段組みの論文）', () => {
     expectPending('tables');
     await openPaper(page, viewerUrl);
 
-    const table = page.locator('figure#tab-1').getByTestId('viewer-table');
-    await expect(page.locator('figure#tab-1 figcaption')).toHaveText(
-      'Table 1: Mean squared error on the one-day recording.',
-    );
+    const table = page.locator('#tab-1').getByTestId('viewer-table');
+    await expect(page.locator('#tab-1 figcaption')).toHaveText('Table 1: Mean squared error on the one-day recording.');
     await expect(table.locator('thead th')).toHaveText(['Method', 'Error', 'Delay']);
     await expect(table.locator('tbody tr')).toHaveCount(3);
     await expect(table.locator('tbody tr').first().locator('td')).toHaveText(['Fixed window', '1.60', '4']);
