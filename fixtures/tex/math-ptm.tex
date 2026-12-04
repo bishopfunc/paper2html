@@ -1,0 +1,36 @@
+% 数式の変数を本文の Times の斜体で組む確認用の論文（mathptmx。設計書 14 章「数式」、docs/dev/testing.md「テスト用のデータ」）。
+% Phase 0 の実測（2026-12-04）で、mathptmx 系の論文では数式の変数が本文の斜体で組まれると分かったため置く。
+% 期待する数式の TeX は fixtures/tex/math-ptm.math.txt に、出てくる順に 1 行ずつ並べる。
+% npm run fixtures で fixtures/pdf/math-ptm.pdf を作り直す。
+\pdftrailerid{pdf2html-math-ptm}
+\documentclass{article}
+\usepackage{mathptmx}
+\usepackage{amsmath}
+\title{Math Fixture in Times}
+\author{Alice Example\thanks{Example University.} \and Bob Example}
+\date{}
+\begin{document}
+\maketitle
+
+\section{Inline Formulas}
+We write $x = 1$ and $f(x)$ inline, and the logarithm $\log x$ appears.
+The vector $\mathbf{x}$ and the measure $\mathrm{d}t$ are upright.\footnote{A footnote.}
+Membership $x \in A$ and the power $e^{-x^2}$ and the index $x_{i_j}$ are common.
+The sine $\sin x$ and $\alpha + \beta$ end the list.
+
+\section{Display Formulas}
+A fraction follows.
+\[
+y = \frac{a+b}{c+d}
+\]
+A large sum follows.
+\[
+\sum_{i=1}^{n} x_i = \int_{0}^{1} f
+\]
+A numbered equation follows.
+\begin{equation}
+a^2 + b^2 = c^2
+\end{equation}
+This closes the fixture.
+
+\end{document}

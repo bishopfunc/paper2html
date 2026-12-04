@@ -1,0 +1,79 @@
+% 数式の TeX 化を確かめる確認用の論文（CM のフォント。設計書 14 章「数式」、docs/dev/testing.md「テスト用のデータ」）。
+% 期待する数式の TeX は fixtures/tex/math-cm.math.txt に、出てくる順に 1 行ずつ並べる。
+% 数式を足したら、同じ順で math-cm.math.txt にも足す。npm run fixtures で fixtures/pdf/math-cm.pdf を作り直す。
+\pdftrailerid{pdf2html-math-cm}
+\documentclass{article}
+\usepackage{amsmath}
+\usepackage{amssymb}
+\title{Math Fixture in Computer Modern}
+\author{Alice Example\thanks{Example University.} \and Bob Example}
+\date{}
+\begin{document}
+\maketitle
+
+\section{Inline Formulas}
+We write $x = 1$ and $f(x)$ inline, and the logarithm $\log x$ appears.
+The set $\mathbb{R}$ and the loss $\mathcal{L}$ are standard.\footnote{A footnote.}
+Inline sums $\sum_{i=1}^{n} a_i$ and integrals $\int_{0}^{1} g$ are small.
+Membership $x \in A$ and the power $e^{-x^2}$ and the index $x_{i_j}$ are common.
+The derivative $x'$ and the sine $\sin x$ and $\alpha + \beta$ end the list.
+The product $\prod_{k} a_k$ and the square $x'^2$ and the vector $\mathbf{x}$ follow.
+The measure $\mathrm{d}t$ and the algebra $\mathfrak{g}$ close the inline part.
+
+\section{Display Formulas}
+A fraction follows.
+\[
+y = \frac{a+b}{c+d}
+\]
+A square root follows.
+\[
+\frac{x}{\sqrt{a}} + \frac{\sqrt{b}}{c} + \sqrt[3]{x}
+\]
+A continued fraction follows.
+\[
+1 + \frac{1}{1 + \frac{1}{x}}
+\]
+A large sum follows.
+\[
+\sum_{i=1}^{n} x_i = \int_{0}^{1} f
+\]
+Sized brackets follow.
+\[
+\left( \frac{a}{b} \right) + \left[ \frac{c}{d} \right] + \left\{ \frac{e}{g} \right\}
+\]
+More large operators follow.
+\[
+\prod_{k=1}^{n} a_k + \bigcup_{k} A_k + \bigcap_{k} B_k + \oint g
+\]
+Accents follow.
+\[
+\hat{x} + \tilde{y} + \bar{z} + \vec{v} + \overline{w} + \dot{a} + \ddot{b}
+\]
+Limits follow.
+\[
+\min_{x} f + \lim_{n \to \infty} a_n
+\]
+A numbered equation follows.
+\begin{equation}
+a^2 + b^2 = c^2
+\end{equation}
+Aligned lines follow.
+\begin{align*}
+f(x) &= \sum_{i=1}^{n} x_i \\
+[0, 1] &= g(x)
+\end{align*}
+An exponent with a fraction follows.
+\[
+e^{\frac{a}{b}}
+\]
+A matrix follows.
+\[
+\begin{pmatrix} a & b \\ c & d \end{pmatrix}
+\]
+Cases follow.
+\[
+f = \begin{cases} 1 & x > 0 \\ 0 & x \leq 0 \end{cases}
+\]
+This closes the fixture.
+
+\end{document}

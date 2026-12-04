@@ -99,6 +99,9 @@ E2E の作法は [e2e.md](e2e.md) に分ける。
 - テスト用の PDF：`fixtures/tex/` の LaTeX のソースから `npm run fixtures` で `fixtures/pdf/` に生成し、ソースと PDF の両方をコミットする。
   数式は、CM のフォントで組むものと、本文の Times の斜体で変数を組むもの（`mathptmx`）の両方を用意する。
   Phase 0 の実測（2026-12-04）で、組み方によって数式のフォントと ToUnicode が違うと分かったため（設計書 15 章 U3）。
+- 数式の確認用の PDF から書き出したコアの入力：`fixtures/tex/<名前>.input.txt`。
+  コアの単体テスト（Rust）は pdf.js を動かせないので、`node fixtures/tex/math-dump.ts` で書き出してコミットする（設計書 14 章「数式」）。
+  `npm run fixtures` で PDF を作り直したら、このスクリプトも流し、`PDF2HTML_UPDATE_MATH_FIXTURES=1 cargo test -p pdf2html-core fixture` で組み立てた TeX と一致率を書き直す。
 - 第三者の論文の PDF：著作物なのでコミットしない。
   手で確かめるときだけ手元に置く（下の「実在の論文で確かめる」）。
 - 細工したデータ：コミットせず、テストの中で作る。

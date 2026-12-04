@@ -1,0 +1,12 @@
+# 組み立てた数式（D は別行数式、I はインライン数式。! は組み立ての失敗）。fixture_tests.rs が書き出す。
+I	x = 1
+I	f(x)
+I	\log x
+I	x \in A
+I	e^{-x^{2}}
+I	x_{i_{j}}
+I	\sin x
+I	\alpha + \beta
+D	y = \frac{a + b}{c + d}
+D	\sum_{i = 1}^{n}x_{i} = \int_{0}^{1}f
+D	a^{2} + b^{2} = c^{2}

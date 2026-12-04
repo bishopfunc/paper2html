@@ -1,0 +1,32 @@
+% math-cm.tex の数式の TeX を、出てくる順に 1 行ずつ並べる（設計書 14 章「数式」）。% で始まる行は読まない。
+x = 1
+f(x)
+\log x
+\mathbb{R}
+\mathcal{L}
+\sum_{i=1}^{n} a_i
+\int_{0}^{1} g
+x \in A
+e^{-x^2}
+x_{i_j}
+x'
+\sin x
+\alpha + \beta
+\prod_{k} a_k
+x'^2
+\mathbf{x}
+\mathrm{d}t
+\mathfrak{g}
+y = \frac{a+b}{c+d}
+\frac{x}{\sqrt{a}} + \frac{\sqrt{b}}{c} + \sqrt[3]{x}
+1 + \frac{1}{1 + \frac{1}{x}}
+\sum_{i=1}^{n} x_i = \int_{0}^{1} f
+\left( \frac{a}{b} \right) + \left[ \frac{c}{d} \right] + \left\{ \frac{e}{g} \right\}
+\prod_{k=1}^{n} a_k + \bigcup_{k} A_k + \bigcap_{k} B_k + \oint g
+\hat{x} + \tilde{y} + \bar{z} + \vec{v} + \overline{w} + \dot{a} + \ddot{b}
+\min_{x} f + \lim_{n \to \infty} a_n
+a^2 + b^2 = c^2
+\begin{aligned} f(x) &= \sum_{i=1}^{n} x_i \\ [0, 1] &= g(x) \end{aligned}
+e^{\frac{a}{b}}
+\begin{pmatrix} a & b \\ c & d \end{pmatrix}
+f = \begin{cases} 1 & x > 0 \\ 0 & x \leq 0 \end{cases}

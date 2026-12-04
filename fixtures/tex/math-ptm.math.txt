@@ -1,0 +1,14 @@
+% math-ptm.tex の数式の TeX を、出てくる順に 1 行ずつ並べる（設計書 14 章「数式」）。% で始まる行は読まない。
+x = 1
+f(x)
+\log x
+\mathbf{x}
+\mathrm{d}t
+x \in A
+e^{-x^2}
+x_{i_j}
+\sin x
+\alpha + \beta
+y = \frac{a+b}{c+d}
+\sum_{i=1}^{n} x_i = \int_{0}^{1} f
+a^2 + b^2 = c^2

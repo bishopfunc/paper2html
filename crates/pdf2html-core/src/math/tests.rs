@@ -1,0 +1,692 @@
+// 数式の見分け方、TeX の組み立て、TeX の検査の単体テスト（設計書 7 章「数式の TeX 化」、14 章「数式」「安全性」、ADR-0004、ADR-0006）。
+
+use super::tex::{self, Node, Tree};
+use super::*;
+use crate::test_support::arbitrary_input;
+use crate::types::{
+    FONT_BOLD, FONT_ITALIC, Font, Glyph, Input, LineGroup, MathClass, PageInfo, Rect, Rule, Span,
+};
+use proptest::prelude::*;
+
+/// 0.1 pt を単位にした値を 1/64 pt にする。
+fn d(tenths: i32) -> i32 {
+    tenths * 64 / 10
+}
+
+const CMR: usize = 0;
+const CMMI: usize = 1;
+const CMSY: usize = 2;
+const CMEX: usize = 3;
+const MSBM: usize = 4;
+const TIMES_ITALIC: usize = 5;
+const CMBX: usize = 6;
+
+/// 1 ページの入力を組み立てる。
+struct B {
+    input: Input,
+}
+
+impl B {
+    fn new() -> B {
+        let font = |name: &str, flags: u32, math_class: MathClass| Font {
+            name: name.as_bytes().to_vec(),
+            flags,
+            math_class,
+        };
+        B {
+            input: Input {
+                pages: vec![PageInfo {
+                    index: 0,
+                    width: d(6120),
+                    height: d(7920),
+                    ..PageInfo::default()
+                }],
+                fonts: vec![
+                    font("CMR10", 0, MathClass::None),
+                    font("CMMI10", 0, MathClass::MathItalic),
+                    font("CMSY10", 0, MathClass::Symbol),
+                    font("CMEX10", 0, MathClass::LargeSymbol),
+                    font("MSBM10", 0, MathClass::Blackboard),
+                    font("NimbusRomNo9L-ReguItal", FONT_ITALIC, MathClass::None),
+                    font("CMBX10", FONT_BOLD, MathClass::None),
+                ],
+                ..Input::default()
+            },
+        }
+    }
+
+    /// 字形を足す（座標とフォントサイズは 0.1 pt 単位）。幅はフォントサイズの 0.5 倍、高さ 0.7 倍、深さ 0.2 倍。
+    fn g(&mut self, text: &str, font: usize, x: i32, y: i32, size: i32) -> usize {
+        let start = self.input.text.len();
+        self.input.text.extend_from_slice(text.as_bytes());
+        self.input.glyphs.push(Glyph {
+            text: Span {
+                start,
+                len: text.len(),
+            },
+            x: d(x),
+            y: d(y),
+            w: d(size / 2),
+            h: d(size * 7 / 10),
+            depth: d(size * 2 / 10),
+            font_id: font,
+            size: d(size),
+        });
+        self.input.pages[0].glyphs.len = self.input.glyphs.len();
+        self.input.glyphs.len() - 1
+    }
+
+    /// 横線を足す（0.1 pt 単位、太さ 0.4 pt）。
+    fn rule(&mut self, x: i32, y: i32, w: i32) -> usize {
+        self.input.rules.push(Rule {
+            rect: Rect {
+                x: d(x),
+                y: d(y),
+                w: d(w),
+                h: d(4),
+            },
+        });
+        self.input.pages[0].rules.len = self.input.rules.len();
+        self.input.rules.len() - 1
+    }
+
+    /// すべての字形と Rule を 1 つの数式にして組み立てる。
+    fn assemble(&self, display: bool) -> Result<String, MathError> {
+        let span = MathSpan {
+            glyphs: (0..self.input.glyphs.len()).collect(),
+            rules: (0..self.input.rules.len()).collect(),
+            ..MathSpan::default()
+        };
+        assemble(&self.input, &span, display, d(100)).map(|t| String::from_utf8(t).expect("UTF-8"))
+    }
+
+    /// すべての字形を 1 本の行にした段落。
+    fn group(&self) -> LineGroup {
+        let mut ids: Vec<usize> = (0..self.input.glyphs.len()).collect();
+        ids.sort_by_key(|&i| self.input.glyphs[i].x);
+        let line = crate::lines::make_line(&self.input, 0, ids).expect("字形がある");
+        LineGroup {
+            page: 0,
+            lines: vec![line],
+        }
+    }
+
+    fn inline_texts(&self) -> Vec<String> {
+        find_inline(&self.input, &self.group(), d(100))
+            .iter()
+            .map(|s| {
+                s.glyphs
+                    .iter()
+                    .map(|&g| String::from_utf8_lossy(self.input.glyph_text(g)).to_string())
+                    .collect::<String>()
+            })
+            .collect()
+    }
+}
+
+// --- 検査（7 章「TeX の組み立て」の 11） ---
+
+#[test]
+fn 釣り合わない波括弧を拒む() {
+    assert!(!check_tex(b"\\text{a"));
+    assert!(!check_tex(b"}"));
+    assert!(!check_tex(b"x^{2}}"));
+}
+
+#[test]
+fn 許可リストにないコマンドを拒む() {
+    for tex in [
+        &b"\\href{x}{y}"[..],
+        b"\\url{x}",
+        b"\\def\\a{b}",
+        b"\\newcommand{\\a}{b}",
+        b"\\htmlClass{a}{b}",
+        b"\\char65",
+        b"\\includegraphics{x}",
+    ] {
+        assert!(!check_tex(tex), "{}", String::from_utf8_lossy(tex));
+    }
+}
+
+#[test]
+fn エスケープした波括弧は釣り合いに数えない() {
+    assert!(check_tex(b"\\left\\{x\\right\\}"));
+    assert!(check_tex(b"\\text{\\{}"));
+    assert!(!check_tex(b"\\\\{"));
+}
+
+#[test]
+fn 環境は_aligned_だけを入れ子で対にして許す() {
+    assert!(check_tex(
+        b"\\begin{aligned} a &= b \\\\ c &= d \\end{aligned}"
+    ));
+    assert!(!check_tex(b"\\begin{pmatrix} a \\end{pmatrix}"));
+    assert!(!check_tex(b"\\begin{aligned} a"));
+    assert!(!check_tex(b"\\end{aligned}"));
+}
+
+#[test]
+fn aligned_の外の揃えと改行と生の特別な文字を拒む() {
+    assert!(!check_tex(b"a &= b"));
+    assert!(!check_tex(b"a \\\\ b"));
+    assert!(!check_tex(b"a % b"));
+    assert!(!check_tex(b"a # b"));
+    assert!(!check_tex(b"a $ b"));
+    assert!(!check_tex(b"a\nb"));
+    assert!(check_tex(b"\\% \\# \\$ \\& \\_"));
+}
+
+#[test]
+fn 表の_tex_のコマンドはすべて許可リストにある() {
+    for name in symbols::all_command_names() {
+        assert!(
+            tex::command_index(name).is_some(),
+            "{} が許可リストにない",
+            String::from_utf8_lossy(name)
+        );
+    }
+}
+
+// --- 書き出し ---
+
+#[test]
+fn 英字の名前のコマンドの直後の英字との間に空白を入れる() {
+    let in_cmd = tex::command_index(b"in").expect("in");
+    let tree = Tree {
+        nodes: vec![
+            Node::Char(b'x'),
+            Node::Cmd(in_cmd),
+            Node::Char(b'A'),
+            Node::Row(vec![0, 1, 2]),
+        ],
+        root: 3,
+    };
+    assert_eq!(tex::write_tex(&tree), Ok(b"x \\in A".to_vec()));
+}
+
+#[test]
+fn 改行の直後の角括弧の前に空の波括弧を入れる() {
+    let tree = Tree {
+        nodes: vec![
+            Node::Char(b'a'),
+            Node::Row(vec![0]),
+            Node::Char(b'['),
+            Node::Row(vec![2]),
+            Node::Aligned(vec![1, 3]),
+        ],
+        root: 4,
+    };
+    assert_eq!(
+        tex::write_tex(&tree),
+        Ok(b"\\begin{aligned} a \\\\ {}[ \\end{aligned}".to_vec())
+    );
+}
+
+#[test]
+fn 輪のある木と範囲外の子は書き出さない() {
+    let cyclic = Tree {
+        nodes: vec![Node::Row(vec![0])],
+        root: 0,
+    };
+    assert_eq!(tex::write_tex(&cyclic), Err(tex::WriteError::Broken));
+    let dangling = Tree {
+        nodes: vec![Node::Row(vec![5])],
+        root: 0,
+    };
+    assert_eq!(tex::write_tex(&dangling), Err(tex::WriteError::Broken));
+    let bad_char = Tree {
+        nodes: vec![Node::Char(b'%')],
+        root: 0,
+    };
+    assert_eq!(tex::write_tex(&bad_char), Err(tex::WriteError::Broken));
+}
+
+#[test]
+fn text_の中の特別な文字と制御文字を書き換える() {
+    let mut out = Vec::new();
+    push_text_escaped(&mut out, "a\\^~{}$&#_%\u{1}\u{202E}b".as_bytes());
+    assert_eq!(
+        String::from_utf8(out).expect("UTF-8"),
+        "a\\textbackslash{}\\textasciicircum{}\\textasciitilde{}\\{\\}\\$\\&\\#\\_\\%b"
+    );
+}
+
+// --- 組み立て（7 章「TeX の組み立て」の 0〜10） ---
+
+#[test]
+fn cmex_の_p_と上下の添字を_sum_にし_p_のまま出さない() {
+    // インライン数式の小さい ∑（CMEX の P）。字形の y は本文のベースラインより上に置かれる（実測の形）。
+    let mut b2 = B::new();
+    b2.g("P", CMEX, 1000, 925, 100);
+    b2.g("n", CMMI, 1055, 950, 70);
+    b2.g("i", CMMI, 1055, 1030, 70);
+    b2.g("a", CMMI, 1100, 1000, 100);
+    assert_eq!(b2.assemble(false).as_deref(), Ok("\\sum_{i}^{n}a"));
+}
+
+#[test]
+fn cmex_の_z_と_r_を_int_にする() {
+    let mut b = B::new();
+    b.g("Z", CMEX, 1000, 960, 100);
+    b.g("f", CMMI, 1080, 1000, 100);
+    assert_eq!(b.assemble(true).as_deref(), Ok("\\int f"));
+    let mut b = B::new();
+    b.g("R", CMEX, 1000, 960, 100);
+    b.g("g", CMMI, 1060, 1000, 100);
+    assert_eq!(b.assemble(false).as_deref(), Ok("\\int g"));
+}
+
+#[test]
+fn 補正表にない_cmex_の字形は_text_に包まず失敗にする() {
+    let mut b = B::new();
+    b.g("x", CMMI, 900, 1000, 100);
+    b.g("q", CMEX, 1000, 960, 100);
+    assert_eq!(b.assemble(false), Err(MathError::Unsupported));
+}
+
+#[test]
+fn cmsy_の英大文字は_mathcal_にし_ほかの_ascii_は失敗にする() {
+    let mut b = B::new();
+    b.g("L", CMSY, 1000, 1000, 100);
+    assert_eq!(b.assemble(false).as_deref(), Ok("\\mathcal{L}"));
+    let mut b = B::new();
+    b.g("x", CMMI, 900, 1000, 100);
+    b.g("!", CMSY, 1000, 1000, 100);
+    assert_eq!(b.assemble(false), Err(MathError::Unsupported));
+}
+
+#[test]
+fn msbm_の英字は_mathbb_にする() {
+    let mut b = B::new();
+    b.g("R", MSBM, 1000, 1000, 100);
+    assert_eq!(b.assemble(false).as_deref(), Ok("\\mathbb{R}"));
+}
+
+#[test]
+fn ハットとチルダの字形は数式を失敗にする() {
+    let mut b = B::new();
+    b.g("x", CMMI, 900, 1000, 100);
+    b.g("~", CMR, 1000, 1000, 100);
+    assert_eq!(b.assemble(false), Err(MathError::Unsupported));
+}
+
+#[test]
+fn 対応表にない文字は_text_に包み_特別な文字を書き換える() {
+    let mut b = B::new();
+    b.g("x", CMMI, 900, 1000, 100);
+    // 結合文字の付いた % は、1 文字の対応表に当たらず最後の行に落ちる（7 章「TeX の組み立て」の 10）。
+    b.g("%\u{301}", CMR, 1000, 1000, 100);
+    assert_eq!(b.assemble(false).as_deref(), Ok("x\\text{\\%\u{301}}"));
+}
+
+#[test]
+fn 横線の上下の字形を_frac_にする() {
+    let mut b = B::new();
+    b.g("y", CMMI, 900, 1000, 100);
+    b.g("=", CMR, 980, 1000, 100);
+    b.g("a", CMMI, 1100, 930, 100);
+    b.g("b", CMMI, 1100, 1070, 100);
+    b.rule(1090, 975, 70);
+    assert_eq!(b.assemble(true).as_deref(), Ok("y = \\frac{a}{b}"));
+}
+
+#[test]
+fn 幅の広い横線から当てて連分数を組む() {
+    let mut b = B::new();
+    b.g("1", CMR, 1200, 930, 100);
+    b.rule(1100, 975, 250);
+    b.g("1", CMR, 1100, 1070, 100);
+    b.g("+", CMR, 1160, 1070, 100);
+    b.g("1", CMR, 1260, 1040, 70);
+    b.rule(1250, 1050, 50);
+    b.g("x", CMMI, 1260, 1110, 70);
+    assert_eq!(
+        b.assemble(true).as_deref(),
+        Ok("\\frac{1}{1 + \\frac{1}{x}}")
+    );
+}
+
+#[test]
+fn 根号の字形の右上から始まる横線の下を_sqrt_にする() {
+    let mut b = B::new();
+    b.g("√", CMSY, 1000, 1000, 100);
+    b.rule(1050, 955, 60);
+    b.g("a", CMMI, 1050, 1060, 100);
+    assert_eq!(b.assemble(false).as_deref(), Ok("\\sqrt{a}"));
+}
+
+#[test]
+fn 上付きの中の上付きを入れ子にする() {
+    let mut b = B::new();
+    b.g("e", CMMI, 1000, 1000, 100);
+    b.g("−", CMSY, 1050, 964, 70);
+    b.g("x", CMMI, 1085, 964, 70);
+    b.g("2", CMR, 1120, 934, 50);
+    assert_eq!(b.assemble(false).as_deref(), Ok("e^{-x^{2}}"));
+}
+
+#[test]
+fn 下付きの中の下付きを入れ子にする() {
+    let mut b = B::new();
+    b.g("x", CMMI, 1000, 1000, 100);
+    b.g("i", CMMI, 1050, 1015, 70);
+    b.g("j", CMMI, 1085, 1025, 50);
+    assert_eq!(b.assemble(false).as_deref(), Ok("x_{i_{j}}"));
+}
+
+#[test]
+fn 関係の記号のコマンドの後ろの英字をつなげない() {
+    let mut b = B::new();
+    b.g("x", CMMI, 1000, 1000, 100);
+    b.g("∈", CMSY, 1080, 1000, 100);
+    b.g("A", CMMI, 1170, 1000, 100);
+    assert_eq!(b.assemble(false).as_deref(), Ok("x \\in A"));
+}
+
+#[test]
+fn 演算子の名前を_log_などのコマンドにする() {
+    let mut b = B::new();
+    b.g("l", CMR, 1000, 1000, 100);
+    b.g("o", CMR, 1050, 1000, 100);
+    b.g("g", CMR, 1100, 1000, 100);
+    b.g("x", CMMI, 1170, 1000, 100);
+    assert_eq!(b.assemble(false).as_deref(), Ok("\\log x"));
+}
+
+#[test]
+fn 隙間で区切られた立体の英字の語は_text_にする() {
+    let mut b = B::new();
+    b.g("x", CMMI, 900, 1000, 100);
+    b.g("i", CMR, 1000, 1000, 100);
+    b.g("f", CMR, 1050, 1000, 100);
+    b.g("y", CMMI, 1150, 1000, 100);
+    assert_eq!(b.assemble(false).as_deref(), Ok("x\\text{if}y"));
+}
+
+#[test]
+fn 太字のフォントの英字は_mathbf_にする() {
+    let mut b = B::new();
+    b.g("x", CMBX, 1000, 1000, 100);
+    assert_eq!(b.assemble(false).as_deref(), Ok("\\mathbf{x}"));
+}
+
+#[test]
+fn cmex_の括弧が対になれば_left_と_right_にする() {
+    let mut b = B::new();
+    b.g("\u{10}", CMEX, 1000, 960, 100);
+    b.g("a", CMMI, 1070, 1000, 100);
+    b.g("\u{11}", CMEX, 1130, 960, 100);
+    assert_eq!(b.assemble(true).as_deref(), Ok("\\left( a \\right)"));
+}
+
+#[test]
+fn 対にならない_cmex_の括弧は大きさを決めた区切りにする() {
+    let mut b = B::new();
+    b.g("\u{1a}", CMEX, 1000, 960, 100);
+    b.g("a", CMMI, 1070, 1000, 100);
+    assert_eq!(b.assemble(false).as_deref(), Ok("\\biggl\\{a"));
+}
+
+#[test]
+fn 背の高い区切りの内側に複数の行があれば行列として失敗にする() {
+    let mut b = B::new();
+    b.g("\u{12}", CMEX, 1000, 940, 100);
+    b.g("a", CMMI, 1080, 940, 100);
+    b.g("c", CMMI, 1080, 1080, 100);
+    b.g("\u{13}", CMEX, 1200, 940, 100);
+    assert_eq!(b.assemble(true), Err(MathError::Unsupported));
+}
+
+#[test]
+fn 縦に積んだ_cmex_の部品は失敗にする() {
+    let mut b = B::new();
+    b.g("0", CMEX, 1000, 900, 100);
+    b.g("@", CMEX, 1000, 1000, 100);
+    b.g("a", CMMI, 1080, 1000, 100);
+    assert_eq!(b.assemble(true), Err(MathError::Unsupported));
+}
+
+#[test]
+fn 別行数式の複数の行を_aligned_にし_最初の関係の記号の前に揃えを入れる() {
+    let mut b = B::new();
+    b.g("x", CMMI, 1000, 1000, 100);
+    b.g("=", CMR, 1080, 1000, 100);
+    b.g("1", CMR, 1180, 1000, 100);
+    b.g("[", CMR, 990, 1200, 100);
+    b.g("=", CMR, 1080, 1200, 100);
+    b.g("2", CMR, 1180, 1200, 100);
+    assert_eq!(
+        b.assemble(true).as_deref(),
+        Ok("\\begin{aligned} x & = 1 \\\\ {}[ & = 2 \\end{aligned}")
+    );
+}
+
+#[test]
+fn アクセントの字形を真下の字形に付ける() {
+    let mut b = B::new();
+    b.g("x", CMMI, 1000, 1000, 100);
+    b.g("\u{2C6}", CMR, 1005, 1000, 100);
+    assert_eq!(b.assemble(true).as_deref(), Ok("\\hat{x}"));
+}
+
+#[test]
+fn 字形の数が上限を超えたら打ち切る() {
+    let mut b = B::new();
+    for k in 0..=crate::limits::MAX_MATH_GLYPHS {
+        b.g("x", CMMI, 1000 + (k as i32 % 100) * 50, 1000, 100);
+    }
+    assert_eq!(b.assemble(false), Err(MathError::TooManyGlyphs));
+}
+
+#[test]
+fn 入れ子の深さが上限を超えたら打ち切る() {
+    let mut b = B::new();
+    // フォントサイズを 0.8 倍ずつ小さくしながら右上へずらし、上付きの中の上付きを 18 段重ねる。
+    let mut size = 1000;
+    let mut x = 1000;
+    let mut y = 3000;
+    for _ in 0..19 {
+        b.g("x", CMMI, x, y, size);
+        x += size / 2;
+        y -= size * 3 / 10;
+        size = size * 8 / 10;
+    }
+    assert_eq!(b.assemble(false), Err(MathError::TooDeep));
+}
+
+#[test]
+fn tex_が上限の長さを超えたら打ち切る() {
+    let mut b = B::new();
+    for k in 0..2000 {
+        b.g(
+            "\u{1F600}\u{1F600}\u{1F600}\u{1F600}\u{1F600}\u{1F600}\u{1F600}\u{1F600}",
+            CMR,
+            1000 + k * 3,
+            1000,
+            100,
+        );
+    }
+    assert_eq!(b.assemble(false), Err(MathError::TooLong));
+}
+
+// --- 数式の字形の見分け方（7 章「数式の字形の見分け方」） ---
+
+#[test]
+fn 関係の記号と数字を同じインライン数式に入れる() {
+    let mut b = B::new();
+    b.g("W", CMR, 800, 1000, 100);
+    b.g("e", CMR, 850, 1000, 100);
+    b.g("x", CMMI, 950, 1000, 100);
+    b.g("=", CMR, 1030, 1000, 100);
+    b.g("1", CMR, 1110, 1000, 100);
+    b.g("a", CMR, 1210, 1000, 100);
+    b.g("n", CMR, 1260, 1000, 100);
+    b.g("d", CMR, 1310, 1000, 100);
+    assert_eq!(b.inline_texts(), vec!["x=1".to_string()]);
+}
+
+#[test]
+fn 本文の斜体の_1_文字の英字と括弧を_f_x_として見分ける() {
+    let mut b = B::new();
+    b.g("a", CMR, 800, 1000, 100);
+    b.g("n", CMR, 850, 1000, 100);
+    b.g("d", CMR, 900, 1000, 100);
+    b.g("f", TIMES_ITALIC, 1000, 1000, 100);
+    b.g("(", CMR, 1045, 1000, 100);
+    b.g("x", TIMES_ITALIC, 1085, 1000, 100);
+    b.g(")", CMR, 1130, 1000, 100);
+    assert_eq!(b.inline_texts(), vec!["f(x)".to_string()]);
+}
+
+#[test]
+fn 語の右肩の脚注の番号は数式にしない() {
+    let mut b = B::new();
+    b.g("w", CMR, 800, 1000, 100);
+    b.g("o", CMR, 850, 1000, 100);
+    b.g("r", CMR, 900, 1000, 100);
+    b.g("d", CMR, 950, 1000, 100);
+    b.g(".", CMR, 1000, 1000, 100);
+    b.g("1", CMR, 1030, 964, 70);
+    b.g("T", CMR, 1120, 1000, 100);
+    b.g("h", CMR, 1170, 1000, 100);
+    assert!(b.inline_texts().is_empty());
+}
+
+#[test]
+fn 隣り合う字形のない本文の斜体の_1_文字は数式にしない() {
+    let mut b = B::new();
+    b.g("t", CMR, 800, 1000, 100);
+    b.g("h", CMR, 850, 1000, 100);
+    b.g("e", CMR, 900, 1000, 100);
+    b.g("x", TIMES_ITALIC, 1000, 1000, 100);
+    b.g("i", CMR, 1100, 1000, 100);
+    b.g("s", CMR, 1150, 1000, 100);
+    assert!(b.inline_texts().is_empty());
+}
+
+// --- 別行数式（7 章「別行数式とインライン数式」） ---
+
+#[test]
+fn 中央の数式の行から式の番号を外し_別行数式にする() {
+    let mut b = B::new();
+    for (k, c) in "Thetextbeforetheequationisherenow".chars().enumerate() {
+        b.g(&c.to_string(), CMR, 1340 + k as i32 * 100, 900, 100);
+    }
+    b.g("a", CMMI, 2900, 1100, 100);
+    b.g("=", CMR, 2980, 1100, 100);
+    b.g("b", CMMI, 3080, 1100, 100);
+    b.g("(", CMR, 4600, 1100, 100);
+    b.g("2", CMR, 4650, 1100, 100);
+    b.g(")", CMR, 4700, 1100, 100);
+    let mut first: Vec<usize> = (0..33).collect();
+    first.sort_by_key(|&i| b.input.glyphs[i].x);
+    let lines = vec![
+        crate::lines::make_line(&b.input, 0, first).expect("行"),
+        crate::lines::make_line(&b.input, 0, (33..39).collect()).expect("行"),
+    ];
+    let found = find_display_in_column(&b.input, &lines, d(1340), d(4750), d(100));
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].lines, vec![1]);
+    assert_eq!(found[0].span.number.as_deref(), Some(&b"2"[..]));
+    assert_eq!(found[0].span.glyphs, vec![33, 34, 35]);
+}
+
+#[test]
+fn 左に寄った数式の行は別行数式にしない() {
+    let mut b = B::new();
+    for (k, c) in "Thetextbeforetheequationisherenow".chars().enumerate() {
+        b.g(&c.to_string(), CMR, 1340 + k as i32 * 100, 900, 100);
+    }
+    b.g("a", CMMI, 1340, 1100, 100);
+    b.g("=", CMR, 1420, 1100, 100);
+    b.g("b", CMMI, 1520, 1100, 100);
+    let lines = vec![
+        crate::lines::make_line(&b.input, 0, (0..33).collect()).expect("行"),
+        crate::lines::make_line(&b.input, 0, (33..36).collect()).expect("行"),
+    ];
+    assert!(find_display_in_column(&b.input, &lines, d(1340), d(4640), d(100)).is_empty());
+}
+
+// --- 性質（14 章「安全性」、ADR-0006 の証明の候補 4） ---
+
+/// 子が自分より前の箱だけを指す、無作為な箱の木。
+fn arbitrary_tree() -> impl Strategy<Value = Tree> {
+    let node = (0u8..12, any::<u8>(), any::<u16>(), ".{0,6}", any::<u64>());
+    prop::collection::vec(node, 1..40).prop_map(|specs| {
+        let mut nodes: Vec<Node> = Vec::new();
+        for (k, (kind, byte, cmd, text, pick)) in specs.into_iter().enumerate() {
+            let child = |salt: u64| {
+                if k == 0 {
+                    0
+                } else {
+                    (pick.wrapping_add(salt) % k as u64) as usize
+                }
+            };
+            let cmd = cmd % (tex::COMMANDS.len() as u16 + 3);
+            let node = if k == 0 {
+                Node::Char(byte)
+            } else {
+                match kind {
+                    0 => Node::Char(byte),
+                    1 => Node::Cmd(cmd),
+                    2 => Node::Text(text.into_bytes()),
+                    3 => Node::Row(vec![child(1), child(2)]),
+                    4 => Node::Group(cmd, child(1)),
+                    5 => Node::Frac(child(1), child(2)),
+                    6 => Node::Root(child(1), child(2)),
+                    7 => Node::Scripts(child(1), Some(child(2)), Some(child(3))),
+                    8 => Node::LeftRight(tex::Delim::Brace, child(1), tex::Delim::Angle),
+                    9 => Node::Escaped(byte),
+                    10 => Node::Aligned(vec![child(1), child(2)]),
+                    _ => Node::AlignMark,
+                }
+            };
+            nodes.push(node);
+        }
+        Tree {
+            root: nodes.len() - 1,
+            nodes,
+        }
+    })
+}
+
+proptest! {
+    // ADR-0006 の証明の候補 4：書き出した TeX は、波括弧が釣り合い、コマンドが許可リストの中にある。
+    // 揃え（&）だけは aligned の外に出うるので、aligned の外の & を含む木は書き出しの後で検査に落ちうる。組み立ては & を aligned の行にだけ入れる。
+    #[test]
+    fn 書き出しに成功した_tex_は揃えを除いて検査を通る(tree in arbitrary_tree()) {
+        let has_mark = tree.nodes.iter().any(|n| matches!(n, Node::AlignMark));
+        if let Ok(tex) = tex::write_tex(&tree)
+            && !has_mark {
+                prop_assert!(check_tex(&tex), "{}", String::from_utf8_lossy(&tex));
+            }
+    }
+
+    #[test]
+    fn どんな文字列を包んでも_check_tex_を通る(s in ".{0,40}") {
+        let mut tex = b"\\text{".to_vec();
+        push_text_escaped(&mut tex, s.as_bytes());
+        tex.push(b'}');
+        prop_assert!(check_tex(&tex));
+    }
+
+    // 設計書 14 章「安全性」：どんな入力でも panic せず、組み立てた TeX は検査を通る。
+    #[test]
+    fn どんな入力でも数式の判定と組み立ては_panic_せず検査を通る(input in arbitrary_input()) {
+        let body = crate::lines::body_font_size(&input);
+        for page in 0..input.pages.len() {
+            let (lines, _) = crate::lines::build_page_lines(&input, page);
+            for dm in find_display(&input, &lines, body) {
+                if let Ok(tex) = assemble(&input, &dm.span, true, body) {
+                    prop_assert!(check_tex(&tex));
+                }
+            }
+            let group = LineGroup { page, lines };
+            for span in find_inline(&input, &group, body) {
+                if let Ok(tex) = assemble(&input, &span, false, body) {
+                    prop_assert!(check_tex(&tex));
+                }
+            }
+        }
+    }
+}
