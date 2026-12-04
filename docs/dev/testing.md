@@ -33,7 +33,7 @@ E2E の作法は [e2e.md](e2e.md) に分ける。
 | 単体（TypeScript） | `extension/test/<対象>.test.ts`。DOM が要るファイルは先頭に `// @vitest-environment jsdom` を書く |
 | 結合（TypeScript と WASM） | `extension/test/integration/<対象>.test.ts`。WASM の読み込みは `extension/test/integration/wasm.ts` を使う |
 | E2E | `e2e/<画面>.spec.ts`。共通の準備は `e2e/fixtures.ts`、流れの一覧は `e2e/README.md` |
-| 速さ | `bench/<対象>.bench.ts`（`e2e/fixtures.ts` を使う） |
+| 速さ | `bench/<対象>.bench.ts`（`e2e/fixtures.ts` を使う）。bench の引数の検査の単体テストは `bench/options.test.ts`（Vitest） |
 
 ## 変更の種類ごとに足すテスト
 

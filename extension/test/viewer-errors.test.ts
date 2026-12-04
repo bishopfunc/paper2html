@@ -1,7 +1,7 @@
 // エラーの状態の文言（設計書 13 章）。利用者に出す文言は文字列で確かめる（docs/dev/testing.md「期待値」）。
 
 import { describe, expect, it } from 'vitest';
-import { errorMessage } from '../src/viewer/errors.ts';
+import { errorMessage, regionFailureMessage } from '../src/viewer/errors.ts';
 
 describe('errorMessage', () => {
   it('上限を超えた項目と値を括弧の中に出す', () => {
@@ -22,5 +22,21 @@ describe('errorMessage', () => {
 
   it('PDF のバイト数の上限を MB で出す', () => {
     expect(errorMessage({ kind: 'too-large' })).toBe('PDF が大きすぎて変換できません（上限は 100 MB）。');
+  });
+});
+
+describe('regionFailureMessage', () => {
+  it('図、画像にする表、画像にする数式で、描けなかったものの名前を出す', () => {
+    expect(regionFailureMessage('figure')).toBe('図を描けませんでした。');
+    expect(regionFailureMessage('table')).toBe('表を描けませんでした。');
+    expect(regionFailureMessage('math')).toBe('数式を描けませんでした。');
+  });
+});
+
+describe('errorMessage（コピーを禁じた PDF）', () => {
+  it('作成者がコピーを禁じていることと、元の PDF で読むことを出す', () => {
+    expect(errorMessage({ kind: 'copy-protected' })).toBe(
+      'この PDF は作成者がコピーを禁じているので、変換できません。元の PDF で読んでください。',
+    );
   });
 });
