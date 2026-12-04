@@ -1,10 +1,65 @@
 //! 見出しと節の番号、題名、著者、概要、節の ID（設計書 7 章「目次と見出し」）。
 //!
 //! 担当：コアの文字の流れ。
-//! 今は仮の実装で、見出しも題名も見つけない。[`assign_ids`] は本実装である。
 
-use crate::types::{DraftBlock, FrontMatter, HeadingInfo, Id, IdKind, Input};
-use std::collections::BTreeSet;
+use crate::lines;
+use crate::paragraph;
+use crate::thresholds;
+use crate::types::{Coord, DraftBlock, FrontMatter, HeadingInfo, Id, IdKind, Input, LineGroup};
+use std::collections::{BTreeMap, BTreeSet};
+
+/// 番号のない見出しの名前の一覧（大文字小文字を区別せずに比べる）と、ID に使う名前（設計書 7 章「見出しの候補」）。
+const NAMES: &[(&str, &str)] = &[
+    ("abstract", "abstract"),
+    ("acknowledgments", "acknowledgments"),
+    ("acknowledgements", "acknowledgments"),
+    ("acknowledgment", "acknowledgments"),
+    ("acknowledgement", "acknowledgments"),
+    ("references", "references"),
+    ("bibliography", "bibliography"),
+    ("参考文献", "references"),
+    ("appendix", "appendix"),
+];
+
+/// 番号の種類。番号が飛んで戻るかは、同じ種類の番号どうしで比べる。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum NumberKind {
+    /// `3`、`3.2`、`3.2.1`。
+    Arabic,
+    /// `IV.`。
+    Roman,
+    /// 参考文献の後ろの `A`、`A.1`。
+    Appendix,
+}
+
+/// 見出しの番号を読んだ結果。
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Number {
+    kind: NumberKind,
+    /// 比べるための値の列（`3.2` は `[3, 2]`、`IV` は `[4]`、`A.1` は `[1, 1]`）。
+    key: Vec<u32>,
+    /// 見出しの深さ（1〜3）。
+    depth: u8,
+    /// 番号の文字列（末尾の `.` を除いたもの）。
+    text: Vec<u8>,
+    /// 番号を除いた見出しの文字列。
+    rest: Vec<u8>,
+}
+
+/// ブロックの書式（フォントサイズの最頻値と、太字の字形が半分を超えるか）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct Style {
+    size: Coord,
+    bold: bool,
+}
+
+/// 見出しの候補（深さを決める前）。
+struct Candidate {
+    style: Style,
+    number: Option<Number>,
+    text: Vec<u8>,
+    name: Option<&'static str>,
+}
 
 /// ブロックのうち、見出しになるものを決める。
 ///
@@ -12,9 +67,398 @@ use std::collections::BTreeSet;
 /// - 出力：`blocks` と同じ長さの列。見出しになる [`DraftBlock::Lines`] の位置に [`HeadingInfo`] を入れ、
 ///   ほかは `None` にする。見出しの深さは 1〜3。`HeadingInfo::text` には番号を除いた見出しの文字列を入れる。
 ///
-/// 設計書 7 章「見出しの候補」「見出しの深さ」で実装する（今は仮の実装）。
-pub fn detect(_input: &Input, blocks: &[DraftBlock], _body_size: i32) -> Vec<Option<HeadingInfo>> {
-    vec![None; blocks.len()]
+/// 設計書 7 章「見出しの候補」「見出しの深さ」の規則で決める。
+///
+/// 題名のブロックと、題名から最初の番号か名前の見出しまでの 1 ページ目のブロック（著者）は、見出しの候補にしない。
+/// 題名が `100 Years of …` のように番号の形で始まると、後ろの `1 Introduction` が番号の飛んで戻る見出しとして除かれ、
+/// 題名と著者の書式が番号のない見出しの深さの順位を押し下げるため。
+pub fn detect(input: &Input, blocks: &[DraftBlock], body_size: i32) -> Vec<Option<HeadingInfo>> {
+    let title = title_blocks(input, blocks, body_size);
+    let mut cands: Vec<Option<Candidate>> = Vec::with_capacity(blocks.len());
+    let mut after_refs = false;
+    let mut last: BTreeMap<NumberKind, Vec<u32>> = BTreeMap::new();
+    for (i, block) in blocks.iter().enumerate() {
+        let next_is_lines = matches!(blocks.get(i + 1), Some(DraftBlock::Lines(_)));
+        let cand = match block {
+            DraftBlock::Lines(g) if next_is_lines && !title.contains(&i) => {
+                candidate(input, g, body_size, after_refs)
+            }
+            _ => None,
+        };
+        let cand = cand.filter(|c| match &c.number {
+            // 番号が直前の同じ種類の見出しの番号から飛んで戻るもの（`3`、`4` のあとの `2`）は除く。
+            Some(n) => last.get(&n.kind).is_none_or(|prev| n.key > *prev),
+            None => true,
+        });
+        if let Some(c) = &cand {
+            if let Some(n) = &c.number {
+                last.insert(n.kind, n.key.clone());
+            }
+            if matches!(c.name, Some("references" | "bibliography")) {
+                after_refs = true;
+            }
+        }
+        cands.push(cand);
+    }
+    if let Some(&t) = title.last() {
+        let stop = (t + 1..blocks.len()).find(|&i| {
+            on_first_page(blocks, i)
+                && cands
+                    .get(i)
+                    .and_then(Option::as_ref)
+                    .is_some_and(|c| c.number.is_some() || c.name.is_some())
+        });
+        if let Some(stop) = stop {
+            for c in cands.get_mut(t + 1..stop).into_iter().flatten() {
+                *c = None;
+            }
+        }
+    }
+    assign_levels(cands)
+}
+
+/// ブロックの最初の行が 1 ページ目にあるか。段落の候補でなければ `false`。
+fn on_first_page(blocks: &[DraftBlock], i: usize) -> bool {
+    match blocks.get(i) {
+        Some(DraftBlock::Lines(g)) => g.lines.first().is_some_and(|l| l.page == 0),
+        _ => false,
+    }
+}
+
+/// 題名のブロック（設計書 7 章「題名、著者、概要」）。
+///
+/// 1 ページ目の上半分で、フォントサイズ（行の最頻値）が最も大きく、本文より 1 pt 以上大きい行のブロックと、
+/// それに続く同じフォントサイズのブロック。
+fn title_blocks(input: &Input, blocks: &[DraftBlock], body_size: i32) -> Vec<usize> {
+    let half = input.pages.first().map_or(0, |p| p.height / 2);
+    let upper_size = |i: usize| -> Option<Coord> {
+        let DraftBlock::Lines(g) = blocks.get(i)? else {
+            return None;
+        };
+        let mut best: Option<Coord> = None;
+        for l in &g.lines {
+            if l.page == 0 && lines::center(&l.bbox).1 < half {
+                let s = lines::size_mode(input, l);
+                best = Some(best.map_or(s, |b: Coord| b.max(s)));
+            }
+        }
+        best
+    };
+    let mut max: Option<(usize, Coord)> = None;
+    for i in 0..blocks.len() {
+        if let Some(s) = upper_size(i)
+            && max.is_none_or(|(_, m)| s > m)
+        {
+            max = Some((i, s));
+        }
+    }
+    let mut out = Vec::new();
+    if let Some((first, size)) = max
+        && i64::from(size) - i64::from(body_size) >= i64::from(thresholds::HEADING_SIZE_DIFF)
+    {
+        out.push(first);
+        let mut i = first + 1;
+        while upper_size(i) == Some(size) && block_size(input, blocks, i) == Some(size) {
+            out.push(i);
+            i += 1;
+        }
+    }
+    out
+}
+
+/// 1 つのブロックが見出しの候補かを決める（設計書 7 章「見出しの候補」）。
+fn candidate(
+    input: &Input,
+    group: &LineGroup,
+    body_size: i32,
+    after_refs: bool,
+) -> Option<Candidate> {
+    if group.lines.is_empty() || group.lines.len() > 2 {
+        return None;
+    }
+    let raw = paragraph::group_text(input, group);
+    let text = core::str::from_utf8(&raw).ok()?.trim();
+    if text.is_empty() || text.ends_with(['.', '?', '!', ':']) {
+        return None;
+    }
+    let style = block_style(input, group);
+    let name = name_of(text);
+    if name.is_some() {
+        return Some(Candidate {
+            style,
+            number: None,
+            text: text.as_bytes().to_vec(),
+            name,
+        });
+    }
+    if let Some(number) = parse_number(text, after_refs) {
+        // 本文と同じフォントサイズで太字でなく、行頭が番号の形に合うだけの行（番号つきの箇条書き、脚注）は除く。
+        // 本文より小さい脚注も除くため、本文より大きいか太字のものだけを候補にする。
+        if style.size > body_size || style.bold {
+            let rest = number.rest.clone();
+            return Some(Candidate {
+                style,
+                number: Some(number),
+                text: rest,
+                name: None,
+            });
+        }
+        return None;
+    }
+    // 番号のある見出しの番号だけが太字の形（`3.` に続く太字でない見出し）を除かないよう、番号を読んだあとで確かめる。
+    if run_in_bold(input, group) {
+        return None;
+    }
+    let larger =
+        i64::from(style.size) - i64::from(body_size) >= i64::from(thresholds::HEADING_SIZE_DIFF);
+    if larger || style.bold {
+        return Some(Candidate {
+            style,
+            number: None,
+            text: text.as_bytes().to_vec(),
+            name: None,
+        });
+    }
+    None
+}
+
+/// ブロックの書式。
+fn block_style(input: &Input, group: &LineGroup) -> Style {
+    let mut sizes: BTreeMap<Coord, usize> = BTreeMap::new();
+    let mut bold = 0usize;
+    let mut total = 0usize;
+    for line in &group.lines {
+        for &gi in &line.glyphs {
+            let Some(g) = input.glyphs.get(gi) else {
+                continue;
+            };
+            *sizes.entry(g.size).or_insert(0) += 1;
+            total += 1;
+            if input.glyph_font(gi).is_some_and(|f| f.bold()) {
+                bold += 1;
+            }
+        }
+    }
+    let mut size = 0;
+    let mut best = 0;
+    for (&s, &n) in &sizes {
+        if n > best {
+            size = s;
+            best = n;
+        }
+    }
+    Style {
+        size,
+        bold: bold * 2 > total,
+    }
+}
+
+/// 段落の先頭が太字の句で始まり `.` で終わり、そのあとに太字でない字形が続くか（LaTeX の `\paragraph`）。
+/// そういうブロックは見出しにせず、段落の中の太字にする（設計書 7 章「見出しの深さ」）。
+fn run_in_bold(input: &Input, group: &LineGroup) -> bool {
+    let mut prefix = Vec::new();
+    let mut saw_plain = false;
+    for line in &group.lines {
+        for &gi in &line.glyphs {
+            let bold = input.glyph_font(gi).is_some_and(|f| f.bold());
+            if bold && !saw_plain {
+                prefix.extend_from_slice(input.glyph_text(gi));
+            } else if !bold {
+                saw_plain = true;
+            }
+        }
+    }
+    saw_plain && !prefix.is_empty() && prefix.ends_with(b".")
+}
+
+/// 名前の一覧に当たれば、ID に使う名前を返す。
+fn name_of(text: &str) -> Option<&'static str> {
+    let lower = text.to_lowercase();
+    NAMES.iter().find(|(n, _)| *n == lower).map(|(_, id)| *id)
+}
+
+/// 行頭の番号を読む（設計書 7 章「見出しの候補」の表）。
+///
+/// 参考文献の後ろでは、付録の `I.` をローマ数字の 1 と読まないよう、付録の形を先に試す
+/// （`IV.` のような 2 文字以上のローマ数字は付録の形に合わないので、ローマ数字のまま読む）。
+fn parse_number(text: &str, after_refs: bool) -> Option<Number> {
+    parse_arabic(text).or_else(|| {
+        if after_refs {
+            parse_appendix(text).or_else(|| parse_roman(text))
+        } else {
+            parse_roman(text)
+        }
+    })
+}
+
+/// 番号の後ろの空白と見出しの文字列。空白がないか、文字列が空なら `None`。
+fn after_number(rest: &str) -> Option<Vec<u8>> {
+    let trimmed = rest.trim_start();
+    if trimmed.len() == rest.len() || trimmed.is_empty() {
+        return None;
+    }
+    Some(trimmed.as_bytes().to_vec())
+}
+
+/// 先頭の ASCII の数字の続き。
+fn leading_digits(s: &str) -> &str {
+    let n = s.bytes().take_while(u8::is_ascii_digit).count();
+    s.get(..n).unwrap_or("")
+}
+
+/// `^\d+(\.\d+){0,2}\.?\s`。
+fn parse_arabic(text: &str) -> Option<Number> {
+    let mut key = Vec::new();
+    let mut pos = 0usize;
+    loop {
+        let rest = text.get(pos..)?;
+        let digits = leading_digits(rest);
+        if digits.is_empty() {
+            return None;
+        }
+        key.push(digits.parse::<u32>().ok()?);
+        pos += digits.len();
+        let after = text.get(pos..)?;
+        let more = after.starts_with('.')
+            && after
+                .get(1..)
+                .is_some_and(|s| s.bytes().next().is_some_and(|b| b.is_ascii_digit()));
+        if !more {
+            break;
+        }
+        pos += 1;
+    }
+    if key.len() > 3 {
+        return None;
+    }
+    let number = text.get(..pos)?.as_bytes().to_vec();
+    let mut rest = text.get(pos..)?;
+    if let Some(r) = rest.strip_prefix('.') {
+        rest = r;
+    }
+    let depth = u8::try_from(key.len()).ok()?;
+    Some(Number {
+        kind: NumberKind::Arabic,
+        key,
+        depth,
+        text: number,
+        rest: after_number(rest)?,
+    })
+}
+
+/// `^[IVX]+\.\s`。
+fn parse_roman(text: &str) -> Option<Number> {
+    let n = text
+        .bytes()
+        .take_while(|b| matches!(b, b'I' | b'V' | b'X'))
+        .count();
+    if n == 0 {
+        return None;
+    }
+    let numeral = text.get(..n)?;
+    let rest = text.get(n..)?.strip_prefix('.')?;
+    let value = roman_value(numeral)?;
+    Some(Number {
+        kind: NumberKind::Roman,
+        key: vec![value],
+        depth: 1,
+        text: numeral.as_bytes().to_vec(),
+        rest: after_number(rest)?,
+    })
+}
+
+/// ローマ数字（I、V、X だけ）の値。0 になるものは `None`。
+fn roman_value(s: &str) -> Option<u32> {
+    let values: Vec<u32> = s
+        .bytes()
+        .map(|b| match b {
+            b'I' => 1,
+            b'V' => 5,
+            _ => 10,
+        })
+        .collect();
+    let mut total: i64 = 0;
+    for (k, &v) in values.iter().enumerate() {
+        let next = values.get(k + 1).copied().unwrap_or(0);
+        if v < next {
+            total -= i64::from(v);
+        } else {
+            total += i64::from(v);
+        }
+    }
+    u32::try_from(total).ok().filter(|&v| v > 0)
+}
+
+/// 参考文献の後ろの `^[A-Z](\.\d+)?\.?\s`。
+fn parse_appendix(text: &str) -> Option<Number> {
+    let letter = text.bytes().next().filter(u8::is_ascii_uppercase)?;
+    let mut pos = 1usize;
+    let mut key = vec![u32::from(letter - b'A') + 1];
+    let after = text.get(pos..)?;
+    if let Some(r) = after.strip_prefix('.') {
+        let digits = leading_digits(r);
+        if !digits.is_empty() {
+            key.push(digits.parse::<u32>().ok()?);
+            pos += 1 + digits.len();
+        }
+    }
+    let number = text.get(..pos)?.as_bytes().to_vec();
+    let mut rest = text.get(pos..)?;
+    if let Some(r) = rest.strip_prefix('.') {
+        rest = r;
+    }
+    let depth = u8::try_from(key.len()).ok()?;
+    Some(Number {
+        kind: NumberKind::Appendix,
+        key,
+        depth,
+        text: number,
+        rest: after_number(rest)?,
+    })
+}
+
+/// 候補に深さを付ける（設計書 7 章「見出しの深さ」）。
+///
+/// 番号のある見出しは番号の深さにする。番号のない見出しは、番号のある見出しと同じ書式ならその深さにし、
+/// なければ候補の書式をフォントサイズの大きい順（同じなら太字を先）に並べた順位で深さを決める（3 で頭打ち）。
+fn assign_levels(cands: Vec<Option<Candidate>>) -> Vec<Option<HeadingInfo>> {
+    let mut by_style: BTreeMap<Style, u8> = BTreeMap::new();
+    let mut styles: BTreeSet<(core::cmp::Reverse<Coord>, core::cmp::Reverse<bool>)> =
+        BTreeSet::new();
+    for c in cands.iter().flatten() {
+        styles.insert((
+            core::cmp::Reverse(c.style.size),
+            core::cmp::Reverse(c.style.bold),
+        ));
+        if let Some(n) = &c.number {
+            by_style.entry(c.style).or_insert(n.depth);
+        }
+    }
+    let rank = |s: Style| -> u8 {
+        let key = (core::cmp::Reverse(s.size), core::cmp::Reverse(s.bold));
+        let r = styles.iter().take_while(|&&k| k != key).count();
+        u8::try_from(r + 1).unwrap_or(3).min(3)
+    };
+    cands
+        .into_iter()
+        .map(|c| {
+            c.map(|c| {
+                let level = match &c.number {
+                    Some(n) => n.depth.clamp(1, 3),
+                    None => by_style
+                        .get(&c.style)
+                        .copied()
+                        .unwrap_or_else(|| rank(c.style)),
+                };
+                HeadingInfo {
+                    level,
+                    number: c.number.map(|n| n.text),
+                    text: c.text,
+                    name: c.name.map(|n| n.as_bytes().to_vec()),
+                }
+            })
+        })
+        .collect()
 }
 
 /// 題名、著者、概要のブロックを決める。
@@ -22,14 +466,108 @@ pub fn detect(_input: &Input, blocks: &[DraftBlock], _body_size: i32) -> Vec<Opt
 /// - 入力：検査済みの `input`、`blocks`、[`detect`] の出力 `headings`、本文のフォントサイズ。
 /// - 出力：`blocks` の中の位置。ここに入れたブロックは、本文の節にも見出しにも出さない（[`FrontMatter`]）。
 ///
-/// 設計書 7 章「題名、著者、概要」で実装する（今は仮の実装）。
+/// 設計書 7 章「題名、著者、概要」の規則で決める。
+/// 題名は、1 ページ目の上半分で、フォントサイズ（行の最頻値）が最も大きく、本文より 1 pt 以上大きい行のブロックと、
+/// それに続く同じフォントサイズのブロックにする。
 pub fn front_matter(
-    _input: &Input,
-    _blocks: &[DraftBlock],
-    _headings: &[Option<HeadingInfo>],
-    _body_size: i32,
+    input: &Input,
+    blocks: &[DraftBlock],
+    headings: &[Option<HeadingInfo>],
+    body_size: i32,
 ) -> FrontMatter {
-    FrontMatter::default()
+    let fm_title = title_blocks(input, blocks, body_size);
+    let mut fm = FrontMatter {
+        title: fm_title,
+        ..FrontMatter::default()
+    };
+    let half = input.pages.first().map_or(0, |p| p.height / 2);
+    let on_first_page = |i: usize| on_first_page(blocks, i);
+    let after_title = fm.title.last().map_or(0, |&t| t + 1);
+    let is_heading = |i: usize| headings.get(i).is_some_and(Option::is_some);
+    let heading_name = |i: usize| {
+        headings
+            .get(i)
+            .and_then(Option::as_ref)
+            .and_then(|h| h.name.as_deref())
+    };
+    // 概要。
+    let abstract_heading =
+        (after_title..blocks.len()).find(|&i| heading_name(i) == Some(b"abstract"));
+    if let Some(h) = abstract_heading {
+        fm.abstract_heading = Some(h);
+        let first_size = block_size(input, blocks, h + 1);
+        let mut i = h + 1;
+        while matches!(blocks.get(i), Some(DraftBlock::Lines(_)))
+            && !is_heading(i)
+            && block_size(input, blocks, i) == first_size
+        {
+            fm.abstract_blocks.push(i);
+            i += 1;
+        }
+    } else {
+        let first_numbered = (after_title..blocks.len()).find(|&i| {
+            headings
+                .get(i)
+                .and_then(Option::as_ref)
+                .is_some_and(|h| h.number.is_some())
+        });
+        if let Some(f) = first_numbered
+            && let Some(p) = f.checked_sub(1)
+            && p >= after_title
+            && !fm.title.is_empty()
+            && !is_heading(p)
+            && on_first_page(p)
+            && matches!(blocks.get(p), Some(DraftBlock::Lines(_)))
+        {
+            fm.abstract_blocks.push(p);
+        }
+    }
+    // 著者：題名と、概要か最初の見出しとの間にあるブロック。
+    if !fm.title.is_empty() {
+        let numbered_or_named = |i: usize| {
+            headings
+                .get(i)
+                .and_then(Option::as_ref)
+                .is_some_and(|h| h.number.is_some() || h.name.is_some())
+        };
+        let stop = fm
+            .abstract_heading
+            .into_iter()
+            .chain(fm.abstract_blocks.first().copied())
+            .chain((after_title..blocks.len()).find(|&i| numbered_or_named(i)))
+            .min()
+            .filter(|&s| on_first_page(s))
+            .or_else(|| (after_title..blocks.len()).find(|&i| is_heading(i) && on_first_page(i)));
+        for i in after_title..blocks.len() {
+            if stop.is_some_and(|s| i >= s) {
+                break;
+            }
+            // 題名と著者の間にはさまる図、表、別行数式は飛ばして続ける。
+            let Some(DraftBlock::Lines(g)) = blocks.get(i) else {
+                continue;
+            };
+            let Some(first) = g.lines.first() else {
+                continue;
+            };
+            if first.page != 0 {
+                break;
+            }
+            // 止める位置が 1 ページ目にないときは、ページの上半分のブロックだけを著者にする。
+            if stop.is_none() && lines::center(&first.bbox).1 >= half {
+                break;
+            }
+            fm.authors.push(i);
+        }
+    }
+    fm
+}
+
+/// ブロックのフォントサイズの最頻値。段落の候補でなければ `None`。
+fn block_size(input: &Input, blocks: &[DraftBlock], i: usize) -> Option<Coord> {
+    match blocks.get(i)? {
+        DraftBlock::Lines(g) => Some(block_style(input, g).size),
+        _ => None,
+    }
 }
 
 /// 見出しの列に、節の ID を出てきた順に付ける（設計書 7 章「節の ID と目次」）。
@@ -70,64 +608,4 @@ pub fn assign_ids(headings: &[&HeadingInfo]) -> Vec<Id> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn info(number: Option<&str>, name: Option<&str>) -> HeadingInfo {
-        HeadingInfo {
-            level: 1,
-            number: number.map(|n| n.as_bytes().to_vec()),
-            text: b"x".to_vec(),
-            name: name.map(|n| n.as_bytes().to_vec()),
-        }
-    }
-
-    fn ids(list: &[HeadingInfo]) -> Vec<String> {
-        let refs: Vec<&HeadingInfo> = list.iter().collect();
-        assign_ids(&refs)
-            .iter()
-            .map(|id| String::from_utf8(id.as_bytes().to_vec()).expect("UTF-8"))
-            .collect()
-    }
-
-    #[test]
-    fn 番号のある見出しの_id_は番号を小文字にして点をハイフンにする() {
-        assert_eq!(
-            ids(&[info(Some("3.2"), None), info(Some("A.1"), None)]),
-            vec!["sec-3-2", "sec-a-1"]
-        );
-    }
-
-    #[test]
-    fn 名前の一覧の見出しの_id_は名前から作る() {
-        assert_eq!(
-            ids(&[info(None, Some("references"))]),
-            vec!["sec-references"]
-        );
-    }
-
-    #[test]
-    fn 番号も名前もない見出しの_id_はそういう見出しの出てきた順の番号にする() {
-        assert_eq!(
-            ids(&[info(None, None), info(Some("1"), None), info(None, None)]),
-            vec!["sec-u-1", "sec-1", "sec-u-2"]
-        );
-    }
-
-    #[test]
-    fn 作れない番号の見出しは番号のない見出しとして数える() {
-        assert_eq!(ids(&[info(Some("1-2"), None)]), vec!["sec-u-1"]);
-    }
-
-    #[test]
-    fn 同じ_id_が先に出ていれば後のものに続く番号を付ける() {
-        assert_eq!(
-            ids(&[
-                info(Some("1"), None),
-                info(Some("1"), None),
-                info(Some("1"), None)
-            ]),
-            vec!["sec-1", "sec-1--2", "sec-1--3"]
-        );
-    }
-}
+mod tests;

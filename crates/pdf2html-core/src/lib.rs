@@ -53,6 +53,8 @@ pub mod types;
 pub mod validate;
 
 #[cfg(test)]
+pub(crate) mod test_flow;
+#[cfg(test)]
 pub(crate) mod test_support;
 
 pub use output::ConvertOutput;
@@ -169,7 +171,9 @@ pub fn convert(input: &Input) -> Result<ConvertOutput, ConvertError> {
     let mut pages = Vec::with_capacity(input.pages.len());
     for page in 0..input.pages.len() {
         let (page_lines, outside) = lines::build_page_lines(input, page);
-        pages.push(layout::layout_page(input, page, page_lines, outside));
+        pages.push(layout::layout_page(
+            input, page, page_lines, outside, body_size,
+        ));
     }
     let mut order = order::reading_order(input, pages);
 
@@ -181,9 +185,12 @@ pub fn convert(input: &Input) -> Result<ConvertOutput, ConvertError> {
     let (removed_figures, removed_tables) =
         removed.split_at(figure_regions.len().min(removed.len()));
 
+    // 行末のハイフンを残すかを決めるため、図と表の字形を外したあとの本文から、行の途中のハイフンを含む語を集める。
+    let words = paragraph::hyphenated_words(input, &order);
     let mut b = Builder {
         input,
         body_size,
+        words,
         doc: Document {
             title: Vec::new(),
             authors: Vec::new(),
@@ -235,7 +242,7 @@ pub fn convert(input: &Input) -> Result<ConvertOutput, ConvertError> {
 
     // 題名、著者、概要に選んだブロックは、見出しにも本文の節にも出さない（FrontMatter の約束）。
     let in_front = |i: usize| {
-        front.title == Some(i)
+        front.title.contains(&i)
             || front.abstract_heading == Some(i)
             || front.authors.contains(&i)
             || front.abstract_blocks.contains(&i)
@@ -256,11 +263,14 @@ pub fn convert(input: &Input) -> Result<ConvertOutput, ConvertError> {
         blocks: Vec::new(),
     };
     for (i, draft) in drafts.iter().enumerate() {
-        if front.title == Some(i) || front.authors.contains(&i) {
+        if front.title.contains(&i) || front.authors.contains(&i) {
             if let DraftBlock::Lines(g) = draft {
                 let text = paragraph::group_text(input, g);
-                if front.title == Some(i) {
-                    b.doc.title = text;
+                if front.title.contains(&i) {
+                    if !b.doc.title.is_empty() {
+                        b.doc.title.push(b' ');
+                    }
+                    b.doc.title.extend_from_slice(&text);
                 } else {
                     if !b.doc.authors.is_empty() {
                         b.doc.authors.extend_from_slice(b", ");
@@ -338,6 +348,8 @@ pub fn convert(input: &Input) -> Result<ConvertOutput, ConvertError> {
 struct Builder<'a> {
     input: &'a Input,
     body_size: i32,
+    /// 行の途中にハイフンを含んで現れた語（[`paragraph::hyphenated_words`]）。
+    words: paragraph::HyphenWords,
     doc: Document,
 }
 
@@ -353,7 +365,7 @@ impl Builder<'_> {
             .iter()
             .filter_map(|&k| self.doc.math.get(k).map(|m| (k, &m.span)))
             .collect();
-        paragraph::inlines(self.input, group, &refs)
+        paragraph::inlines(self.input, group, &refs, &self.words)
     }
 
     /// 数式を組み立てて `doc.math` に足し、その位置を返す。組み立てに失敗した数式の字形は除いた字形に数える。
@@ -483,7 +495,7 @@ mod tests {
     use proptest::prelude::*;
 
     #[test]
-    fn 仮の実装ではページごとに字形を並べた段落を出す() {
+    fn 見出しも題名もない_1_行の文書は段落_1_つの節にする() {
         let mut input = one_page_input();
         push_glyph(&mut input, "b", 6 * PT, 100 * PT);
         input.pages[0].glyphs.len = input.glyphs.len();
@@ -518,6 +530,12 @@ mod tests {
         // 設計書 14 章「安全性」：どんな入力でも panic しない。
         #[test]
         fn どんな入力でも_panic_しない(input in arbitrary_input()) {
+            let _ = convert(&input);
+        }
+
+        // 設計書 14 章「安全性」：Rule、PathBox、画像を含むどんな入力でも panic しない。
+        #[test]
+        fn rule_と_pathbox_と画像を含むどんな入力でも_panic_しない(input in crate::test_flow::arbitrary_input_with_rects()) {
             let _ = convert(&input);
         }
     }

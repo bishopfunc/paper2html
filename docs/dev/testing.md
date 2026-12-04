@@ -99,6 +99,8 @@ E2E の作法は [e2e.md](e2e.md) に分ける。
 - テスト用の PDF：`fixtures/tex/` の LaTeX のソースから `npm run fixtures` で `fixtures/pdf/` に生成し、ソースと PDF の両方をコミットする。
   数式は、CM のフォントで組むものと、本文の Times の斜体で変数を組むもの（`mathptmx`）の両方を用意する。
   Phase 0 の実測（2026-12-04）で、組み方によって数式のフォントと ToUnicode が違うと分かったため（設計書 15 章 U3）。
+- コアの単体テストの入力：fixtures の PDF から抽出 Worker と同じ処理で作った受け渡しの型を、`fixtures/extracted/` に JSON で置く。
+  作り方と、作り直す時機は [fixtures/README.md](../../fixtures/README.md) に書く。
 - 第三者の論文の PDF：著作物なのでコミットしない。
   手で確かめるときだけ手元に置く（下の「実在の論文で確かめる」）。
 - 細工したデータ：コミットせず、テストの中で作る。

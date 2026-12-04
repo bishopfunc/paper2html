@@ -11,9 +11,9 @@ export type Feature = 'headings' | 'readingOrder' | 'math' | 'figures' | 'tables
 
 export const PENDING: Readonly<Record<Feature, string | false>> = {
   /** 題名、著者、見出し、目次（設計書 7 章「目次と見出し」）。 */
-  headings: 'コアの見出しと題名の判定（crates/pdf2html-core/src/headings.rs）が仮の実装',
+  headings: false,
   /** 2 段組みの読み順と段落（設計書 7 章「段組みと読み順の復元」）。 */
-  readingOrder: 'コアの段組みと読み順と段落（layout.rs、order.rs、paragraph.rs）が仮の実装',
+  readingOrder: false,
   /** 数式の KaTeX での描画と「TeX をコピー」（設計書 7 章「数式の TeX 化」）。 */
   math: 'コアの数式の判定と TeX の組み立て（math.rs）が仮の実装',
   /** 図の範囲とキャプション（設計書 7 章「図と画像の最適化」）。 */
