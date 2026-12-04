@@ -1,0 +1,23 @@
+# コアを wasm-bindgen で包む薄い層。受け渡しの型からコアの型への詰め替えだけを置く（ADR-0002、設計書 4 章）。
+[package]
+name = "pdf2html-wasm"
+description = "pdf2html のコアを WebAssembly として viewer から呼ぶための層"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+pdf2html-core = { path = "../pdf2html-core" }
+wasm-bindgen = "=0.2.130"
+js-sys = "0.3.107"
+
+[package.metadata.wasm-pack.profile.release]
+# wasm-opt は wasm-pack が別に取得する。取得の失敗でビルドが止まらないよう、今は使わない。
+wasm-opt = false
+
+[lints]
+workspace = true

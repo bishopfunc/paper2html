@@ -1,0 +1,33 @@
+{
+  "name": "pdf2html",
+  "version": "0.1.0",
+  "private": true,
+  "description": "PDF だけで公開された論文を、arXiv の HTML 版のような HTML に変換する Chrome 拡張",
+  "type": "module",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "setup": "rustup toolchain install && node scripts/install-tools.ts && node scripts/check-toolchain.ts && npm ci && playwright install chromium",
+    "check": "node scripts/check-toolchain.ts && cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace && npm run build:wasm && tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.worker.json && vitest run",
+    "build:wasm": ".tools/bin/wasm-pack build crates/pdf2html-wasm --target web --release --no-pack --out-dir ../../extension/pkg --out-name pdf2html_wasm",
+    "build": "node scripts/check-toolchain.ts && npm run build:wasm && vite build",
+    "e2e": "npm run build && playwright test",
+    "bench": "npm run build && playwright test -c bench/playwright.config.ts",
+    "fixtures": "node scripts/fixtures.ts",
+    "package": "node scripts/package.ts"
+  },
+  "dependencies": {
+    "katex": "0.19.1",
+    "pdfjs-dist": "6.5.438"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.65.2",
+    "@types/chrome": "0.3.9",
+    "@types/node": "22.20.7",
+    "jsdom": "31.0.1",
+    "typescript": "7.0.2",
+    "vite": "8.4.1",
+    "vitest": "5.1.2"
+  }
+}

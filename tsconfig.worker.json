@@ -1,0 +1,12 @@
+// 抽出 Worker（Dedicated Worker）の型検査。DOM の型を入れず、Worker の型で検査する（設計書 3 章）。
+// pdfjs-dist の型定義は DOM の型（HTMLCanvasElement など）を参照するので、Worker の型では読めない。
+// そこで、ここだけ skipLibCheck を true にする。pdfjs-dist の型定義そのものは tsconfig.json が DOM の型で検査する。
+{
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "lib": ["ES2023", "WebWorker"],
+    "types": ["vite/client"],
+    "skipLibCheck": true
+  },
+  "include": ["extension/src/extract/**/*.ts", "extension/src/shared/**/*.ts"]
+}

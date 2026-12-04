@@ -8,8 +8,12 @@ PDF だけで公開されている論文を、arXiv の HTML 版のような HTM
 
 ## ビルドと読み込み
 
+前提として、rustup、Node 22.18 以上、npm が要る。
+Rust の版は `rust-toolchain.toml` で固定しており、rustup が読む。
+Homebrew の `rustc` が rustup の代理（`~/.cargo/bin`）より先に PATH で見つかるとビルドが止まるので、シェルの設定で PATH の先頭に `$HOME/.cargo/bin` を置く。
+
 ```sh
-npm run setup    # 依存を入れる
+npm run setup    # 依存を入れる（wasm-pack はリポジトリの .tools/ に入る）
 npm run build    # dist/ に拡張を作る
 ```
 

@@ -1,0 +1,27 @@
+/* viewer の色、フォント、間隔のトークン（docs/dev/ui.md「見た目の土台」、設計書 9 章）。画面の CSS からは名前で参照する。 */
+:root {
+  --color-text: #1d2127;
+  --color-text-muted: #59606b;
+  --color-surface: #fbfaf7;
+  --color-surface-raised: #f1efe9;
+  --color-border: #d8d4ca;
+  --color-accent: #2f5d8a;
+  --color-error: #9b2c2c;
+
+  --font-body: 'Iowan Old Style', 'Palatino Linotype', 'Hiragino Mincho ProN', serif;
+  --font-ui: system-ui, -apple-system, 'Hiragino Sans', sans-serif;
+  --font-size-body: 1.0625rem;
+  --font-size-small: 0.875rem;
+  --line-height-body: 1.65;
+
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-3: 1rem;
+  --space-4: 1.5rem;
+  --space-5: 2.5rem;
+
+  --radius: 4px;
+  --column-max: 40em;
+  --toc-width: 16rem;
+  --transition: 150ms ease-out;
+}
