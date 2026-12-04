@@ -1,35 +1,101 @@
-// fixtures/pdf/ の各 PDF の変換の時間を測る（設計書 14 章「速さ」、7 章「ワンクリック変換」の 9、15 章 U16）。
-// 1 秒の目標は、PDF の取得を終えてから本文と数式を表示し終えるまで（pdf2html:after-fetch）に当てる（U16、利用者が確かめた）。
-// viewer の読み込みの開始からの時間（pdf2html:convert）も記録する。
-// 段階ごとの記録（Worker と pdf.js と WASM の読み込み、抽出、複製、変換、KaTeX、最初の描画）は、各段階の担当が measure を足して増やす。
-// 結果は、機種と日付とともに PR の本文に書く（docs/dev/testing.md「変更の種類ごとに足すテスト」）。
+// fixtures/pdf/ の各 PDF と、引数で渡された手元の PDF の変換の時間を測る（設計書 14 章「速さ」、7 章「ワンクリック変換」の 9、15 章 U16）。
+// 1 秒の目標は、PDF の取得を終えてから本文と数式を表示し終えるまで（pdf2html:after-fetch）に当てる（U16）。
+// 各 PDF を、拡張を読み込んだ新しいコンテキストで決まった回数だけ開き直し、中央値を目標と比べる（1 回目は、拡張を読み込んだ直後の冷えた状態）。
+// 取得の時間（viewer の読み込みの開始から pdf2html:fetched の印まで）と、viewer が記録したほかの measure も出す。
+// 段階ごとの measure（Worker と pdf.js と WASM の読み込み、抽出、複製、変換、KaTeX、最初の描画）は、各段階の担当が viewer に足すと、ここに自動で出る。
+// 入口は bench/run.ts（npm run bench）で、機種と日付はそちらが出す。結果は PR の本文に書く（docs/dev/testing.md）。
 
-import { readdirSync } from 'node:fs';
-import { join } from 'node:path';
-import { expect, test } from '../e2e/fixtures.ts';
+import type { CDPSession, Page } from '@playwright/test';
+import { expect, fixturePdfNames, test } from '../e2e/fixtures.ts';
+import { TARGET_MS, median, readEnv } from './options.ts';
 
-const TARGET_MS = 1000;
-const pdfs = readdirSync(join(import.meta.dirname, '..', 'fixtures', 'pdf'))
-  .filter((f) => f.endsWith('.pdf'))
-  .sort();
-if (pdfs.length === 0) throw new Error('fixtures/pdf/ に PDF がありません。npm run fixtures で作ってください。');
+const { runs: RUNS, pdfs: localPdfs } = readEnv(process.env);
+const targets = [...fixturePdfNames().map((name) => ({ name, label: name })), ...localPdfs];
+if (targets.length === 0) throw new Error('fixtures/pdf/ に PDF がありません。npm run fixtures で作ってください。');
 
-for (const pdf of pdfs) {
-  test(`${pdf} の変換が、取得を終えてから 1 秒以内に終わる`, async ({ page, viewerUrl }, testInfo) => {
-    await page.goto(viewerUrl(pdf));
-    await expect
-      .poll(() => page.evaluate(() => performance.getEntriesByName('pdf2html:after-fetch').length), {
-        timeout: 30_000,
-      })
-      .toBe(1);
-    const measures = await page.evaluate(() =>
-      Object.fromEntries(performance.getEntriesByType('measure').map((m) => [m.name, m.duration])),
+test.use({ extraPdfs: Object.fromEntries(localPdfs.map((p) => [p.name, p.path])) });
+
+/** 1 回の変換で読んだ時間（ms）。 */
+interface Run {
+  afterFetch: number;
+  fetch: number | null;
+  measures: Record<string, number>;
+}
+
+/** 変換が終わる（pdf2html:after-fetch が記録される）か、エラーの状態になるまで待つ。 */
+async function waitForConversion(page: Page): Promise<void> {
+  const state = () =>
+    page.evaluate(() => {
+      if (performance.getEntriesByName('pdf2html:after-fetch', 'measure').length > 0) return 'done';
+      const error = document.querySelector('[data-testid="viewer-error"]');
+      return error instanceof HTMLElement && !error.hidden ? `error: ${error.textContent ?? ''}` : 'running';
+    });
+  await expect.poll(state, { timeout: 60_000 }).not.toBe('running');
+  const final = await state();
+  expect(final, 'viewer がエラーの状態になった').toBe('done');
+}
+
+async function readRun(page: Page): Promise<Run> {
+  const { measures, fetched } = await page.evaluate(() => ({
+    measures: Object.fromEntries(
+      performance
+        .getEntriesByType('measure')
+        .filter((m) => m.name.startsWith('pdf2html:'))
+        .map((m) => [m.name, m.duration]),
+    ),
+    fetched: performance.getEntriesByName('pdf2html:fetched', 'mark')[0]?.startTime ?? null,
+  }));
+  const afterFetch = measures['pdf2html:after-fetch'];
+  if (afterFetch === undefined) throw new Error('pdf2html:after-fetch の measure がない');
+  return { afterFetch, fetch: fetched, measures };
+}
+
+async function chromiumVersion(cdp: CDPSession): Promise<string> {
+  const { product } = await cdp.send('Browser.getVersion');
+  return product;
+}
+
+const ms = (v: number): string => `${v.toFixed(1)} ms`;
+
+for (const target of targets) {
+  test(`${target.label} の変換が、取得を終えてから 1 秒以内に終わる（${String(RUNS)} 回の中央値）`, async ({
+    page,
+    viewerUrl,
+  }, testInfo) => {
+    // 1 回の変換は 60 秒まで待つ。開く回数に合わせてテストの制限時間を延ばす。
+    test.setTimeout(30_000 + RUNS * 60_000);
+    const lines: string[] = [];
+    const log = (line: string): void => {
+      lines.push(line);
+      console.log(line);
+    };
+    log(`${target.label}（${await chromiumVersion(await page.context().newCDPSession(page))}）`);
+
+    const results: Run[] = [];
+    for (let i = 0; i < RUNS; i += 1) {
+      await page.goto(viewerUrl(target.name));
+      await waitForConversion(page);
+      const run = await readRun(page);
+      results.push(run);
+      log(
+        `  ${String(i + 1)} 回目：取得のあと ${ms(run.afterFetch)}、読み込みから取得の終わりまで ${run.fetch === null ? '不明' : ms(run.fetch)}`,
+      );
+    }
+
+    const afterFetch = results.map((r) => r.afterFetch);
+    const center = median(afterFetch);
+    log(
+      `  取得のあと：中央値 ${ms(center)}、最小 ${ms(Math.min(...afterFetch))}、最大 ${ms(Math.max(...afterFetch))}、1 回目 ${ms(afterFetch[0] ?? Number.NaN)}`,
     );
-    const afterFetch = measures['pdf2html:after-fetch'] ?? Number.POSITIVE_INFINITY;
-    const total = measures['pdf2html:convert'] ?? Number.POSITIVE_INFINITY;
-    const line = `${pdf}: 取得のあと ${afterFetch.toFixed(1)} ms、viewer の読み込みから ${total.toFixed(1)} ms`;
-    console.log(line);
-    testInfo.annotations.push({ type: 'bench', description: line });
-    expect(afterFetch).toBeLessThanOrEqual(TARGET_MS);
+    const names = [...new Set(results.flatMap((r) => Object.keys(r.measures)))].sort();
+    for (const name of names) {
+      const values = results.flatMap((r) => (r.measures[name] === undefined ? [] : [r.measures[name]]));
+      log(`  ${name}：中央値 ${ms(median(values))}`);
+    }
+    testInfo.annotations.push({ type: 'bench', description: lines.join('\n') });
+
+    expect(center, `${target.label} の取得のあとの時間の中央値が ${String(TARGET_MS)} ms を超えた`).toBeLessThanOrEqual(
+      TARGET_MS,
+    );
   });
 }
