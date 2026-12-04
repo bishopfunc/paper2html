@@ -53,8 +53,8 @@ describe('変換の結果 → buildReaderDocument → reader の検査', () => {
     it(`${name} の変換の結果から組み立てた中身が、parseReaderDocumentResponse と buildReaderView を通る`, async () => {
       const output = await convertFixture(name);
       const regions: RenderedRegion[] = [
-        ...output.figures.map((f) => ({ kind: 'figure' as const, index: f.index, blob: png() })),
-        ...output.math.filter((m) => m.tex === null).map((m) => ({ kind: 'math' as const, index: m.index, blob: png() })),
+        ...output.figures.map((f) => ({ kind: 'figure' as const, index: f.index, blob: png(), displayWidth: 300 })),
+        ...output.math.filter((m) => m.tex === null).map((m) => ({ kind: 'math' as const, index: m.index, blob: png(), displayWidth: 40 })),
       ];
       if (has === 'tex') expect(output.math.some((m) => m.tex !== null)).toBe(true);
       else expect(output.figures.length).toBeGreaterThan(0);

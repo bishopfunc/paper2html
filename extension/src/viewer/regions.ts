@@ -144,6 +144,11 @@ export interface RenderedRegion {
   kind: RegionKind;
   index: number;
   blob: Blob | null;
+  /**
+   * 描いたときの表示の幅（CSS px）。描き始めていなければ null。
+   * reader は画像の画素数から表示の幅を逆算できない（元の画素数で頭打ちにした図がある）ので、この値を渡す（ADR-0008）。
+   */
+  displayWidth: number | null;
 }
 
 /** 対象を観測し、近づいたものから描く。 */
@@ -153,6 +158,8 @@ export class RegionRenderer {
   private readonly byFrame = new Map<Element, RegionTarget>();
   /** 描き始めた対象ごとの結果。Web ページとして開くときに、描いた画像を渡すため（ADR-0008）。 */
   private readonly results = new Map<RegionTarget, Promise<Blob | null>>();
+  /** 描き始めた対象ごとの、描く画素数を決めたときの表示の幅（CSS px）。 */
+  private readonly displayWidths = new Map<RegionTarget, number>();
   private readonly urls: string[] = [];
   private observer: RegionObserver | null = null;
   private remaining: number;
@@ -210,7 +217,7 @@ export class RegionRenderer {
         const blob = (await this.results.get(target)) ?? null;
         done += 1;
         onProgress?.(done, total);
-        return { kind: target.kind, index: target.index, blob };
+        return { kind: target.kind, index: target.index, blob, displayWidth: this.displayWidths.get(target) ?? null };
       }),
     );
   }
@@ -228,8 +235,9 @@ export class RegionRenderer {
     if (target === undefined || this.disposed) return;
     this.byFrame.delete(frame);
     this.observer?.unobserve(frame);
+    const displayWidth = this.deps.displayWidth(target);
     const size = renderSize({
-      displayWidth: this.deps.displayWidth(target),
+      displayWidth,
       rectWidth: target.rect.w,
       rectHeight: target.rect.h,
       devicePixelRatio: this.deps.devicePixelRatio(),
@@ -241,6 +249,7 @@ export class RegionRenderer {
       this.settle();
       return;
     }
+    this.displayWidths.set(target, displayWidth);
     target.frame.setAttribute('aria-busy', 'true');
     target.frame.classList.add('is-loading');
     const result = this.deps

@@ -46,7 +46,7 @@ function showDocument(readerDoc: ReaderDocument): boolean {
   els.authors.textContent = readerDoc.authors;
   els.authors.hidden = readerDoc.authors === '';
   els.article.replaceChildren(view.article);
-  attachImages(els.article, readerDoc.images, (blob) => URL.createObjectURL(blob), window.devicePixelRatio);
+  attachImages(els.article, readerDoc.images, (blob) => URL.createObjectURL(blob));
   if (view.toc !== null) {
     els.toc.replaceChildren(view.toc);
     els.toc.hidden = false;

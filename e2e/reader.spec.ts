@@ -103,6 +103,21 @@ async function issueReaderUrl(
   return openedUrl(viewer);
 }
 
+/** 本文の図の枠ごとの、画像の表示の幅（CSS px を丸めたもの）。枠の番号（data-figure）を鍵にする。 */
+function figureWidths(target: Page, articleTestId: string): Promise<Record<string, number>> {
+  return target
+    .getByTestId(articleTestId)
+    .locator('[data-figure]')
+    .evaluateAll((frames) =>
+      Object.fromEntries(
+        frames.flatMap((frame) => {
+          const img = frame.querySelector('img');
+          return img === null ? [] : [[frame.getAttribute('data-figure') ?? '', Math.round(img.getBoundingClientRect().width)]];
+        }),
+      ),
+    );
+}
+
 test.describe('reader（Web ページとして開く）', () => {
   test('basic.pdf を開くと、reader が題名、著者、本文、数式を viewer と同じに出し、lang を入れ、フラグメントを消す', async ({
     context,
@@ -157,6 +172,12 @@ test.describe('reader（Web ページとして開く）', () => {
       )
       .toEqual(Array.from({ length: await images.count() }, () => 'blob:'));
     await expect(article.locator('[data-figure] img[data-reader-image]').first()).toBeVisible();
+
+    // 図の表示の幅は viewer と同じにする。画素数からは逆算しない（設計書 6 章「reader での検査」の後の段落）。
+    const viewerWidths = await figureWidths(page, 'viewer-article');
+    const readerWidths = await figureWidths(reader, 'reader-article');
+    expect(Object.keys(readerWidths).length).toBeGreaterThan(0);
+    expect(readerWidths).toEqual(viewerWidths);
 
     // 目次は viewer と同じ項目を並べ、どのリンクも本文にある節を指す。
     const viewerToc = await page.locator('[data-testid="viewer-toc"] .toc-link').allTextContents();

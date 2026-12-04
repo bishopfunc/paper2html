@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import {
   MAX_READER_HTML_BYTES,
   MAX_READER_IMAGE_BYTES,
+  MAX_READER_IMAGE_WIDTH,
   MAX_READER_META_BYTES,
   MAX_READER_TOTAL_BYTES,
   READER_URL,
@@ -38,8 +39,8 @@ function doc(overrides: Partial<ReaderDocument> = {}): ReaderDocument {
     toc: [{ id: 'sec-1', level: 1, number: '1', text: 'Intro' }],
     html: '<p>text</p>',
     images: [
-      { id: 'img-0', type: 'image/png', data: PNG },
-      { id: 'img-1', type: 'image/webp', data: WEBP },
+      { id: 'img-0', type: 'image/png', data: PNG, width: 300 },
+      { id: 'img-1', type: 'image/webp', data: WEBP, width: 12.5 },
     ],
     ...overrides,
   };
@@ -80,25 +81,39 @@ describe('parseReaderDocumentResponse', () => {
 
   it('画像の id の形が違うか重なれば拒む', () => {
     for (const id of ['img-', 'img-12345', 'image-0', 'img-0 ']) {
-      expect(parseReaderDocumentResponse({ type: 'document', doc: doc({ images: [{ id, type: 'image/png', data: PNG }] }) })).toBeNull();
+      expect(parseReaderDocumentResponse({ type: 'document', doc: doc({ images: [{ id, type: 'image/png', data: PNG, width: 1 }] }) })).toBeNull();
     }
     const dup = [
-      { id: 'img-0', type: 'image/png' as const, data: PNG },
-      { id: 'img-0', type: 'image/png' as const, data: PNG },
+      { id: 'img-0', type: 'image/png' as const, data: PNG, width: 1 },
+      { id: 'img-0', type: 'image/png' as const, data: PNG, width: 1 },
     ];
     expect(parseReaderDocumentResponse({ type: 'document', doc: doc({ images: dup }) })).toBeNull();
   });
 
   it('許さない画像の型、base64 でない値、宣言した型と先頭のバイト列の合わない画像を拒む', () => {
     const bad = [
-      { id: 'img-0', type: 'image/svg+xml', data: PNG },
-      { id: 'img-0', type: 'image/png', data: 'not base64!' },
-      { id: 'img-0', type: 'image/png', data: WEBP },
-      { id: 'img-0', type: 'image/webp', data: PNG },
+      { id: 'img-0', type: 'image/svg+xml', data: PNG, width: 1 },
+      { id: 'img-0', type: 'image/png', data: 'not base64!', width: 1 },
+      { id: 'img-0', type: 'image/png', data: WEBP, width: 1 },
+      { id: 'img-0', type: 'image/webp', data: PNG, width: 1 },
     ];
     for (const image of bad) {
       expect(parseReaderDocumentResponse({ type: 'document', doc: { ...doc(), images: [image] } })).toBeNull();
     }
+  });
+
+  it('画像の表示の幅は、0 より大きく上限（4096 CSS px）以下の有限の数だけを通す', () => {
+    const withWidth = (width: unknown): unknown => ({
+      type: 'document',
+      doc: { ...doc(), images: [{ id: 'img-0', type: 'image/png', data: PNG, width }] },
+    });
+    expect(parseReaderDocumentResponse(withWidth(MAX_READER_IMAGE_WIDTH))).not.toBeNull();
+    expect(parseReaderDocumentResponse(withWidth(0.5))).not.toBeNull();
+    for (const width of [0, -1, MAX_READER_IMAGE_WIDTH + 0.5, Number.NaN, Number.POSITIVE_INFINITY, '300', null]) {
+      expect(parseReaderDocumentResponse(withWidth(width)), String(width)).toBeNull();
+    }
+    const noWidth = { id: 'img-0', type: 'image/png', data: PNG };
+    expect(parseReaderDocumentResponse({ type: 'document', doc: { ...doc(), images: [noWidth] } })).toBeNull();
   });
 
   it('言語の形が違えば拒む', () => {
@@ -116,7 +131,7 @@ describe('parseReaderDocumentResponse', () => {
 
   it('上限の内で最大の大きさの画像は通す', () => {
     const data = pngOfChars(Math.floor(MAX_READER_IMAGE_BYTES / 3) * 4);
-    expect(parseReaderDocumentResponse({ type: 'document', doc: doc({ images: [{ id: 'img-0', type: 'image/png', data }] }) })).not.toBeNull();
+    expect(parseReaderDocumentResponse({ type: 'document', doc: doc({ images: [{ id: 'img-0', type: 'image/png', data, width: 1 }] }) })).not.toBeNull();
   });
 
   it('HTML、画像 1 枚、合計の上限を超えれば拒む', () => {
@@ -126,11 +141,11 @@ describe('parseReaderDocumentResponse', () => {
       parseReaderDocumentResponse({ type: 'document', doc: doc({ html: 'あ'.repeat(MAX_READER_HTML_BYTES / 3 + 1) }) }),
     ).toBeNull();
     const big = pngOfChars(Math.ceil((MAX_READER_IMAGE_BYTES + 1) / 3) * 4);
-    expect(parseReaderDocumentResponse({ type: 'document', doc: doc({ images: [{ id: 'img-0', type: 'image/png', data: big }] }) })).toBeNull();
+    expect(parseReaderDocumentResponse({ type: 'document', doc: doc({ images: [{ id: 'img-0', type: 'image/png', data: big, width: 1 }] }) })).toBeNull();
     // 1 枚は上限の内でも、base64 の文字数の和が合計の上限を超える。
     const part = pngOfChars(Math.floor(MAX_READER_IMAGE_BYTES / 3) * 4);
     const count = Math.ceil(MAX_READER_TOTAL_BYTES / part.length);
-    const images = Array.from({ length: count }, (_, i) => ({ id: `img-${String(i)}`, type: 'image/png' as const, data: part }));
+    const images = Array.from({ length: count }, (_, i) => ({ id: `img-${String(i)}`, type: 'image/png' as const, data: part, width: 1 }));
     expect(parseReaderDocumentResponse({ type: 'document', doc: doc({ images: images.slice(0, count - 1) }) })).not.toBeNull();
     expect(parseReaderDocumentResponse({ type: 'document', doc: doc({ images }) })).toBeNull();
   });

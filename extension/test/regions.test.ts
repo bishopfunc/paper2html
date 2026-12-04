@@ -244,9 +244,10 @@ describe('RegionRenderer', () => {
     s.requests[1]?.resolve(second);
     s.requests[2]?.reject(new Error('x'));
     expect(await all).toEqual([
-      { kind: figure.kind, index: figure.index, blob: first },
-      { kind: table.kind, index: table.index, blob: second },
-      { kind: math.kind, index: math.index, blob: null },
+      // displayWidth は、描く画素数を決めたときの表示の幅（reader に渡す。ADR-0008）。
+      { kind: figure.kind, index: figure.index, blob: first, displayWidth: 300 },
+      { kind: table.kind, index: table.index, blob: second, displayWidth: 300 },
+      { kind: math.kind, index: math.index, blob: null, displayWidth: 40 },
     ]);
     expect(s.idle()).toBe(1);
   });
@@ -275,6 +276,7 @@ describe('RegionRenderer', () => {
     s.renderer.failAll();
     const results = await s.renderer.renderAll();
     expect(results.map((r) => r.blob)).toEqual([null, null, null]);
+    expect(results.map((r) => r.displayWidth)).toEqual([null, null, null]);
     expect(s.requests).toEqual([]);
   });
 

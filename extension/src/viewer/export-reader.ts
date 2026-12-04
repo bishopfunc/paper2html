@@ -4,7 +4,9 @@
 
 import type { ConvertOutput } from '../shared/convert.ts';
 import {
+  isImageWidth,
   MAX_READER_IMAGE_BYTES,
+  MAX_READER_IMAGE_WIDTH,
   MAX_READER_IMAGES,
   MAX_READER_TOTAL_BYTES,
   parseReaderDocument,
@@ -79,8 +81,12 @@ class ImageCollector {
   readonly images: ReaderImage[] = [];
   private base64Total = 0;
 
-  async add(blob: Blob | null): Promise<string | null> {
+  async add(region: RenderedRegion | undefined): Promise<string | null> {
+    const blob = region?.blob ?? null;
     if (blob === null) return null;
+    // 上限を超える幅は上限に縮める。0 以下や有限でない幅は、描く画素数を決められず描かれないので、ここには来ない。
+    const width = Math.min(region?.displayWidth ?? Number.NaN, MAX_READER_IMAGE_WIDTH);
+    if (!isImageWidth(width)) return null;
     if (blob.size > MAX_READER_IMAGE_BYTES || this.images.length >= MAX_READER_IMAGES) throw new TooLargeError();
     // base64 の文字数は Blob の大きさから決まるので、読む前に合計を確かめる。
     const length = base64Length(blob.size);
@@ -89,7 +95,7 @@ class ImageCollector {
     const type = imageType(blob, bytes);
     if (type === null) return null;
     const id = `img-${String(this.images.length)}`;
-    this.images.push({ id, type, data: toBase64(bytes) });
+    this.images.push({ id, type, data: toBase64(bytes), width });
     this.base64Total += length;
     return id;
   }
@@ -120,9 +126,9 @@ export async function buildReaderDocument(
 ): Promise<ExportResult> {
   const fragment = checkHtml(output.html, doc);
   if (fragment === null) return { ok: false, reason: 'invalid-html' };
-  const figureBlobs = new Map<number, Blob | null>();
-  const mathBlobs = new Map<number, Blob | null>();
-  for (const r of regions) (r.kind === 'figure' ? figureBlobs : mathBlobs).set(r.index, r.blob);
+  const figureRegions = new Map<number, RenderedRegion>();
+  const mathRegions = new Map<number, RenderedRegion>();
+  for (const r of regions) (r.kind === 'figure' ? figureRegions : mathRegions).set(r.index, r);
   const collector = new ImageCollector();
   // 言語は、描けなかった図の失敗の文言（日本語）を入れる前の本文で数える。英語の論文が ja にならないため。
   const lang = detectLang(`${output.title}\n${fragment.textContent}`);
@@ -132,8 +138,8 @@ export async function buildReaderDocument(
       const index = Number(el.dataset['math']);
       const item = output.math[index];
       if (item === undefined) continue;
-      if (mathBlobs.has(index)) {
-        fillFrame(el, await collector.add(mathBlobs.get(index) ?? null), MATH_IMAGE_ALT, 'math');
+      if (mathRegions.has(index)) {
+        fillFrame(el, await collector.add(mathRegions.get(index)), MATH_IMAGE_ALT, 'math');
       } else if (item.tex !== null) {
         el.setAttribute('data-tex', item.tex);
       }
@@ -142,7 +148,7 @@ export async function buildReaderDocument(
       const index = Number(el.dataset['figure']);
       const figure = output.figures[index];
       const label = figure?.kind === 'table' ? 'table' : 'figure';
-      const id = figure !== undefined && figure.index === index ? await collector.add(figureBlobs.get(index) ?? null) : null;
+      const id = figure !== undefined && figure.index === index ? await collector.add(figureRegions.get(index)) : null;
       fillFrame(el, id, figure?.alt ?? '', label);
     }
   } catch (e) {

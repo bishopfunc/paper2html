@@ -25,6 +25,8 @@
 // - 画像にした数式と、図と画像にする表は、それぞれの枠（data-math か data-figure を持つ要素）の唯一の子として
 //   <img data-reader-image="img-N" alt="…"> を入れて渡す。src は持たない。
 //   reader は、images の同じ id の項目から blob の URL を作り、src に入れる。
+//   表示の幅は images の width（viewer で描いたときの表示の幅）にする。画素数からは逆算しない。
+//   元の画素数で頭打ちにした図は、画素数が表示の幅 × devicePixelRatio より小さく、逆算すると viewer より小さくなるため。
 // - 描けなかった図と数式の枠には、子として失敗の文言（regionFailureMessage の文字列）を文字だけで入れる。
 // - viewer だけのもの（「TeX をコピー」のボタン、図の枠の style）は渡さない。
 // reader の許可リストは、コアの許可リスト（html-allowlist.ts）に、数式の要素の data-tex と、
@@ -32,6 +34,7 @@
 
 import { SECTION_ID } from './html-allowlist.ts';
 import type { TocOutput } from './convert.ts';
+import { MAX_RENDER_PX } from './limits.ts';
 
 /** reader のオリジン。 */
 export const READER_ORIGIN = 'https://bishopfunc.github.io';
@@ -59,6 +62,11 @@ export const MAX_READER_IMAGES = 1000;
 export const MAX_READER_IMAGE_BYTES = 8 * 1024 * 1024;
 /** 合計のバイト数（題名、著者、目次の文字列と HTML の UTF-8 のバイト数と、画像の base64 の文字数の和）。 */
 export const MAX_READER_TOTAL_BYTES = 40 * 1024 * 1024;
+/**
+ * 画像の表示の幅（CSS px）の上限。表示の幅は本文の列か数式の枠の幅で、ふつうはこれよりずっと小さい。
+ * 描く画素数の上限と同じ値にし、viewer はこれを超える幅をこの値に縮めて渡す。
+ */
+export const MAX_READER_IMAGE_WIDTH = MAX_RENDER_PX;
 /** 目次の項目の数。項目ごとの検査の回数を抑えるため（設計書の上限の表にはない、検査の手間の上限）。 */
 export const MAX_READER_TOC_ENTRIES = 10_000;
 
@@ -80,6 +88,8 @@ export interface ReaderImage {
   type: ReaderImageType;
   /** 画像のバイト列の base64（改行なし、= の詰め物あり）。 */
   data: string;
+  /** viewer で描いたときの表示の幅（CSS px。0 より大きく MAX_READER_IMAGE_WIDTH 以下）。 */
+  width: number;
 }
 
 /** reader に渡す中身。title、authors、toc の text は PDF から来た生の文字列で、reader は textContent で入れる。 */
@@ -167,19 +177,26 @@ function parseTocEntry(v: unknown): TocEntry | null {
   return { id, level, number, text };
 }
 
+/** 画像の表示の幅として使える値（0 より大きく MAX_READER_IMAGE_WIDTH 以下の有限の数）か。 */
+export function isImageWidth(v: unknown): v is number {
+  return typeof v === 'number' && Number.isFinite(v) && v > 0 && v <= MAX_READER_IMAGE_WIDTH;
+}
+
 function parseImage(v: unknown, seen: Set<string>): ReaderImage | null {
-  if (!isRecord(v) || !hasOnlyKeys(v, ['id', 'type', 'data'])) return null;
+  if (!isRecord(v) || !hasOnlyKeys(v, ['id', 'type', 'data', 'width'])) return null;
   const id = own(v, 'id');
   const type = own(v, 'type');
   const data = own(v, 'data');
+  const width = own(v, 'width');
   if (typeof id !== 'string' || !READER_IMAGE_ID.test(id) || seen.has(id)) return null;
   if (type !== 'image/webp' && type !== 'image/png') return null;
+  if (!isImageWidth(width)) return null;
   if (typeof data !== 'string' || data.length % 4 !== 0) return null;
   // 大きさを先に確かめ、上限を超える値を正規表現にかけない。
   if (base64DecodedBytes(data) > MAX_READER_IMAGE_BYTES || !BASE64.test(data)) return null;
   if (!hasImageSignature(type, data)) return null;
   seen.add(id);
-  return { id, type, data };
+  return { id, type, data, width };
 }
 
 /** 中身を確かめる。形か大きさが違えば null。 */

@@ -14,7 +14,6 @@ import {
   buildReaderView,
   checkReaderHtml,
   decodeBase64,
-  imageCssSize,
   readerKatexOptions,
   renderReaderMath,
 } from '../../site/reader/render.ts';
@@ -32,8 +31,8 @@ const root = resolve(import.meta.dirname, '../..');
 /** PNG の先頭 8 バイトと、埋め草 8 バイトの base64。 */
 const PNG_DATA = btoa('\x89PNG\r\n\x1a\n' + '\0'.repeat(8));
 
-function image(id: string): ReaderImage {
-  return { id, type: 'image/png', data: PNG_DATA };
+function image(id: string, width = 300): ReaderImage {
+  return { id, type: 'image/png', data: PNG_DATA, width };
 }
 
 const FIGURE = '<figure id="fig-a-1"><div class="figure-frame" data-figure="0" data-testid="viewer-figure">';
@@ -159,7 +158,6 @@ describe('画像', () => {
         blobs.push(blob);
         return 'blob:https://bishopfunc.github.io/0';
       },
-      1,
     );
     expect(urls).toEqual(['blob:https://bishopfunc.github.io/0']);
     expect(blobs[0]?.type).toBe('image/png');
@@ -167,11 +165,21 @@ describe('画像', () => {
     expect(article.querySelector('img')?.getAttribute('src')).toBe('blob:https://bishopfunc.github.io/0');
   });
 
-  it('表示の大きさは、画素数を devicePixelRatio（2 で頭打ち）で割った値', () => {
-    expect(imageCssSize(800, 400, 1)).toEqual({ width: 800, height: 400 });
-    expect(imageCssSize(800, 400, 2)).toEqual({ width: 400, height: 200 });
-    expect(imageCssSize(800, 400, 3)).toEqual({ width: 400, height: 200 });
-    expect(imageCssSize(800, 400, Number.NaN)).toEqual({ width: 800, height: 400 });
+  it('図の枠の最大の幅と、画像にした数式の幅を、viewer で表示した幅（width）にし、画素数から逆算しない', () => {
+    // 元の画素数で頭打ちにした図は、画素数（ここでは PNG の画素数を読まない jsdom で 0）が表示の幅 × devicePixelRatio より小さい。
+    const article = document.createElement('div');
+    article.innerHTML =
+      `${FIGURE}<img data-reader-image="img-0" alt="a"></div></figure>` +
+      '<p><span class="math-inline" data-math="0"><img data-reader-image="img-1" alt="数式"></span></p>';
+    attachImages(article, [image('img-0', 600), image('img-1', 42.5)], () => 'blob:https://bishopfunc.github.io/0');
+    const frame = article.querySelector<HTMLElement>('[data-figure]');
+    const figureImg = frame?.querySelector('img');
+    const mathImg = article.querySelector<HTMLImageElement>('[data-math] img');
+    expect(frame?.style.maxWidth).toBe('600px');
+    expect(figureImg?.className).toBe('region-image');
+    expect(figureImg?.style.width).toBe('');
+    expect(mathImg?.style.width).toBe('42.5px');
+    expect(mathImg?.className).toBe('reader-math-image');
   });
 });
 

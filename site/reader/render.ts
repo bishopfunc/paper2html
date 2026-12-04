@@ -70,65 +70,41 @@ export function decodeBase64(data: string): Uint8Array<ArrayBuffer> {
   return bytes;
 }
 
-/** viewer が描いたときの devicePixelRatio の頭打ち（extension/src/viewer/render-size.ts と同じ値）。 */
-const MAX_DEVICE_PIXEL_RATIO = 2;
-
-/**
- * 画像の表示の大きさ（CSS px）を、画素数と devicePixelRatio から見積もる。
- * viewer は表示の幅 × devicePixelRatio（2 で頭打ち）の画素数で描くので、同じ PC で開いた reader では
- * 画素数をその値で割ると viewer での表示の大きさに戻る。reader には範囲の大きさが渡らないため、この見積もりにする。
- */
-export function imageCssSize(
-  naturalWidth: number,
-  naturalHeight: number,
-  devicePixelRatio: number,
-): { width: number; height: number } {
-  const dpr =
-    Number.isFinite(devicePixelRatio) && devicePixelRatio > 0
-      ? Math.min(devicePixelRatio, MAX_DEVICE_PIXEL_RATIO)
-      : 1;
-  return { width: naturalWidth / dpr, height: naturalHeight / dpr };
-}
-
 /**
  * 本文の img に、images から作った blob: の URL を入れる。作った URL の一覧を返す。
  * 画像の型は parseReaderDocumentResponse が image/webp か image/png に限っている。
+ * 表示の幅は images の width（viewer で描いたときの表示の幅）にする。画像の画素数からは逆算しない。
+ * 元の画素数で頭打ちにした図は、画素数が表示の幅 × devicePixelRatio より小さく、逆算すると viewer より小さくなるため。
  * <template> の中身は画像を読み込まない不活性な文書にあるので、本文を文書に差し込んだ後に呼ぶ。
  */
 export function attachImages(
   root: ParentNode,
   images: readonly ReaderImage[],
   createObjectUrl: (blob: Blob) => string,
-  devicePixelRatio: number,
 ): string[] {
-  const urls = new Map<string, string>();
+  const byId = new Map<string, { url: string; width: number }>();
   for (const image of images) {
-    urls.set(image.id, createObjectUrl(new Blob([decodeBase64(image.data)], { type: image.type })));
+    const url = createObjectUrl(new Blob([decodeBase64(image.data)], { type: image.type }));
+    byId.set(image.id, { url, width: image.width });
   }
   for (const img of root.querySelectorAll<HTMLImageElement>('img[data-reader-image]')) {
-    const url = urls.get(img.dataset['readerImage'] ?? '');
-    if (url === undefined) continue;
+    const entry = byId.get(img.dataset['readerImage'] ?? '');
+    if (entry === undefined) continue;
     const frame = img.parentElement;
     const isMath = frame?.hasAttribute('data-math') === true;
     img.className = isMath ? 'reader-math-image' : 'region-image';
     img.decoding = 'async';
-    img.addEventListener(
-      'load',
-      () => {
-        const size = imageCssSize(img.naturalWidth, img.naturalHeight, devicePixelRatio);
-        if (isMath) {
-          // 高さは CSS の height: auto で縦横の比から決め、列より広いときに max-width で縮んでも比を保つ。
-          img.style.width = `${String(size.width)}px`;
-        } else if (frame !== null) {
-          // 図は列の幅に収め、viewer で描いた幅より広げない。
-          frame.style.maxWidth = `${String(size.width)}px`;
-        }
-      },
-      { once: true },
-    );
-    img.src = url;
+    const width = `${String(entry.width)}px`;
+    if (isMath) {
+      // 高さは CSS の height: auto で縦横の比から決め、列より広いときに max-width で縮んでも比を保つ。
+      img.style.width = width;
+    } else if (frame !== null) {
+      // 図は列の幅に収め、viewer で表示した幅より広げない。
+      frame.style.maxWidth = width;
+    }
+    img.src = entry.url;
   }
-  return [...urls.values()];
+  return [...byId.values()].map((entry) => entry.url);
 }
 
 /**
