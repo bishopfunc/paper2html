@@ -1,22 +1,31 @@
 # pdf2html
 
-エージェント（Claude Code、Codex など）と一緒にソフトウェアを開発するリポジトリの雛形。
-VS Code の拡張機能を 194 コミット（2026-10-30 から 2026-11-09）で作ったときの開発の決まりを、汎用化した。
+PDF だけで公開されている論文を、arXiv の HTML 版のような HTML に変換して読む Chrome 拡張。
+段組みを 1 段の本文に並べ直し、数式は KaTeX で描いて TeX の文字列をコピーできるようにする。
 
-- 作業の決まりと中身の一覧：[AGENTS.md](AGENTS.md)
-- 機能一覧：[docs/features.md](docs/features.md)
+状態：設計中（実装はまだ main に入っておらず、Chrome Web Store にも出していない）。
+機能ごとの状態は [docs/features.md](docs/features.md) にある。
+
+## ビルドと読み込み
+
+```sh
+npm run setup    # 依存を入れる
+npm run build    # dist/ に拡張を作る
+```
+
+1. Chrome で chrome://extensions を開き、「デベロッパー モード」をオンにする。
+2. 「パッケージ化されていない拡張機能を読み込む」で `dist/` を選ぶ。
 
 ## 使い方
 
-1. GitHub の「Use this template」で、新しいリポジトリを作る。
-2. `TODO(template)` の箇所をプロジェクトに合わせて書き換え、コメントを消す。
+1. 論文の PDF をタブで開く。
+2. ツールバーの pdf2html のアイコンを押す。
+   変換した HTML が新しいタブで開く。
 
-   ```sh
-   grep -rn 'TODO(template)' --exclude-dir=.git .
-   ```
+## プライバシー
 
-3. [AGENTS.md](AGENTS.md)「コマンド」と本文の `<check>`、`<e2e>`、`<ui-flow>` を置き換える。
-4. [docs/design_doc/TEMPLATE.md](docs/design_doc/TEMPLATE.md) を `docs/design_doc/YYYYMMDD_HHMMSS_design_doc.md` に写して、初版の設計書を書く。
-5. 根本の方針（言語と実行環境、データの持ち方、外部サービスとの関係）を ADR-0001 から書く（[docs/adr/README.md](docs/adr/README.md)）。
-6. GitHub の設定で main を保護し、CI の `pr` を必須にする。
-7. 最初のコミットにする。
+変換はブラウザの中だけで行い、PDF とその内容をどこにも送らない（[ADR-0001](docs/adr/0001-convert-in-browser-only.md)）。
+
+## 開発
+
+作業の決まりとディレクトリの一覧は [AGENTS.md](AGENTS.md) にある。

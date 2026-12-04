@@ -1,5 +1,4 @@
 # 秘密情報（AGENTS.md「やってはいけないこと」）
-spikes/.secrets/
 .env
 .env.*
 client_secret*.json
@@ -10,8 +9,9 @@ node_modules/
 dist/
 coverage/
 test-results/
-.flowshot/
-e2e/visual.spec.ts-snapshots/
+playwright-report/
+target/
+extension/pkg/
 
 # OS とエディタ
 .DS_Store
