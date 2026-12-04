@@ -102,6 +102,8 @@ pub const MATH_RULE_PAD: Ratio = Ratio::new(2, 10);
 
 /// 図の外接矩形に足す行の断片の隙間：本文のフォントサイズの 1.0 倍以内（提案）。
 pub const FIGURE_LABEL_GAP: Ratio = Ratio::new(1, 1);
+/// 図の外接矩形に行の断片を足す回数：2 回まで（2 回目は 1 回目に足した断片まで含めた矩形から測る）。
+pub const FIGURE_LABEL_PASSES: usize = 2;
 /// キャプションのない図にする画像の大きさ：本文のフォントサイズの 3 倍以上（提案）。
 pub const UNCAPTIONED_IMAGE_MIN: Ratio = Ratio::new(3, 1);
 /// 図の範囲と画像の矩形の差：本文のフォントサイズの 0.5 倍以内（設計書 7 章「描く画素数」）。
