@@ -17,7 +17,7 @@
 | `extension/test/` | TypeScript の単体テストと、TypeScript と WASM の結合テスト（Vitest）（[testing.md](docs/dev/testing.md)） |
 | `e2e/` | Playwright の E2E。Chromium に `dist/` を読み込み、ローカルの HTTP サーバーから配ったテスト用 PDF で変換を確かめる（[e2e.md](docs/dev/e2e.md)） |
 | `fixtures/` | テスト用 PDF を作る LaTeX のソース（`fixtures/tex/`）と、生成した PDF（`fixtures/pdf/`）。第三者の論文の PDF はコミットしない（[testing.md](docs/dev/testing.md)） |
-| `proofs/` | h5i（Lean 4）の証明。ADR-0006 が承認され、Phase 0 で証明できると分かったら作る（ADR-0006（提案）） |
+| `proofs/` | h5i（Lean 4）の証明。今は Phase 0 の試作（h5i の設定、書き直したクレート、写した Lean と証明）だけを置く（ADR-0006（提案）） |
 | `store/` | Chrome Web Store 用の説明文、スクリーンショット、プライバシーポリシー（ADR-0003） |
 | `bench/` | 変換時間を測るスクリプト（設計書 14 章「テスト方針」） |
 | `scripts/` | 開発のスクリプト（ツールチェーンの確かめ、wasm-pack の導入、fixtures の作り直し、zip の作成）。Node で TypeScript のまま動かす |

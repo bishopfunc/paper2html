@@ -1,0 +1,51 @@
+# h5i の Phase 0 の試作の設定（ADR-0006「Phase 0 の確認」、設計書 15 章 U5）。`h5i app extract`、`check`、`prove`、`doctor` が読む。
+
+[extract]
+# Lean に写すクレート。コアの HTML のエスケープを、Aeneas が写せる書き方で書き直したもの。
+crate = "html-escape"
+# Charon はここから始めて、呼ばれる関数を写す。
+start-from = ["escape_into", "space_between"]
+
+[proofs]
+# Lake のプロジェクト。写した Lean は lean/generated/ に入る。
+dir = "lean"
+
+[check]
+# 名前が変わったり消えたりしたら `h5i app check` が落ちるように、主な定理を挙げる。
+theorems = [
+  "pdf2html_proof_html.escape_into_safe",
+  "pdf2html_proof_html.space_between_spec",
+]
+
+# 証明が退けるべき誤り（`h5i app mutate`）。どれかが証明を通ったら、仕様が弱すぎる。
+# `old` は html-escape/src/lib.rs にちょうど 1 回現れる。
+
+[[mutant]]
+name = "apostrophe_not_escaped"
+file = "html-escape/src/lib.rs"
+old = "} else if cp == 0x27 {"
+new = "} else if cp == 0x28 {"
+
+[[mutant]]
+name = "lt_not_escaped"
+file = "html-escape/src/lib.rs"
+old = "} else if cp == 0x3C {"
+new = "} else if cp == 0x3D {"
+
+[[mutant]]
+name = "fourth_byte_unbounded"
+file = "html-escape/src/lib.rs"
+old = "if cp > 0x10FFFF || (0xD800 <= cp && cp <= 0xDFFF) {"
+new = "if cp == 0x110000 || (0xD800 <= cp && cp <= 0xDFFF) {"
+
+[[mutant]]
+name = "space_ratio_changed"
+file = "html-escape/src/lib.rs"
+old = "(font_size as i64) * 15"
+new = "(font_size as i64) * 16"
+
+[[mutant]]
+name = "coord_diff_in_i64_dropped"
+file = "html-escape/src/lib.rs"
+old = "(gap as i64) * 100"
+new = "((gap * 100) as i64)"
