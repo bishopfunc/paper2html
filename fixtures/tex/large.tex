@@ -47,7 +47,7 @@ We write the two main steps as a pair of aligned lines,
     w_{n+1} &= w_n - \alpha_{#1}^2 (w_n - u_n) .
   \end{aligned}
 \end{equation}
-The cost of one update is $\mathcal{O}(n \log n)$ for a window of $n$ readings.
+The cost of one update is $\mathcal{O}(n \log n)$ for a window of that many readings.
 Whenever $x \in A$ holds, the update simplifies, and the tail decays like $e^{-x^2}$.
 We use this fact in the next case as well, so it is worth remembering.
 \begin{equation}

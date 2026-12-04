@@ -23,10 +23,10 @@ const texDir = join(repoRoot, 'fixtures', 'tex');
 const pdfDir = join(repoRoot, 'fixtures', 'pdf');
 const sources = readdirSync(texDir).filter((f) => f.endsWith('.tex'));
 const assets = mkdtempSync(join(tmpdir(), 'pdf2html-fixture-images-'));
-writeFixtureImages(assets);
 // 末尾の区切りは、TeX の既定の探す場所を残すため。
 const TEXINPUTS = `${assets}${delimiter}`;
 try {
+  writeFixtureImages(assets);
   for (const source of sources) {
     const name = source.slice(0, -'.tex'.length);
     const work = mkdtempSync(join(tmpdir(), 'pdf2html-fixtures-'));
