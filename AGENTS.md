@@ -7,7 +7,7 @@
 
 | 場所 | 中身 |
 |---|---|
-| `crates/pdf2html-core/` | Rust のコア。字形の列から読み順とブロックを決め、HTML と TeX を組み立てる（ADR-0002、ADR-0006（提案）） |
+| `crates/pdf2html-core/` | Rust のコア。字形の列から読み順とブロックを決め、HTML と TeX を組み立てる。変換の流れと、モジュールごとの関数の形と担当は `src/lib.rs` の先頭の doc コメントにある（ADR-0002、ADR-0006（提案）） |
 | `crates/pdf2html-wasm/` | コアを wasm-bindgen で包む薄い層（ADR-0002） |
 | `extension/src/background/` | service worker。アイコンが押されたら、タブの URL を確かめて viewer を開く（ADR-0003） |
 | `extension/src/viewer/` | viewer ページ。PDF を取得し、WASM で変換し、KaTeX で数式を描く（ADR-0002、ADR-0004、ADR-0005） |
@@ -20,6 +20,7 @@
 | `proofs/` | h5i（Lean 4）の証明。ADR-0006 が承認され、Phase 0 で証明できると分かったら作る（ADR-0006（提案）） |
 | `store/` | Chrome Web Store 用の説明文、スクリーンショット、プライバシーポリシー（ADR-0003） |
 | `bench/` | 変換時間を測るスクリプト（設計書 14 章「テスト方針」） |
+| `scripts/` | 開発のスクリプト（ツールチェーンの確かめ、wasm-pack の導入、fixtures の作り直し、zip の作成）。Node で TypeScript のまま動かす |
 | [docs/features.md](docs/features.md) | 機能一覧。今ある機能と一言の説明 |
 | [docs/glossary.md](docs/glossary.md) | 用語集。開発の用語の意味 |
 | [docs/design_doc/](docs/design_doc/README.md) | 設計書。仕様の正本 |
@@ -46,16 +47,19 @@
 ## コマンド
 
 ```sh
-npm run setup                # 依存を入れる（rustup target add wasm32-unknown-unknown、npm ci、Playwright の Chromium）
-npm run check                # 型検査と単体テスト（cargo fmt --check、cargo clippy -D warnings、cargo test、tsc --noEmit、vitest run）。変更のたびに通す
+npm run setup                # 依存を入れる（rust-toolchain.toml の Rust と wasm32 のターゲット、.tools/ の wasm-pack、npm ci、Playwright の Chromium）
+npm run check                # 型検査と単体テストと結合テスト（cargo fmt --check、cargo clippy -D warnings、cargo test、wasm-pack build、tsc --noEmit、vitest run）。変更のたびに通す
 npx vitest run <file>        # TypeScript のテストを 1 ファイルだけ流す
 cargo test -p pdf2html-core <name>  # Rust のテストを名前で絞って流す
 npm run e2e                  # E2E（npm run build の後に Playwright）
-npm run bench                # fixtures/pdf/ の各 PDF の変換時間を測り、1 秒を超えたら失敗する（測る範囲は設計書 15 章 U16 で確認待ち）
+npm run bench                # fixtures/pdf/ の各 PDF の変換時間を測り、PDF の取得を終えてから 1 秒を超えたら失敗する（設計書 15 章 U16）
 npm run fixtures             # fixtures/tex/ から fixtures/pdf/ を作り直す（pdflatex）
 npm run build                # dist/ に拡張を作る（wasm-pack build、vite build）
 npm run package              # dist/ を Chrome Web Store に上げる zip にする
 ```
+
+PATH で Homebrew の `rustc` が rustup の代理（`~/.cargo/bin`）より先に見つかると、`rust-toolchain.toml` が読まれないので、`npm run check` と `npm run build` は始めに止まる（`scripts/check-toolchain.ts`）。
+シェルの設定で、PATH の先頭に `$HOME/.cargo/bin` を置く（`export PATH="$HOME/.cargo/bin:$PATH"`）。
 
 ## 原則
 

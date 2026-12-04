@@ -1,0 +1,67 @@
+// 数式を KaTeX で描き、別行数式に「TeX をコピー」を足す（設計書 7 章「KaTeX での描画とコピー」、ADR-0004）。
+// 描くのは、html を確かめたあと、viewer の文書に差し込む前の DocumentFragment の中にする。
+// katex.renderToString の結果を innerHTML に入れる書き方はしない（docs/dev/security.md「読み込む PDF の中身」）。
+
+import katex from 'katex';
+import type { MathOutput } from '../shared/convert.ts';
+
+/** KaTeX の設定（ADR-0004、設計書 7 章）。macros は数式ごとに新しいオブジェクトを渡す。 */
+export function katexOptions(display: boolean): katex.KatexOptions {
+  return {
+    displayMode: display,
+    output: 'htmlAndMathml',
+    throwOnError: true,
+    trust: false,
+    strict: 'error',
+    maxSize: 10,
+    maxExpand: 1000,
+    macros: {},
+  };
+}
+
+/** 描いた結果。failed は TeX がないか KaTeX が例外を投げた数式の番号（画像にするもの）。 */
+export interface MathRenderResult {
+  failed: number[];
+}
+
+/**
+ * fragment の中の [data-math] の要素に数式を描く。
+ * @param onCopy 「TeX をコピー」が押されたときに呼ぶ関数。
+ */
+export function renderMath(
+  fragment: DocumentFragment,
+  math: readonly MathOutput[],
+  onCopy: (tex: string, button: HTMLButtonElement) => void,
+): MathRenderResult {
+  const failed: number[] = [];
+  for (const el of fragment.querySelectorAll<HTMLElement>('[data-math]')) {
+    const index = Number(el.dataset['math']);
+    const item = math[index];
+    if (item === undefined) continue;
+    const tex = item.tex;
+    if (tex === null) {
+      failed.push(index);
+      continue;
+    }
+    try {
+      katex.render(tex, el, katexOptions(item.display));
+    } catch {
+      // 1 つの数式の失敗で変換を止めず、その数式だけ画像にする（設計書 13 章）。
+      el.replaceChildren();
+      failed.push(index);
+      continue;
+    }
+    if (item.display) {
+      const doc = el.ownerDocument;
+      const button = doc.createElement('button');
+      button.type = 'button';
+      button.className = 'copy-tex';
+      button.textContent = 'TeX をコピー';
+      button.addEventListener('click', () => {
+        onCopy(tex, button);
+      });
+      el.after(button);
+    }
+  }
+  return { failed };
+}

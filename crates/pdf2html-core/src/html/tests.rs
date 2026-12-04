@@ -1,0 +1,331 @@
+// HTML のエスケープと許可リストの書き出し（設計書 5 章「HTML のエスケープと許可するタグ」、14 章「安全性」、
+// ADR-0006 の証明の候補 1、2）。
+
+use super::*;
+use crate::types::{
+    ExcludedCounts, FigureItem, FigureKind, Heading, IdKind, MathItem, MathSpan, Reference, Region,
+    Section, TableCell, TableRow,
+};
+use proptest::prelude::*;
+
+fn text(s: &str) -> Inline {
+    Inline::Text {
+        text: s.as_bytes().to_vec(),
+        bold: false,
+        italic: false,
+    }
+}
+
+fn empty_doc() -> Document {
+    Document {
+        title: Vec::new(),
+        authors: Vec::new(),
+        abstract_blocks: Vec::new(),
+        sections: Vec::new(),
+        math: Vec::new(),
+        figures: Vec::new(),
+        tables: Vec::new(),
+        references: Vec::new(),
+        glyph_count: 0,
+        excluded: ExcludedCounts::default(),
+    }
+}
+
+#[test]
+fn テキストの特別な文字を実体参照にする() {
+    let mut out = Vec::new();
+    escape_into(&mut out, b"a<b>&\"c'");
+    assert_eq!(out, b"a&lt;b&gt;&amp;&quot;c&#39;".to_vec());
+}
+
+#[test]
+fn 文字の向きを変える制御文字と_c0_の制御文字を取り除く() {
+    let mut out = Vec::new();
+    escape_into(
+        &mut out,
+        "a\u{202E}b\u{0}c\u{1F}d\te\nf\u{2066}g\u{200F}h\u{061C}i\rj".as_bytes(),
+    );
+    assert_eq!(out, "abcd\te\nfghij".as_bytes().to_vec());
+}
+
+#[test]
+fn 正しくない_utf8_を置換文字にする() {
+    assert_eq!(
+        sanitize(&[b'a', 0xff, b'b']),
+        "a\u{FFFD}b".as_bytes().to_vec()
+    );
+    // サロゲートを UTF-8 にしたもの（ED A0 80）は正しくない。
+    assert_eq!(
+        sanitize(&[0xed, 0xa0, 0x80]),
+        "\u{FFFD}\u{FFFD}\u{FFFD}".as_bytes().to_vec()
+    );
+}
+
+#[test]
+fn sanitize_はエスケープしない() {
+    assert_eq!(sanitize("<a>\u{202E}".as_bytes()), b"<a>".to_vec());
+}
+
+#[test]
+fn 段落と見出しを決めた形で書き出す() {
+    let mut doc = empty_doc();
+    doc.sections.push(Section {
+        heading: Some(Heading {
+            level: 1,
+            number: Some(b"1".to_vec()),
+            text: b"Intro <x>".to_vec(),
+            id: Id::new(IdKind::Section, b"1").expect("ID"),
+        }),
+        blocks: vec![Block::Paragraph(vec![text("a & b"), Inline::Math(0)])],
+    });
+    assert_eq!(
+        String::from_utf8(render_document(&doc)).expect("UTF-8"),
+        "<section id=\"sec-1\"><h2 data-testid=\"viewer-heading\"><span class=\"heading-number\">1</span> Intro &lt;x&gt;</h2>\
+<p data-testid=\"viewer-paragraph\">a &amp; b<span class=\"math-inline\" data-math=\"0\" data-testid=\"viewer-math\"></span></p></section>"
+    );
+}
+
+#[test]
+fn 別行数式と図と表と参考文献を決めた形で書き出す() {
+    let mut doc = empty_doc();
+    doc.math.push(MathItem {
+        display: true,
+        tex: Some(b"x".to_vec()),
+        span: MathSpan {
+            number: Some(b"3".to_vec()),
+            ..MathSpan::default()
+        },
+        id: Id::new(IdKind::Equation, b"3"),
+    });
+    doc.figures.push(FigureItem {
+        kind: FigureKind::Figure,
+        region: Region {
+            rect: crate::types::Rect {
+                x: 0,
+                y: 0,
+                w: 640,
+                h: 320,
+            },
+            ..Region::default()
+        },
+        id: Id::new(IdKind::Figure, b"1"),
+        caption: vec![text("Figure 1: A")],
+        alt: b"Figure 1: A".to_vec(),
+    });
+    doc.tables.push(TableItem {
+        id: Id::new(IdKind::Table, b"1"),
+        caption: vec![text("Table 1")],
+        columns: 2,
+        rows: vec![
+            TableRow {
+                header: true,
+                cells: vec![TableCell {
+                    colspan: 9,
+                    content: vec![text("h")],
+                }],
+            },
+            TableRow {
+                header: false,
+                cells: vec![
+                    TableCell {
+                        colspan: 1,
+                        content: vec![text("a")],
+                    },
+                    TableCell {
+                        colspan: 1,
+                        content: vec![text("b")],
+                    },
+                ],
+            },
+        ],
+    });
+    doc.references.push(Reference {
+        id: Id::new(IdKind::Bib, b"1").expect("ID"),
+        label: b"[1]".to_vec(),
+        body: vec![text("K.")],
+    });
+    doc.sections.push(Section {
+        heading: None,
+        blocks: vec![
+            Block::DisplayMath(0),
+            Block::Figure(0),
+            Block::Table(0),
+            Block::References(vec![0]),
+        ],
+    });
+    let html = String::from_utf8(render_document(&doc)).expect("UTF-8");
+    assert_eq!(
+        html,
+        "<section>\
+<div class=\"equation\" id=\"eq-3\"><div class=\"math-display\" data-math=\"0\" data-testid=\"viewer-math\"></div><span class=\"equation-number\">(3)</span></div>\
+<figure id=\"fig-1\"><div class=\"figure-frame\" data-figure=\"0\" data-ratio=\"640/320\" data-testid=\"viewer-figure\"></div><figcaption>Figure 1: A</figcaption></figure>\
+<figure id=\"tab-1\"><figcaption>Table 1</figcaption><table data-testid=\"viewer-table\"><thead><tr><th colspan=\"2\">h</th></tr></thead><tbody><tr><td>a</td><td>b</td></tr></tbody></table></figure>\
+<ol class=\"references\"><li id=\"bib-1\" data-testid=\"viewer-reference\"><span class=\"reference-label\">[1]</span> K.</li></ol>\
+</section>"
+    );
+}
+
+const TAGS: &[&str] = &[
+    "section",
+    "h1",
+    "h2",
+    "h3",
+    "h4",
+    "p",
+    "span",
+    "div",
+    "a",
+    "b",
+    "i",
+    "sup",
+    "sub",
+    "figure",
+    "figcaption",
+    "table",
+    "thead",
+    "tbody",
+    "tr",
+    "th",
+    "td",
+    "ol",
+    "li",
+];
+const ATTRS: &[&str] = &[
+    "id",
+    "class",
+    "colspan",
+    "data-math",
+    "data-figure",
+    "data-ratio",
+    "data-testid",
+    "href",
+];
+
+/// コアとは別に書いた、出力の HTML の検査。タグと属性が許可リストの中にあり、属性の値が `"` で囲まれ、
+/// タグが釣り合うことを確かめ、テキストの部分を返す。
+fn check_html(html: &str) -> Result<String, String> {
+    let bytes = html.as_bytes();
+    let mut stack: Vec<String> = Vec::new();
+    let mut texts = String::new();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'<' {
+            let end = html[i..].find('>').ok_or("閉じない <")? + i;
+            let inner = &html[i + 1..end];
+            if let Some(name) = inner.strip_prefix('/') {
+                let top = stack.pop().ok_or("開いていないタグを閉じた")?;
+                if top != name {
+                    return Err(format!("釣り合わない: {top} と {name}"));
+                }
+            } else {
+                let mut parts = inner.splitn(2, ' ');
+                let name = parts.next().unwrap_or("");
+                if !TAGS.contains(&name) {
+                    return Err(format!("許可しないタグ: {name}"));
+                }
+                let mut rest = parts.next().unwrap_or("");
+                while !rest.is_empty() {
+                    let eq = rest.find("=\"").ok_or("属性の値が \" で囲まれていない")?;
+                    let attr = &rest[..eq];
+                    if !ATTRS.contains(&attr) {
+                        return Err(format!("許可しない属性: {attr}"));
+                    }
+                    let after = &rest[eq + 2..];
+                    let close = after.find('"').ok_or("閉じない属性の値")?;
+                    let value = &after[..close];
+                    if value.contains('<') || value.contains('>') {
+                        return Err("属性の値に < か > がある".into());
+                    }
+                    rest = after[close + 1..].trim_start();
+                }
+                stack.push(name.to_string());
+            }
+            i = end + 1;
+        } else {
+            if bytes[i] == b'>' {
+                return Err("テキストに > がある".into());
+            }
+            let next = html[i..].find('<').map_or(bytes.len(), |n| n + i);
+            texts.push_str(&html[i..next]);
+            i = next;
+        }
+    }
+    if stack.is_empty() {
+        Ok(texts)
+    } else {
+        Err("閉じていないタグがある".into())
+    }
+}
+
+fn arb_inline() -> impl Strategy<Value = Inline> {
+    prop_oneof![
+        (any::<String>(), any::<bool>(), any::<bool>()).prop_map(|(s, bold, italic)| {
+            Inline::Text {
+                text: s.into_bytes(),
+                bold,
+                italic,
+            }
+        }),
+        (0usize..3).prop_map(Inline::Math),
+        (any::<String>(), "[a-z0-9-]{1,8}").prop_map(|(s, id)| Inline::Link {
+            text: s.into_bytes(),
+            target: Id::new(IdKind::Bib, id.as_bytes()).expect("ID"),
+        }),
+    ]
+}
+
+fn arb_doc() -> impl Strategy<Value = Document> {
+    (
+        prop::collection::vec(prop::collection::vec(arb_inline(), 0..4), 0..4),
+        prop::collection::vec(any::<String>(), 0..3),
+        any::<String>(),
+    )
+        .prop_map(|(paragraphs, headings, label)| {
+            let mut doc = empty_doc();
+            for (i, h) in headings.iter().enumerate() {
+                doc.sections.push(Section {
+                    heading: Some(Heading {
+                        level: (i % 4) as u8,
+                        number: Some(h.clone().into_bytes()),
+                        text: h.clone().into_bytes(),
+                        id: Id::numbered(IdKind::Section, b"u-", i),
+                    }),
+                    blocks: paragraphs.iter().cloned().map(Block::Paragraph).collect(),
+                });
+            }
+            doc.references.push(Reference {
+                id: Id::numbered(IdKind::Bib, b"", 1),
+                label: label.into_bytes(),
+                body: vec![text("x")],
+            });
+            doc.sections.push(Section {
+                heading: None,
+                blocks: vec![Block::References(vec![0])],
+            });
+            doc
+        })
+}
+
+proptest! {
+    // ADR-0006 の証明の候補 1、2：PDF 由来の文字列はタグにも属性にもならず、タグは釣り合い、許可リストの中にある。
+    #[test]
+    fn どんな文字列を入れてもタグと属性は許可リストの中にあり釣り合う(doc in arb_doc()) {
+        let html = String::from_utf8(render_document(&doc)).expect("UTF-8");
+        let checked = check_html(&html);
+        prop_assert!(checked.is_ok(), "{:?}: {}", checked, html);
+    }
+
+    #[test]
+    fn エスケープした文字列には特別な文字も取り除く文字も残らない(s in any::<String>()) {
+        let mut out = Vec::new();
+        escape_into(&mut out, s.as_bytes());
+        let out = String::from_utf8(out).expect("UTF-8");
+        prop_assert!(!out.contains(['<', '>', '"', '\'']));
+        prop_assert!(!out.chars().any(|c| is_stripped(c as u32)));
+    }
+
+    #[test]
+    fn sanitize_の出力は正しい_utf8_になる(bytes in prop::collection::vec(any::<u8>(), 0..64)) {
+        prop_assert!(String::from_utf8(sanitize(&bytes)).is_ok());
+    }
+}

@@ -1,0 +1,27 @@
+# Cargo のワークスペース。コアと、コアを wasm-bindgen で包む層を分ける（ADR-0002、設計書 4 章）。
+[workspace]
+resolver = "3"
+members = ["crates/pdf2html-core", "crates/pdf2html-wasm"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.93"
+publish = false
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+
+[workspace.lints.clippy]
+# panic しうる書き方をコアと詰め替えの層で使わない（設計書 13 章「WASM の読み込みか実行の失敗」）。
+unwrap_used = "warn"
+expect_used = "warn"
+panic = "warn"
+
+[profile.release]
+# WASM のファイルサイズを小さくする。
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"

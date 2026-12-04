@@ -12,6 +12,10 @@ test-results/
 playwright-report/
 target/
 extension/pkg/
+pdf2html-*.zip
+
+# 開発の道具（scripts/install-tools.ts が cargo install --root で入れる）
+.tools/
 
 # OS とエディタ
 .DS_Store

@@ -1,0 +1,17 @@
+# コア。字形の列から行、ブロック、読み順を決め、HTML と TeX を組み立てる（ADR-0002、設計書 4 章）。
+# wasm-bindgen にも外部のクレートにも依存しない（設計書 4 章「コアの書き方」）。
+[package]
+name = "pdf2html-core"
+description = "PDF の字形の列から、論文の HTML と TeX を組み立てるコア"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+
+[dev-dependencies]
+proptest = "1.12.0"
+
+[lints]
+workspace = true

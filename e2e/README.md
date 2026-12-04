@@ -1,0 +1,17 @@
+# E2E
+
+拡張を読み込んだ Chromium で viewer を開き、テスト用 PDF を変換した表示を確かめる。
+書き方は [docs/dev/e2e.md](../docs/dev/e2e.md) に従う。
+共通の準備（拡張の読み込み、ローカルの HTTP サーバー、外への通信の遮断、エラーの収集）は [fixtures.ts](fixtures.ts) にある。
+
+```sh
+npm run e2e   # npm run build のあと playwright test
+```
+
+## 流れと確かめること
+
+| 流れ | 確かめること | テスト |
+|---|---|---|
+| `basic.pdf` を `viewer.html?src=` で開く | 本文の語が段落に出て、状態の行とエラーが消え、「元の PDF」が出る | [viewer.spec.ts](viewer.spec.ts) |
+| `basic.pdf` を開いて変換を終える | `pdf2html:convert` と `pdf2html:after-fetch` の measure が記録される | [viewer.spec.ts](viewer.spec.ts) |
+| `src` に `javascript:` を入れて開く | 取得せずにエラーの文言を出し、「元の PDF を開く」を出さない | [viewer.spec.ts](viewer.spec.ts) |

@@ -9,17 +9,31 @@ E2E の作法は [e2e.md](e2e.md) に分ける。
 |---|---|---|---|
 | 単体（Rust） | コアの関数の振る舞い（行、ブロック、読み順、HTML と TeX の組み立て） | `cargo test` と proptest（`crates/pdf2html-core/`） | 動く |
 | 単体（TypeScript） | 字形の抽出と座標の丸め、メッセージの検査、タブの URL の検査 | Vitest（`extension/test/`） | 動く |
-| 結合（TypeScript と WASM） | ビルドしたコアの WASM を TypeScript から呼ぶと、決めておいた受け渡しの型の入力から、期待どおりの HTML と TeX ができること。生成した TeX と許可リストのコマンドを、KaTeX が例外を出さずに描けること | Vitest（`extension/test/integration/`）。`wasm-pack build` の後に流し、KaTeX は `renderToString` で DOM なしに呼ぶ | 動く |
+| 結合（TypeScript と WASM） | ビルドしたコアの WASM を TypeScript から呼ぶと、決めておいた受け渡しの型の入力から、期待どおりの HTML と TeX ができること。受け渡しの並べ方と上限の定数が TypeScript と Rust で同じこと。生成した TeX と許可リストのコマンドを、KaTeX が例外を出さずに描けること | Vitest（`extension/test/integration/`）。`npm run check` が `npm run build:wasm` の後に流す。KaTeX は `renderToString` で DOM なしに呼ぶ | 動く |
 | 出力の読み直し | 出力の HTML をコアとは別の実装で読んだときに、HTML として正しいこと | 未定 | 道具がなければ飛ばす |
 | E2E | 拡張を読み込んだ Chromium で、テスト用 PDF を変換した viewer の表示 | Playwright（`e2e/`） | 動く |
 | 速さ | `fixtures/pdf/` の各 PDF の変換が 1 秒以内に終わること（測る範囲と測り方は、設計書 14 章「速さ」と 15 章 U16 で確認待ち） | `npm run bench`（`bench/`） | 未定 |
 | 証明 | コアの性質（ADR-0006 の候補） | h5i（`proofs/`） | 未定（ADR-0006 は提案） |
 | 手動 | 実在の論文の PDF での変換、本物の Chrome の PDF ビューアのタブからの操作、配布物（zip）として動くこと | 手元の Chrome | 動かさない |
 
-<!-- TODO(template): 次の 3 つを決めて表を直す。出力の読み直しで HTML を検査する道具。速さと証明を CI で流すか。結合の層を npm run check に含めるか（wasm-pack build の時間を測ってから決める） -->
+<!-- TODO(template): 次の 2 つを決めて表を直す。出力の読み直しで HTML を検査する道具。速さと証明を CI で流すか -->
+
+結合の層は `npm run check` に含める。
+`npm run build:wasm`（wasm-pack 0.15.1、release）は、`target/` のない状態から 14.4 秒、変更のない 2 回目は 0.2 秒だった（Apple M5、macOS、2026-12-04）。
+変更のたびに流しても待ち時間が小さく、受け渡しの型の食い違いをその変更のうちに見つけられるため。
 
 表の上の層ほど速く、下の層ほど本物に近い。
 確かめたいことは、確かめられる層のうち、いちばん上の層で書く。
+
+## テストの置き場所
+
+| 層 | 置き場所 |
+|---|---|
+| 単体（Rust） | 対象のモジュールの中の `#[cfg(test)] mod tests`。長くなったら `src/<モジュール>/tests.rs` に分ける。共有の入力の組み立ては `crates/pdf2html-core/src/test_support.rs` |
+| 単体（TypeScript） | `extension/test/<対象>.test.ts`。DOM が要るファイルは先頭に `// @vitest-environment jsdom` を書く |
+| 結合（TypeScript と WASM） | `extension/test/integration/<対象>.test.ts`。WASM の読み込みは `extension/test/integration/wasm.ts` を使う |
+| E2E | `e2e/<画面>.spec.ts`。共通の準備は `e2e/fixtures.ts`、流れの一覧は `e2e/README.md` |
+| 速さ | `bench/<対象>.bench.ts`（`e2e/fixtures.ts` を使う） |
 
 ## 変更の種類ごとに足すテスト
 

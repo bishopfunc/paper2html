@@ -1,0 +1,4 @@
+# テストの中では unwrap、expect、panic を許す（Cargo.toml の [workspace.lints.clippy]）。
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-panic-in-tests = true

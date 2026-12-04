@@ -1,0 +1,9 @@
+# Rust のツールチェーンを固定する（AGENTS.md「コマンド」、docs/dev/testing.md）。
+# 版を固定するのは、手元と CI で clippy の警告と rustfmt の結果をそろえるため。
+# rustup の代理（~/.cargo/bin/cargo など）だけがこのファイルを読む。
+# Homebrew の rustc が先に見つかると無視されるので、scripts/check-toolchain.mjs で確かめる。
+[toolchain]
+channel = "1.93.1"
+components = ["rustfmt", "clippy"]
+targets = ["wasm32-unknown-unknown"]
+profile = "minimal"

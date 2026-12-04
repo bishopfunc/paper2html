@@ -1,0 +1,20 @@
+// DOM で動くコード（service worker、viewer、shared）と、テスト、E2E、bench、scripts、設定ファイルの型検査。
+// 抽出 Worker の入口（extension/src/extract/worker.ts）は、Worker の型で tsconfig.worker.json が検査する。
+{
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    "types": ["chrome", "node", "vite/client"]
+  },
+  "include": [
+    "extension/src/**/*.ts",
+    "extension/test/**/*.ts",
+    "e2e/**/*.ts",
+    "bench/**/*.ts",
+    "scripts/**/*.ts",
+    "vite.config.ts",
+    "vitest.config.ts",
+    "playwright.config.ts"
+  ],
+  "exclude": ["extension/src/extract/worker.ts"]
+}

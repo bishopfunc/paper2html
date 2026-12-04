@@ -1,0 +1,147 @@
+/* viewer の配置（設計書 9 章「表示の状態」）。値は tokens.css のトークンで参照する。 */
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background: var(--color-surface);
+  color: var(--color-text);
+  font-family: var(--font-body);
+  font-size: var(--font-size-body);
+  line-height: var(--line-height-body);
+}
+
+.topbar {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border-bottom: 1px solid var(--color-border);
+  font-family: var(--font-ui);
+}
+
+.topbar-title {
+  margin: 0;
+  font-size: 1.25rem;
+  line-height: 1.3;
+}
+
+.topbar-authors {
+  margin: var(--space-1) 0 0;
+  color: var(--color-text-muted);
+  font-size: var(--font-size-small);
+}
+
+.button {
+  padding: var(--space-1) var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  background: var(--color-surface-raised);
+  color: var(--color-text);
+  font: inherit;
+  font-family: var(--font-ui);
+  font-size: var(--font-size-small);
+  cursor: pointer;
+  transition: border-color var(--transition);
+}
+
+.button:hover {
+  border-color: var(--color-accent);
+}
+
+.button:focus-visible,
+.copy-tex:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+
+.status {
+  margin: 0;
+  padding: var(--space-2) var(--space-4);
+  color: var(--color-text-muted);
+  font-family: var(--font-ui);
+  font-size: var(--font-size-small);
+}
+
+.error {
+  max-width: var(--column-max);
+  margin: var(--space-5) auto;
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--color-error);
+  border-radius: var(--radius);
+  font-family: var(--font-ui);
+}
+
+.error-message {
+  margin: 0 0 var(--space-3);
+}
+
+.error-actions {
+  display: flex;
+  gap: var(--space-2);
+}
+
+.layout {
+  display: flex;
+  gap: var(--space-5);
+  justify-content: center;
+  padding: var(--space-4);
+}
+
+.toc {
+  flex: 0 0 var(--toc-width);
+  font-family: var(--font-ui);
+  font-size: var(--font-size-small);
+}
+
+.article {
+  flex: 0 1 var(--column-max);
+  min-width: 0;
+}
+
+.equation {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.math-display {
+  flex: 1 1 auto;
+  overflow-x: auto;
+}
+
+.copy-tex {
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  background: var(--color-surface-raised);
+  color: var(--color-text);
+  font-family: var(--font-ui);
+  font-size: var(--font-size-small);
+  cursor: pointer;
+}
+
+.figure-frame {
+  width: 100%;
+  background: var(--color-surface-raised);
+}
+
+.references {
+  padding-left: 0;
+  list-style: none;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+@media (max-width: 60rem) {
+  .layout {
+    flex-direction: column;
+  }
+
+  .toc {
+    flex-basis: auto;
+  }
+}

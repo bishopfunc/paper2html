@@ -1,0 +1,27 @@
+% 1 段組みの最小の論文（docs/dev/testing.md「テスト用のデータ」）。
+% 題名、著者、概要、番号つきの節と小節、段落、インライン数式、式の番号つきの別行数式を 1 つずつ含む。
+% E2E（e2e/）と bench（bench/）が使う。npm run fixtures で fixtures/pdf/basic.pdf を作り直す。
+\pdftrailerid{pdf2html-basic}
+\documentclass{article}
+\usepackage{amsmath}
+\title{A Minimal Paper for pdf2html}
+\author{Alice Example \and Bob Example}
+\date{}
+\begin{document}
+\maketitle
+\begin{abstract}
+This paper is a minimal fixture. It has one section with a subsection and a numbered equation.
+\end{abstract}
+
+\section{Introduction}
+The quick brown fox jumps over the lazy dog. We write $x = 1$ and $f(x)$ inline.
+Readers should see this paragraph as plain text in the viewer.
+
+\subsection{Setting}
+Let $a$ and $b$ be real numbers. Then
+\begin{equation}
+  a^2 + b^2 \ge 2ab .
+\end{equation}
+This inequality closes the section.
+
+\end{document}

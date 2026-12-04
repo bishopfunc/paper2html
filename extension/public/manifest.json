@@ -1,0 +1,29 @@
+{
+  "manifest_version": 3,
+  "name": "pdf2html",
+  "version": "0.1.0",
+  "description": "PDF の論文を、読みやすい HTML に変換して新しいタブで開きます。変換はブラウザの中だけで行います。",
+  "action": {
+    "default_title": "HTML に変換",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "32": "icons/icon32.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    }
+  },
+  "icons": {
+    "16": "icons/icon16.png",
+    "32": "icons/icon32.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "permissions": ["activeTab"],
+  "content_security_policy": {
+    "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'"
+  }
+}
