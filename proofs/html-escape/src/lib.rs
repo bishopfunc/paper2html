@@ -5,6 +5,9 @@
 //! 出力がコアの関数と同じことは、このファイルの末尾の proptest で確かめる。
 //! 証明は `proofs/lean/` にあり、`h5i app extract` がこのクレートから写した `proofs/lean/generated/` について述べる。
 //!
+//! コアの `html` モジュールを同じ書き方に直し、`proofs/h5i-app.toml` の `crate` をコアに向けたら、このクレートは消す
+//! （ADR-0006「統合に残したこと」）。
+//!
 //! 書き方の決まり（設計書 4 章「証明の対象のモジュール」）：
 //! - `char::from_u32`、`char::encode_utf8`、`str::as_bytes`、`RangeInclusive::contains` を使わない。
 //!   コアの関数を写したとき、この 4 つは Aeneas のライブラリにモデルがなく、中身のない `axiom` になったため。
@@ -156,7 +159,8 @@ pub const COORD_LIMIT: i32 = 16_777_216;
 /// 前の字形の右端と次の字形の左端の隙間が、フォントサイズの 0.15 倍を超えるか
 /// （設計書 7 章「段組みと読み順の復元」の手順 2、`thresholds::SPACE_GAP`）。
 ///
-/// 座標は `i32`（1/64 pt）で、絶対値が [`COORD_LIMIT`] 以下であることを前提にする。
+/// 座標は `i32`（1/64 pt）で、コアが受け取る範囲にあることを前提にする。
+/// 左端とフォントサイズは絶対値が [`COORD_LIMIT`] 以下、右端は位置と幅の和なので `-COORD_LIMIT` 以上 `2 * COORD_LIMIT` 以下。
 /// 差は `i32` で求め、比との積は `i64` で求める（設計書 4 章「コアの全体の決まり」）。
 /// Lean の側で、前提の範囲ではどの演算もあふれないことを証明する。
 pub fn space_between(prev_right: i32, next_left: i32, font_size: i32) -> bool {
@@ -202,6 +206,47 @@ mod tests {
         );
     }
 
+    fn utf8(cp: u32) -> Vec<u8> {
+        let mut out = Vec::new();
+        push_code_point(&mut out, cp);
+        out
+    }
+
+    #[test]
+    fn utf8_のバイト数が変わる境目のコードポイントを正しく組み立てる() {
+        assert_eq!(utf8(0x7F), vec![0x7F]);
+        assert_eq!(utf8(0x80), vec![0xC2, 0x80]);
+        assert_eq!(utf8(0x7FF), vec![0xDF, 0xBF]);
+        assert_eq!(utf8(0x800), vec![0xE0, 0xA0, 0x80]);
+        assert_eq!(utf8(0xFFFF), vec![0xEF, 0xBF, 0xBF]);
+        assert_eq!(utf8(0x10000), vec![0xF0, 0x90, 0x80, 0x80]);
+        assert_eq!(utf8(0x10FFFF), vec![0xF4, 0x8F, 0xBF, 0xBF]);
+    }
+
+    #[test]
+    fn サロゲートと_u10ffff_を超える値は_ufffd_にする() {
+        assert_eq!(utf8(0xD7FF), vec![0xED, 0x9F, 0xBF]);
+        assert_eq!(utf8(0xD800), vec![0xEF, 0xBF, 0xBD]);
+        assert_eq!(utf8(0xDFFF), vec![0xEF, 0xBF, 0xBD]);
+        assert_eq!(utf8(0xE000), vec![0xEE, 0x80, 0x80]);
+        assert_eq!(utf8(0x110000), vec![0xEF, 0xBF, 0xBD]);
+        assert_eq!(utf8(u32::MAX), vec![0xEF, 0xBF, 0xBD]);
+    }
+
+    #[test]
+    fn 隙間がフォントサイズの_0_15_倍ちょうどなら空白にせず_超えたら空白にする() {
+        assert!(!space_between(0, 15, 100));
+        assert!(space_between(0, 16, 100));
+    }
+
+    #[test]
+    fn 範囲の端の座標でもあふれずに比べる() {
+        // 差は -3 × 2^24 で、i32 に収まる。
+        assert!(!space_between(2 * COORD_LIMIT, -COORD_LIMIT, 0));
+        // 差は 2^25 で、100 を掛けると i32 からあふれるが、i64 で比べる。
+        assert!(space_between(-COORD_LIMIT, COORD_LIMIT, COORD_LIMIT));
+    }
+
     proptest! {
         // 証明した関数が、コアの関数の写しであることを確かめる（ADR-0006「Phase 0 の結果」）。
         #[test]
@@ -222,7 +267,7 @@ mod tests {
 
         #[test]
         fn 空白の判定がコアのしきい値と同じになる(
-            prev_right in -COORD_LIMIT..=COORD_LIMIT,
+            prev_right in -COORD_LIMIT..=2 * COORD_LIMIT,
             next_left in -COORD_LIMIT..=COORD_LIMIT,
             font_size in 0..=COORD_LIMIT,
         ) {

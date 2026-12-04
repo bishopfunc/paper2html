@@ -20,11 +20,11 @@ set_option maxRecDepth 2048
 namespace pdf2html_proof_html
 
 /-- [pdf2html_proof_html::REPLACEMENT]
-    Source: 'proofs/html-escape/src/lib.rs', lines 18:0-18:32 -/
+    Source: 'proofs/html-escape/src/lib.rs', lines 21:0-21:32 -/
 @[global_simps, irreducible] def REPLACEMENT : Std.U32 := 65533#u32
 
 /-- [pdf2html_proof_html::cont_bits]:
-    Source: 'proofs/html-escape/src/lib.rs', lines 21:0-33:1 -/
+    Source: 'proofs/html-escape/src/lib.rs', lines 24:0-36:1 -/
 def cont_bits
   (s : Slice Std.U8) (i : Std.Usize) (k : Std.Usize) (lo : Std.U8)
   (hi : Std.U8) :
@@ -52,7 +52,7 @@ def cont_bits
   else ok none
 
 /-- [pdf2html_proof_html::decode_char]:
-    Source: 'proofs/html-escape/src/lib.rs', lines 38:0-76:1
+    Source: 'proofs/html-escape/src/lib.rs', lines 41:0-79:1
     Visibility: public -/
 def decode_char
   (s : Slice Std.U8) (i : Std.Usize) : Result (Std.U32 × Std.Usize) := do
@@ -268,7 +268,7 @@ def decode_char
           else ok (REPLACEMENT, 1#usize)
 
 /-- [pdf2html_proof_html::is_stripped]:
-    Source: 'proofs/html-escape/src/lib.rs', lines 80:0-87:1
+    Source: 'proofs/html-escape/src/lib.rs', lines 83:0-90:1
     Visibility: public -/
 def is_stripped (cp : Std.U32) : Result Bool := do
   if cp < 32#u32
@@ -396,7 +396,7 @@ def is_stripped (cp : Std.U32) : Result Bool := do
              else ok (cp = 1564#u32)
 
 /-- [pdf2html_proof_html::scalar_or_replacement]:
-    Source: 'proofs/html-escape/src/lib.rs', lines 90:0-96:1
+    Source: 'proofs/html-escape/src/lib.rs', lines 93:0-99:1
     Visibility: public -/
 def scalar_or_replacement (cp : Std.U32) : Result Std.U32 := do
   if cp > 1114111#u32
@@ -409,7 +409,7 @@ def scalar_or_replacement (cp : Std.U32) : Result Std.U32 := do
     else ok cp
 
 /-- [pdf2html_proof_html::push_utf8]:
-    Source: 'proofs/html-escape/src/lib.rs', lines 99:0-115:1 -/
+    Source: 'proofs/html-escape/src/lib.rs', lines 102:0-118:1 -/
 def push_utf8
   (out : alloc.vec.Vec Std.U8) (c : Std.U32) :
   Result (alloc.vec.Vec Std.U8)
@@ -465,7 +465,7 @@ def push_utf8
         alloc.vec.Vec.push out3 i13
 
 /-- [pdf2html_proof_html::push_code_point]:
-    Source: 'proofs/html-escape/src/lib.rs', lines 119:0-121:1
+    Source: 'proofs/html-escape/src/lib.rs', lines 122:0-124:1
     Visibility: public -/
 def push_code_point
   (out : alloc.vec.Vec Std.U8) (cp : Std.U32) :
@@ -475,7 +475,7 @@ def push_code_point
   push_utf8 out i
 
 /-- [pdf2html_proof_html::push_escaped]:
-    Source: 'proofs/html-escape/src/lib.rs', lines 124:0-138:1
+    Source: 'proofs/html-escape/src/lib.rs', lines 127:0-141:1
     Visibility: public -/
 def push_escaped
   (out : alloc.vec.Vec Std.U8) (cp : Std.U32) :
@@ -520,7 +520,7 @@ def push_escaped
           else push_code_point out cp
 
 /-- [pdf2html_proof_html::escape_into]: loop body 0:
-    Source: 'proofs/html-escape/src/lib.rs', lines 144:4-150:5
+    Source: 'proofs/html-escape/src/lib.rs', lines 147:4-153:5
     Visibility: public -/
 @[rust_loop_body]
 def escape_into_loop.body
@@ -541,7 +541,7 @@ def escape_into_loop.body
   else ok (done out)
 
 /-- [pdf2html_proof_html::escape_into]: loop 0:
-    Source: 'proofs/html-escape/src/lib.rs', lines 144:4-150:5
+    Source: 'proofs/html-escape/src/lib.rs', lines 147:4-153:5
     Visibility: public -/
 @[rust_loop]
 def escape_into_loop
@@ -553,7 +553,7 @@ def escape_into_loop
     (out, i)
 
 /-- [pdf2html_proof_html::escape_into]:
-    Source: 'proofs/html-escape/src/lib.rs', lines 142:0-151:1
+    Source: 'proofs/html-escape/src/lib.rs', lines 145:0-154:1
     Visibility: public -/
 @[reducible]
 def escape_into
@@ -563,7 +563,7 @@ def escape_into
   escape_into_loop out s 0#usize
 
 /-- [pdf2html_proof_html::space_between]:
-    Source: 'proofs/html-escape/src/lib.rs', lines 162:0-165:1
+    Source: 'proofs/html-escape/src/lib.rs', lines 166:0-169:1
     Visibility: public -/
 def space_between
   (prev_right : Std.I32) (next_left : Std.I32) (font_size : Std.I32) :
