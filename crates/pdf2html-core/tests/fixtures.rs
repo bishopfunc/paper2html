@@ -327,10 +327,14 @@ mod tests {
         let out = run("twocol", TWOCOL);
         let text = all_text(&out);
         let caption = "Figure 1: A wide figure whose caption spans both columns of the page.";
-        let at = text.find(caption);
-        let before = text.find("Paragraph 8 begins");
-        let after = text.find("Paragraph 9 begins");
-        assert!(at.is_some());
+        // `Option` の比べ方では `None` が最も小さいので、どれも見つかったことを先に確かめてから位置を比べる。
+        let (Some(before), Some(at), Some(after)) = (
+            text.find("Paragraph 8 begins"),
+            text.find(caption),
+            text.find("Paragraph 9 begins"),
+        ) else {
+            panic!("キャプションか前後の段落が見つからない");
+        };
         assert!(before < at && at < after);
     }
 }

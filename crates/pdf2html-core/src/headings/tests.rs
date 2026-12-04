@@ -84,6 +84,9 @@ fn 参考文献の後ろの英字の番号を付録の見出しにする() {
     let input = page_of(&[
         (14, BOLD, "1 Before References"),
         BODY,
+        // 参考文献より前の英字は付録の番号として読まない。
+        (14, BOLD, "A Before References"),
+        BODY,
         (14, BOLD, "References"),
         BODY,
         (14, BOLD, "A Proofs"),
@@ -96,6 +99,7 @@ fn 参考文献の後ろの英字の番号を付録の見出しにする() {
         headings_of(&input),
         vec![
             h(1, "1", "Before References"),
+            h(1, "", "A Before References"),
             h(1, "", "References"),
             h(1, "A", "Proofs"),
             h(2, "A.1", "Lemma"),

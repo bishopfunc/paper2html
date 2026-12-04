@@ -412,11 +412,24 @@ pub fn inlines(
     let line_count = group.lines.len();
     for (li, line) in group.lines.iter().enumerate() {
         let next = group.lines.get(li + 1);
-        // 行末の字形か次の行の先頭の字形が数式なら、ハイフンのつなぎ直しをしない（数式の `-` や変数を文字として扱わない）。
+        // 行末のハイフンとその前の英字の字形、または次の行の先頭の字形が数式なら、ハイフンのつなぎ直しをしない。
+        // `hyphen_join` は数式を区別しない行の文字列から前後の語を読むので、数式の `-` や変数を語の一部と取り違えるため。
         let in_math =
             |gi: Option<&usize>| gi.is_some_and(|g| math.iter().any(|(_, s)| s.glyphs.contains(g)));
+        let tail_in_math = in_math(line.glyphs.last())
+            || line
+                .glyphs
+                .iter()
+                .rev()
+                .skip(1)
+                .take_while(|&&gi| {
+                    let t = input.glyph_text(gi);
+                    !t.is_empty()
+                        && core::str::from_utf8(t).is_ok_and(|t| t.chars().all(char::is_alphabetic))
+                })
+                .any(|gi| in_math(Some(gi)));
         let hyphen = next
-            .filter(|n| !in_math(line.glyphs.last()) && !in_math(n.glyphs.first()))
+            .filter(|n| !tail_in_math && !in_math(n.glyphs.first()))
             .and_then(|n| hyphen_join(input, line, n, words));
         let mut prev_right: Option<i32> = None;
         let glyph_count = line.glyphs.len();

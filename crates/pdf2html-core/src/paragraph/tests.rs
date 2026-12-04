@@ -403,6 +403,21 @@ fn 行末のハイフンが数式の字形ならつなぎ直さない() {
 }
 
 #[test]
+fn 行末のハイフンの前の語が数式の字形ならつなぎ直さない() {
+    let input = one_column(&[(15, "we have xy-"), (0, "plane here.")]);
+    let g = single_group(&input);
+    // 「xy」の 2 字形だけを数式にし、ハイフンは数式の外に置く。
+    let span = MathSpan {
+        glyphs: vec![6, 7],
+        ..MathSpan::default()
+    };
+    assert_eq!(
+        inline_texts(&inlines(&input, &g, &[(0, &span)], &HyphenWords::default())),
+        vec!["we have ", "[math 0]", "- plane here."]
+    );
+}
+
+#[test]
 fn 段落の文字列は行を空白でつなぎ合字を分ける() {
     let input = one_column(&[(0, "\u{FB02}at"), (0, "line")]);
     let g = single_group(&input);
