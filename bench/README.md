@@ -1,0 +1,25 @@
+# bench
+
+変換の時間を、拡張を読み込んだ Chromium の viewer で測る。
+何を測るかは設計書 14 章「速さ」が決める。
+
+```sh
+npm run bench                                   # fixtures/pdf/ の各 PDF を測る
+npm run bench -- --runs 10                      # 1 つの PDF を開く回数を変える（既定は 5 回、1〜50）
+npm run bench -- ~/papers/Kim18a.pdf            # 手元の PDF も測る（コミットしない第三者の論文など）
+```
+
+- 最初に、日付、機種、Node の版、測り方を出す。
+  各 PDF の行には Chromium の版、1 回ごとの時間、中央値、最小、最大、1 回目、viewer が記録したほかの measure の中央値を出す。
+- 取得を終えてから本文と数式を表示し終えるまで（`pdf2html:after-fetch`）の中央値が 1000 ms を超えた PDF があれば失敗する。
+- 手元の PDF は、パスが普通のファイルで、100 MB 以下で、先頭の 1024 バイトに `%PDF-` を含むときだけ受け付ける。
+  ローカルの HTTP サーバーは、ファイル名ではなく `local-<番号>.pdf` のパスで配る。
+- 結果は、機種と日付とともに PR の本文に書く（[docs/dev/testing.md](../docs/dev/testing.md)「変更の種類ごとに足すテスト」）。
+
+| ファイル | 役割 |
+|---|---|
+| [run.ts](run.ts) | `npm run bench` の入口。引数を確かめ、機種と日付を出し、Playwright を起こす |
+| [options.ts](options.ts) | 引数の検査、入口から bench へ渡す環境変数の形、中央値 |
+| [options.test.ts](options.test.ts) | 引数と環境変数の検査の単体テスト（`npm run check` の Vitest が流す） |
+| [convert.bench.ts](convert.bench.ts) | 各 PDF を開いて時間を読み、目標と比べる |
+| [playwright.config.ts](playwright.config.ts) | bench の Playwright の設定（並列にしない） |

@@ -14,6 +14,7 @@ export type ViewerError =
   | { kind: 'too-large' }
   | { kind: 'limit'; item: string; limit: number }
   | { kind: 'password' }
+  | { kind: 'copy-protected' }
   | { kind: 'no-text' }
   | { kind: 'parse' }
   | { kind: 'wasm' };
@@ -42,11 +43,25 @@ export function errorMessage(e: ViewerError): string {
     }
     case 'password':
       return 'パスワードのかかった PDF は変換できません。';
+    case 'copy-protected':
+      return 'この PDF は作成者がコピーを禁じているので、変換できません。元の PDF で読んでください。';
     case 'no-text':
       return 'この PDF には文字の情報がありません（スキャンした PDF など）。元の PDF で読んでください。';
     case 'parse':
       return 'PDF を読み取れませんでした。元の PDF で読んでください。';
     case 'wasm':
       return '変換に失敗しました。再読み込みしても直らなければ、拡張を入れ直してください。';
+  }
+}
+
+/** 描けなかった図、表、数式の枠に出す文言（設計書 13 章「図の描画の失敗」）。 */
+export function regionFailureMessage(label: 'figure' | 'table' | 'math'): string {
+  switch (label) {
+    case 'figure':
+      return '図を描けませんでした。';
+    case 'table':
+      return '表を描けませんでした。';
+    case 'math':
+      return '数式を描けませんでした。';
   }
 }

@@ -1,0 +1,108 @@
+% 2 段組みの論文の形をした、共通の確認用の fixture（設計書 14 章「E2E」、docs/dev/testing.md「テスト用のデータ」）。
+% 題名、著者、概要、番号つきの節と小節、インライン数式、式の番号つきの別行数式、ベクターの図、booktabs の表、
+% 参考文献と本文の引用、図と表と式と節への参照を、それぞれ 1 つ以上含む。
+% 文章はこの fixture のために書いたもので、実在の論文から写していない。
+% E2E（e2e/paper.spec.ts）と bench（bench/）が使う。期待する見出しと段落の並びは e2e/paper.spec.ts にある。
+% npm run fixtures で fixtures/pdf/paper.pdf を作り直す。
+\pdftrailerid{pdf2html-paper}
+\documentclass[twocolumn]{article}
+\usepackage{amsmath}
+\usepackage{amssymb}
+\usepackage{booktabs}
+\usepackage{tikz}
+\title{Smoothing Noisy Sensor Readings with Local Averages}
+\author{Alice Example \and Bob Example}
+\date{}
+\begin{document}
+\maketitle
+\begin{abstract}
+Sensors on small devices report values that jump around even when nothing changes.
+This fixture describes a simple local average that removes most of the jumps while keeping sudden real changes.
+It has a figure, a table, numbered equations, and a short list of references.
+\end{abstract}
+
+\section{Introduction}
+Cheap sensors are everywhere, from kitchen scales to garden thermometers.
+Their readings are noisy, so a display that shows every raw value flickers and confuses the person who reads it.
+A common remedy is to average the last few readings before showing them.
+Averaging hides noise, but it also delays the response to a real change, such as a door that opens and lets cold air in.
+
+Earlier notes on this problem used fixed windows~\cite{window} or exponential weights~\cite{weights}.
+We keep the idea of a window and add a rule that resets the window when a large jump appears.
+Section~\ref{sec:experiments} compares the rule with both baselines, and Figure~\ref{fig:error} summarizes the result.
+The main formula is Eq.~(\ref{eq:average}), and Table~\ref{tab:results} lists the measured errors.
+
+\section{Method}
+This section defines the average and the reset rule.
+
+\subsection{Model}
+Let $x_t$ be the reading at time $t$ and let $k$ be the window length.
+The smoothed value $y_t$ is the mean of the last $k$ readings,
+\begin{equation}
+  y_t = \frac{1}{k} \sum_{i=0}^{k-1} x_{t-i} .
+  \label{eq:average}
+\end{equation}
+When the window is full, each new reading changes $y_t$ by at most $|x_t - x_{t-k}| / k$.
+A real change of size $d$ therefore needs $k$ steps before $y_t$ moves by the full amount $d$.
+
+\subsection{Reset Rule}
+The reset rule has a single threshold $\tau > 0$.
+If the new reading differs from the current average by more than $\tau$, the window is cleared and starts again from $x_t$,
+\begin{equation}
+  |x_t - y_{t-1}| > \tau \implies y_t = x_t .
+  \label{eq:reset}
+\end{equation}
+We choose $\tau$ on a short recording by trying the values $0.5$, $1$, and $2$ and keeping the one with the smallest error.
+The error of a run of length $n$ is the mean squared difference $E = \frac{1}{n} \sum_{t=1}^{n} (y_t - s_t)^2$, where $s_t$ is the true signal.
+
+\section{Experiments}
+\label{sec:experiments}
+We recorded a thermometer next to a window for one day and marked the moments when the window was opened by hand.
+Each method smoothed the same recording, and we measured the error against the hand-marked signal.
+
+\begin{figure}[t]
+  \centering
+  \begin{tikzpicture}[x=0.9cm, y=0.5cm]
+    \draw[->] (0,0) -- (6.4,0);
+    \draw[->] (0,0) -- (0,4.6) node[above right] {error};
+    \node[below=14pt] at (3.5,0) {window length};
+    \foreach \k/\e in {1/4.0, 2/2.6, 3/1.9, 4/1.6, 5/1.7, 6/2.1} {
+      \fill (\k,\e) circle (2pt);
+      \node[below] at (\k,0) {\k};
+    }
+    \draw (1,4.0) -- (2,2.6) -- (3,1.9) -- (4,1.6) -- (5,1.7) -- (6,2.1);
+  \end{tikzpicture}
+  \caption{Error of the plain average for each window length. The error is smallest at a length of four.}
+  \label{fig:error}
+\end{figure}
+
+\begin{table}[t]
+  \centering
+  \caption{Mean squared error on the one-day recording.}
+  \label{tab:results}
+  \begin{tabular}{lrr}
+    \toprule
+    Method & Error & Delay \\
+    \midrule
+    Fixed window & 1.60 & 4 \\
+    Exponential & 1.45 & 3 \\
+    Window with reset & 0.92 & 1 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+The reset rule lowered the error by about forty percent compared with the fixed window.
+Most of the gain came from the moments right after the window was opened, where the baselines lagged behind.
+On quiet stretches all three methods behaved almost the same, which matches the shape of the curve in Figure~\ref{fig:error}.
+
+\section{Conclusion}
+A local average with a reset rule is easy to build and keeps the display calm without hiding real events.
+Future notes could choose the threshold from the noise level instead of from a recording~\cite{noise}.
+
+\begin{thebibliography}{9}
+\bibitem{window} A. Example. Averaging readings over a fixed window. Notes on Small Devices, 1(1):1--4, 2020.
+\bibitem{weights} B. Example. Exponential weights for sensor displays. Notes on Small Devices, 2(3):10--12, 2021.
+\bibitem{noise} C. Example and D. Example. Estimating sensor noise on the fly. Notes on Small Devices, 3(2):5--9, 2022.
+\end{thebibliography}
+
+\end{document}
