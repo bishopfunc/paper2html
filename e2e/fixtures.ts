@@ -1,32 +1,46 @@
-// E2E の共通の準備（docs/dev/e2e.md「しくみ」「環境をそろえる」）。
+// E2E と bench の共通の準備（docs/dev/e2e.md「しくみ」「環境をそろえる」、設計書 14 章「E2E」「速さ」）。
 // - dist/ を読み込んだ Chromium を、テストごとに新しい持続的なコンテキストで起動する。
-// - fixtures/pdf/ を、テストの間だけ立てるローカルの HTTP サーバーから配る（CORS を許す）。
-// - ローカルの HTTP サーバーと拡張のほかへの要求は遮断し、あればテストを失敗させる。
-// - ページのエラーとコンソールのエラーを集め、テストのあとで空であることを確かめる。
+// - fixtures/pdf/ の PDF（bench では引数で渡した手元の PDF も）を、テストの間だけ立てるローカルの HTTP サーバーから配る（CORS を許す）。
+// - ローカルの HTTP サーバーと拡張のほかへの要求は遮断して記録し、あればテストを失敗させる。
+// - ページ、抽出 Worker、service worker のエラーとコンソールのエラーを集め、テストのあとで空であることを確かめる。
 
-import { test as base, chromium, expect, type BrowserContext, type Page } from '@playwright/test';
-import { createReadStream, existsSync } from 'node:fs';
+import { test as base, chromium, expect, type BrowserContext, type Page, type Worker } from '@playwright/test';
+import { createReadStream, existsSync, readdirSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { basename, join } from 'node:path';
+import { join } from 'node:path';
 
 const repoRoot = join(import.meta.dirname, '..');
 const distDir = join(repoRoot, 'dist');
-const pdfDir = join(repoRoot, 'fixtures', 'pdf');
+export const fixturePdfDir = join(repoRoot, 'fixtures', 'pdf');
 
-/** fixtures/pdf/ のファイルだけを配る HTTP サーバー。名前に / や .. を含む要求は 404 にする。 */
-async function startServer(): Promise<{ server: Server; origin: string }> {
+/** fixtures/pdf/ の PDF の名前（ファイル名）を、名前の順に返す。 */
+export function fixturePdfNames(): string[] {
+  return readdirSync(fixturePdfDir)
+    .filter((f) => f.endsWith('.pdf'))
+    .sort();
+}
+
+/**
+ * files に挙げた PDF だけを配る HTTP サーバー。キーは URL のパス（先頭の / を除く）、値は絶対パス。
+ * 要求のパスはキーと完全に一致するときだけ配り、ほかは 404 にする。
+ * 要求のパスからファイルのパスを組み立てないので、`..` や符号化した `/` でほかのファイルを読まれない。
+ */
+export async function startPdfServer(files: ReadonlyMap<string, string>): Promise<{ server: Server; origin: string }> {
   const server = createServer((req, res) => {
-    const name = decodeURIComponent((req.url ?? '/').split('?')[0]?.slice(1) ?? '');
-    const path = join(pdfDir, name);
-    if (name === '' || basename(name) !== name || !name.endsWith('.pdf') || !existsSync(path)) {
+    const name = (req.url ?? '/').split('?')[0]?.slice(1) ?? '';
+    const path = files.get(name);
+    if (req.method !== 'GET' || path === undefined) {
       res.writeHead(404, { 'Access-Control-Allow-Origin': '*' });
       res.end();
       return;
     }
     // viewer を直接開くと activeTab の権限がないので、CORS で取得できるようにする（docs/dev/e2e.md「しくみ」）。
     res.writeHead(200, { 'Content-Type': 'application/pdf', 'Access-Control-Allow-Origin': '*' });
-    createReadStream(path).pipe(res);
+    const stream = createReadStream(path);
+    // 配っている間にファイルが消えても、テストのプロセスを落とさず、応答を切るだけにする。
+    stream.on('error', () => res.destroy());
+    stream.pipe(res);
   });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   const { port } = server.address() as AddressInfo;
@@ -38,62 +52,127 @@ interface Fixtures {
   page: Page;
   extensionId: string;
   viewerUrl: (pdfName: string) => string;
+  /** 遮断した外への要求の URL。テストのあとで空であることを確かめる。 */
+  externalRequests: string[];
+  /** ページ、Worker、service worker の例外とコンソールのエラー。テストのあとで空であることを確かめる。 */
+  pageErrors: string[];
 }
 
 interface WorkerFixtures {
+  /**
+   * fixtures/pdf/ のほかに配る PDF。キーは URL のパス、値は絶対パス。
+   * bench が、引数で渡された手元の PDF（コミットしない第三者の論文）を配るのに使う。
+   */
+  extraPdfs: Record<string, string>;
   pdfOrigin: string;
 }
 
+/** Worker（抽出 Worker、service worker）のコンソールのエラーを errors に集める。 */
+function collectWorkerErrors(worker: Worker, errors: string[]): void {
+  worker.on('console', (m) => {
+    if (m.type() === 'error') errors.push(`${worker.url()}: ${m.text()}`);
+  });
+}
+
+/** ページと、そのページが作る Worker のコンソールのエラーを errors に集める。 */
+function collectPageErrors(page: Page, errors: string[]): void {
+  page.on('console', (m) => {
+    if (m.type() === 'error') errors.push(m.text());
+  });
+  for (const worker of page.workers()) collectWorkerErrors(worker, errors);
+  page.on('worker', (worker) => {
+    collectWorkerErrors(worker, errors);
+  });
+}
+
 export const test = base.extend<Fixtures, WorkerFixtures>({
+  extraPdfs: [{}, { scope: 'worker', option: true }],
+
   pdfOrigin: [
-    async ({}, use) => {
-      const { server, origin } = await startServer();
-      await use(origin);
-      await new Promise<void>((resolve) => server.close(() => resolve()));
+    async ({ extraPdfs }, use) => {
+      const files = new Map<string, string>();
+      for (const name of fixturePdfNames()) files.set(name, join(fixturePdfDir, name));
+      for (const [name, path] of Object.entries(extraPdfs)) {
+        if (files.has(name)) throw new Error(`配る PDF の名前が重なっている: ${name}`);
+        files.set(name, path);
+      }
+      const { server, origin } = await startPdfServer(files);
+      try {
+        await use(origin);
+      } finally {
+        // 残った keep-alive の接続を待たずに閉じる。
+        server.closeAllConnections();
+        await new Promise<void>((resolve) => server.close(() => resolve()));
+      }
     },
     { scope: 'worker' },
   ],
 
+  externalRequests: async ({}, use) => {
+    await use([]);
+  },
+
+  pageErrors: async ({}, use) => {
+    await use([]);
+  },
+
   // playwright.config.ts の use（ロケール、タイムゾーン、配色、動きを減らす設定、画面の大きさ）を、
   // 持続的なコンテキストにも渡す（docs/dev/e2e.md「環境をそろえる」）。
-  context: async ({ pdfOrigin, locale, timezoneId, colorScheme, reducedMotion, viewport }, use) => {
+  context: async (
+    { pdfOrigin, externalRequests, pageErrors, locale, timezoneId, colorScheme, reducedMotion, viewport },
+    use,
+  ) => {
     if (!existsSync(join(distDir, 'manifest.json'))) {
       throw new Error('dist/ がありません。npm run e2e（npm run build を含む）で流してください。');
     }
     const context = await chromium.launchPersistentContext('', {
       channel: 'chromium',
-      args: [`--disable-extensions-except=${distDir}`, `--load-extension=${distDir}`],
+      args: [
+        `--disable-extensions-except=${distDir}`,
+        `--load-extension=${distDir}`,
+        // Playwright の route は、service worker と Chromium 自身（更新の確認など）の要求を捕まえない。
+        // そうした要求も外に届かないよう、名前の解決を 127.0.0.1 のほかはすべて失敗させる（ADR-0001）。
+        '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1',
+      ],
       ...(locale === undefined ? {} : { locale }),
       ...(timezoneId === undefined ? {} : { timezoneId }),
       colorScheme,
       reducedMotion,
       viewport,
     });
-    const blocked: string[] = [];
-    await context.route('**/*', async (route) => {
-      const url = route.request().url();
-      if (url.startsWith(`${pdfOrigin}/`) || url.startsWith('chrome-extension://')) {
-        await route.continue();
-      } else {
-        // 外への通信は遮断し、テストを失敗させる（ADR-0001）。
-        blocked.push(url);
-        await route.abort();
-      }
-    });
-    await use(context);
-    await context.close();
-    expect(blocked, '外への要求があった').toEqual([]);
+    try {
+      await context.route('**/*', async (route) => {
+        const url = route.request().url();
+        if (url.startsWith(`${pdfOrigin}/`) || url.startsWith('chrome-extension://')) {
+          await route.continue();
+        } else {
+          // 外への通信は遮断し、テストを失敗させる（ADR-0001、docs/dev/e2e.md「環境をそろえる」）。
+          externalRequests.push(url);
+          await route.abort();
+        }
+      });
+      // 例外とコンソールのエラーは、どのページ（テストの中で新しいタブに開いたものを含む）と Worker のものも集める。
+      context.on('weberror', (e) => pageErrors.push(e.error().message));
+      for (const page of context.pages()) collectPageErrors(page, pageErrors);
+      context.on('page', (page) => {
+        collectPageErrors(page, pageErrors);
+      });
+      for (const worker of context.serviceWorkers()) collectWorkerErrors(worker, pageErrors);
+      context.on('serviceworker', (worker) => {
+        collectWorkerErrors(worker, pageErrors);
+      });
+      await use(context);
+    } finally {
+      // 準備の途中で失敗しても、ブラウザを残さない。
+      await context.close();
+    }
+    // 閉じるまでに起きたもの（ページを閉じるときの例外を含む）を確かめるため、閉じたあとに確かめる。
+    expect(externalRequests, '外への要求があった').toEqual([]);
+    expect(pageErrors, 'ページか Worker で例外かコンソールのエラーが出た').toEqual([]);
   },
 
   page: async ({ context }, use) => {
-    const page = await context.newPage();
-    const errors: string[] = [];
-    page.on('pageerror', (e) => errors.push(e.message));
-    page.on('console', (m) => {
-      if (m.type() === 'error') errors.push(m.text());
-    });
-    await use(page);
-    expect(errors, 'ページかコンソールにエラーが出た').toEqual([]);
+    await use(await context.newPage());
   },
 
   extensionId: async ({ context }, use) => {

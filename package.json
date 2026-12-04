@@ -13,7 +13,7 @@
     "build:wasm": ".tools/bin/wasm-pack build crates/pdf2html-wasm --target web --release --no-pack --out-dir ../../extension/pkg --out-name pdf2html_wasm",
     "build": "node scripts/check-toolchain.ts && npm run build:wasm && vite build",
     "e2e": "npm run build && playwright test",
-    "bench": "npm run build && playwright test -c bench/playwright.config.ts",
+    "bench": "npm run build && node bench/run.ts",
     "fixtures": "node scripts/fixtures.ts",
     "icons": "node scripts/make-icons.ts",
     "package": "node scripts/package.ts"
