@@ -35,7 +35,8 @@ pub(crate) struct G<'a> {
 impl G<'_> {
     /// 横の中央。
     pub fn center_x(&self) -> Coord {
-        self.x + (self.right - self.x) / 2
+        // 細工した PDF の極端な座標で桁あふれしないよう、i64 で計算する。
+        mid(self.x, self.right)
     }
 
     /// 外接矩形。
@@ -43,8 +44,8 @@ impl G<'_> {
         Rect {
             x: self.x,
             y: self.top,
-            w: self.right - self.x,
-            h: self.bottom - self.top,
+            w: self.right.saturating_sub(self.x),
+            h: self.bottom.saturating_sub(self.top),
         }
     }
 
@@ -55,6 +56,12 @@ impl G<'_> {
     fn is_space(&self) -> bool {
         self.ch.is_some_and(char::is_whitespace)
     }
+}
+
+/// `a` と `b` の中央。i64 で計算するので桁あふれしない（結果は `a` と `b` の間なので Coord に収まる）。
+pub(crate) fn mid(a: Coord, b: Coord) -> Coord {
+    let m = (i64::from(a) + i64::from(b)) / 2;
+    Coord::try_from(m).unwrap_or(a)
 }
 
 /// 字形の値を引く。範囲外なら `None`。
@@ -187,7 +194,14 @@ fn footnote_marks(glyphs: &[G<'_>], baseline: Coord, body: Coord) -> Vec<bool> {
         if start >= 1 {
             let mut k = start - 1;
             let mut prev = glyphs.get(k);
-            if prev.is_some_and(|p| matches!(p.ch, Some('.' | ',' | ';' | ':'))) && k >= 1 {
+            // 句読点は、語のすぐ後ろ（隙間がフォントサイズの 0.15 倍以下）にあるものだけを挟む。
+            if let Some(punct) = prev
+                && matches!(punct.ch, Some('.' | ',' | ';' | ':'))
+                && k >= 1
+                && glyphs
+                    .get(k - 1)
+                    .is_some_and(|w| gap(w, punct) <= thresholds::SPACE_GAP.of(w.size))
+            {
                 k -= 1;
                 prev = glyphs.get(k);
             }
@@ -261,8 +275,9 @@ pub(crate) fn line_math(glyphs: &[G<'_>], body: Coord) -> LineMath {
     }
     let near = thresholds::MATH_NEIGHBOR_GAP.of(body);
     // 演算子の名前に合う立体の英字の続き（`\log x` の log）に属する位置。
-    let op_runs = operator_runs(glyphs);
-    let in_op = |j: usize| op_runs.iter().any(|&(s, e)| s <= j && j < e);
+    // 細工した長い行でも 1 回で引けるように、位置ごとの表にする。
+    let run_at = operator_run_table(glyphs);
+    let in_op = |j: usize| run_at.get(j).copied().flatten().is_some();
     // 本文の斜体の 1 文字の英字（2 回当てて、隣の判定で増えた数式の字形も見る）。
     for _ in 0..2 {
         for k in 0..n {
@@ -309,16 +324,35 @@ pub(crate) fn line_math(glyphs: &[G<'_>], body: Coord) -> LineMath {
                     && q.ch == Some('(')
                     && let Some(close) = matching_close(glyphs, k + 1)
                 {
+                    // 括弧の中の斜体の英字も 1 文字に限る（`f(word)` の斜体の語を数式にしないため）。
+                    let single_letter = |j: usize| {
+                        let Some(c) = glyphs.get(j) else { return false };
+                        let word_gap = thresholds::SPACE_GAP.of(c.size);
+                        let apart = |o: Option<&G<'_>>, left: bool| {
+                            o.is_none_or(|o| {
+                                !o.is_letter()
+                                    || if left {
+                                        gap(o, c) > word_gap
+                                    } else {
+                                        gap(c, o) > word_gap
+                                    }
+                            })
+                        };
+                        apart(j.checked_sub(1).and_then(|i| glyphs.get(i)), true)
+                            && apart(glyphs.get(j + 1), false)
+                    };
                     let inside_ok = (k + 2..close).all(|j| {
                         glyphs.get(j).is_some_and(|c| {
                             c.kind == FontKind::BodyItalic
                                 && c.ch.is_some_and(|ch| ch.is_ascii_alphabetic())
+                                && single_letter(j)
                                 || is_digit(c)
                                 || c.ch == Some(',')
                                 || math.get(j).copied().unwrap_or(false)
                         })
                     });
-                    if inside_ok && close > k + 1 {
+                    // 中身のない `f()` は数式にしない。
+                    if inside_ok && close > k + 2 {
                         // 括弧の中身と括弧も同じ数式に入れる（`f(x)` を 1 つのインライン数式にするため）。
                         for m in math.iter_mut().take(close + 1).skip(k + 1) {
                             *m = true;
@@ -355,8 +389,19 @@ pub(crate) fn line_math(glyphs: &[G<'_>], body: Coord) -> LineMath {
             math[k] = true;
         }
     }
-    expand(glyphs, &mut math, &footnote, body);
+    expand(glyphs, &mut math, &footnote, &run_at, body);
     LineMath { math }
+}
+
+/// 位置ごとの、その位置を含む演算子の名前の続きの範囲（[`operator_runs`]）。
+fn operator_run_table(glyphs: &[G<'_>]) -> Vec<Option<(usize, usize)>> {
+    let mut run_at: Vec<Option<(usize, usize)>> = vec![None; glyphs.len()];
+    for (rs, re) in operator_runs(glyphs) {
+        for slot in run_at.iter_mut().take(re).skip(rs) {
+            *slot = Some((rs, re));
+        }
+    }
+    run_at
 }
 
 /// 立体の英字の続きのうち、演算子の名前に合うものの範囲（始まり、終わり（含まない））。
@@ -397,16 +442,15 @@ fn operator_runs(glyphs: &[G<'_>]) -> Vec<(usize, usize)> {
 
 /// 数式の字形の続きの左右の端と、はさまれた本文の字形を、同じ数式に入れる
 /// （設計書 7 章「数式の字形の見分け方」の範囲の広げ方）。
-fn expand(glyphs: &[G<'_>], math: &mut [bool], footnote: &[bool], body: Coord) {
+fn expand(
+    glyphs: &[G<'_>],
+    math: &mut [bool],
+    footnote: &[bool],
+    run_at: &[Option<(usize, usize)>],
+    body: Coord,
+) {
     let n = glyphs.len();
     let near = thresholds::MATH_EXPAND_GAP.of(body);
-    // 位置ごとの、演算子の名前の続きの範囲（細工した長い行でも 1 回の走査で引けるように、先に表にする）。
-    let mut run_at: Vec<Option<(usize, usize)>> = vec![None; n];
-    for (rs, re) in operator_runs(glyphs) {
-        for slot in run_at.iter_mut().take(re).skip(rs) {
-            *slot = Some((rs, re));
-        }
-    }
     let run_of = |k: usize| run_at.get(k).copied().flatten();
     let expandable = |k: usize| {
         glyphs.get(k).is_some_and(|g| {
@@ -454,58 +498,39 @@ fn expand(glyphs: &[G<'_>], math: &mut [bool], footnote: &[bool], body: Coord) {
             k = s + 1;
         }
     }
-    // 広げて入れた括弧のうち、対になる括弧が同じ数式にないものを、端から外す。
+    // 広げて入れた括弧のうち、対になる括弧が同じ数式にないものを外す（設計書 7 章「括弧は、対になる括弧も同じ数式に入るときだけ入れる」）。
+    // 数式ごとに左から 1 回たどり、開き括弧をスタックに積んで閉じ括弧と対にする。
+    // 対にならない閉じ括弧は、開き括弧が 1 つも開いていないところにしか現れず、
+    // 対にならない開き括弧は、それより後ろの対の外側にあるので、外しても他の対は崩れない。
     for (start, end) in spans(glyphs, math, body) {
-        let (mut s, mut e) = (start, end);
-        loop {
-            let mut trimmed = false;
-            if s < e
-                && added[s]
-                && glyphs.get(s).is_some_and(is_open)
-                && !balanced_open(glyphs, s, e)
-            {
-                math[s] = false;
-                s += 1;
-                trimmed = true;
+        let mut opens: Vec<usize> = Vec::new();
+        let mut unpaired: Vec<usize> = Vec::new();
+        for k in start..end {
+            let Some(g) = glyphs.get(k) else { continue };
+            if is_open(g) {
+                opens.push(k);
+            } else if is_close(g) && opens.pop().is_none() {
+                unpaired.push(k);
             }
-            if s < e
-                && added[e - 1]
-                && glyphs.get(e - 1).is_some_and(is_close)
-                && !balanced_close(glyphs, s, e - 1)
+        }
+        unpaired.extend(opens);
+        for k in unpaired {
+            if added.get(k).copied().unwrap_or(false)
+                && let Some(m) = math.get_mut(k)
             {
-                math[e - 1] = false;
-                e -= 1;
-                trimmed = true;
-            }
-            if !trimmed {
-                break;
+                *m = false;
             }
         }
     }
-}
-
-fn balanced_open(glyphs: &[G<'_>], open: usize, end: usize) -> bool {
-    matching_close(glyphs, open).is_some_and(|c| c < end)
-}
-
-fn balanced_close(glyphs: &[G<'_>], start: usize, close: usize) -> bool {
-    let mut depth = 0usize;
-    let mut k = close + 1;
-    let start = start.max((close + 1).saturating_sub(PAREN_SEARCH));
-    while k > start {
-        k -= 1;
-        if let Some(g) = glyphs.get(k) {
-            if is_close(g) {
-                depth += 1;
-            } else if is_open(g) {
-                depth = depth.saturating_sub(1);
-                if depth == 0 {
-                    return true;
-                }
+    // 括弧を外して分かれた数式のうち、広げて入れた字形しかないもの（数式の字形から切り離された数字など）も外す。
+    for (start, end) in spans(glyphs, math, body) {
+        let only_added = (start..end).all(|k| added.get(k).copied().unwrap_or(false));
+        if only_added {
+            for m in math.iter_mut().take(end).skip(start) {
+                *m = false;
             }
         }
     }
-    false
 }
 
 /// 数式の字形の続き（始まり、終わり（含まない））。隙間が本文のフォントサイズの 0.6 倍を超えたら分ける。
@@ -997,7 +1022,9 @@ pub(crate) fn find_display(
         let Some(rect) = rect else { continue };
         let left = i64::from(rect.x) - i64::from(col_left);
         let right = i64::from(col_right) - i64::from(rect.right());
-        let centered = thresholds::DISPLAY_MARGIN.ge(left, width)
+        // 段の幅が 0 なら、余白の割合は決められないので中央揃えとみなさない。
+        let centered = width > 0
+            && thresholds::DISPLAY_MARGIN.ge(left, width)
             && thresholds::DISPLAY_MARGIN.ge(right, width)
             && (left - right).abs() <= i64::from(body);
         let enough_math = math > 0 && (has_fraction || math * 2 >= total);
@@ -1111,10 +1138,10 @@ fn relation_x(infos: &[LineInfo<'_>], d: &[usize], body: Coord) -> Option<Coord>
     glyphs
         .iter()
         .filter(|g| {
-            is_rel_op(g) && !smaller(g.size, size) && (i64::from(g.y) - i64::from(y)).abs() <= tol
-        })
-        .filter(|g| {
-            g.ch.is_some_and(|c| !matches!(c, '+' | '-' | '−' | '*' | '/' | '×' | '·' | '±'))
+            g.kind != FontKind::LargeSymbol
+                && g.ch.is_some_and(symbols::is_relation)
+                && !smaller(g.size, size)
+                && (i64::from(g.y) - i64::from(y)).abs() <= tol
         })
         .map(|g| g.x)
         .min()

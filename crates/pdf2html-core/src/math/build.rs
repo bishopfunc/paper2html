@@ -37,7 +37,7 @@ struct Item {
 
 impl Item {
     fn center_x(&self) -> Coord {
-        self.rect.x + self.rect.w / 2
+        detect::mid(self.rect.x, self.rect.right())
     }
 }
 
@@ -129,7 +129,58 @@ pub(crate) fn build(
         }
         b.process(job)?;
     }
+    // 仕事の深さは仕事を積んだ時点の値で、あとで同じ仕事の中で箱をさらに箱で包む（根号の中の根号、
+    // アクセントの付いた箱の添字など）と増えない。そこで、組み上げた木の深さを数え直して上限と比べる。
+    if tree_depth(&b.tree) > limits::MAX_MATH_DEPTH {
+        return Err(MathError::TooDeep);
+    }
     Ok(b.tree)
+}
+
+/// 箱の木の深さ（根から葉までの道で、[`Node::Row`] を除いた箱の数の最大）。
+/// [`Node::Row`] を数えないのは、行は書き出す TeX の入れ子を増やさないため。
+/// 再帰せず、明示的なスタックで数える。同じ箱を 2 回以上訪れたら（輪があれば）`usize::MAX` を返す。
+fn tree_depth(tree: &Tree) -> usize {
+    let mut max = 0usize;
+    let mut visits = 0usize;
+    let mut stack: Vec<(usize, usize)> = vec![(tree.root, 0)];
+    while let Some((id, d)) = stack.pop() {
+        visits += 1;
+        if visits > tree.nodes.len() {
+            return usize::MAX;
+        }
+        let Some(node) = tree.nodes.get(id) else {
+            continue;
+        };
+        let here = if matches!(node, Node::Row(_)) {
+            d
+        } else {
+            d + 1
+        };
+        max = max.max(here);
+        match node {
+            Node::Row(children) | Node::Aligned(children) => {
+                stack.extend(children.iter().map(|&c| (c, here)));
+            }
+            Node::Group(_, c) | Node::LeftRight(_, c, _) => stack.push((*c, here)),
+            Node::Frac(a, c) | Node::Root(a, c) => {
+                stack.push((*a, here));
+                stack.push((*c, here));
+            }
+            Node::Scripts(base, sub, sup) => {
+                stack.push((*base, here));
+                stack.extend(sub.iter().chain(sup.iter()).map(|&c| (c, here)));
+            }
+            Node::Empty
+            | Node::Char(_)
+            | Node::Cmd(_)
+            | Node::Escaped(_)
+            | Node::Text(_)
+            | Node::Sized(..)
+            | Node::AlignMark => {}
+        }
+    }
+    max
 }
 
 fn vertical_gap(a: &Rect, b: &Rect) -> i64 {
@@ -362,8 +413,10 @@ impl<'a> Builder<'a> {
                     body_items.push(*x);
                 } else if detect::smaller(x.size, g.size)
                     && cx >= i64::from(g.x) - pad
-                    && cx <= i64::from(g.x) + i64::from(g.right - g.x) * 3 / 4
+                    && cx <= i64::from(g.x) + (i64::from(g.right) - i64::from(g.x)) * 3 / 4
                     && i64::from(x.baseline) < i64::from(r.y) + height / 2
+                    // 指数のベースラインは Rule の上端より下にある。上の行（aligned の前の行）の字形を指数にしないため。
+                    && x.baseline > r.y
                     && !matches!(x.kind, Kind::Rule)
                 {
                     index_items.push(*x);
@@ -447,22 +500,27 @@ impl<'a> Builder<'a> {
                 })
             })
             .collect();
-        let mut changed = !chosen.is_empty();
-        while changed {
-            changed = false;
+        // 選んだ要素を 1 回ずつ取り出して、縦の隙間の狭い候補を足す（要素の数の 2 乗の手間で済む）。
+        let mut picked = vec![false; items.len()];
+        for &c in &chosen {
+            if let Some(p) = picked.get_mut(c) {
+                *p = true;
+            }
+        }
+        let mut queue = chosen.clone();
+        while let Some(c) = queue.pop() {
+            let Some(y) = items.get(c) else { continue };
             for &j in &candidates {
-                if chosen.contains(&j) {
+                if picked.get(j).copied().unwrap_or(true) {
                     continue;
                 }
                 let Some(x) = items.get(j) else { continue };
-                let near = chosen.iter().any(|&c| {
-                    items
-                        .get(c)
-                        .is_some_and(|y| vertical_gap(&x.rect, &y.rect) <= stack_gap)
-                });
-                if near {
+                if vertical_gap(&x.rect, &y.rect) <= stack_gap {
+                    if let Some(p) = picked.get_mut(j) {
+                        *p = true;
+                    }
                     chosen.push(j);
-                    changed = true;
+                    queue.push(j);
                 }
             }
         }
@@ -510,7 +568,8 @@ impl<'a> Builder<'a> {
                 let num_id = self.child(num, depth);
                 let den_id = self.child(den, depth);
                 let id = self.alloc(Node::Frac(num_id, den_id));
-                let axis = rule.rect.y + rule.rect.h / 2 + self.of(thresholds::FRACTION_AXIS, size);
+                let axis = detect::mid(rule.rect.y, rule.rect.bottom())
+                    .saturating_add(self.of(thresholds::FRACTION_AXIS, size));
                 let mut boxed = self.boxed(id, &parts, Some(axis), false);
                 boxed.size = size;
                 let mut rest: Vec<Item> = Vec::with_capacity(items.len());
@@ -711,6 +770,7 @@ impl<'a> Builder<'a> {
     /// 6. アクセント：字形の真上に、横の中央をそろえて置かれたアクセントの字形。
     fn take_accents(&mut self, items: &mut Vec<Item>, depth: usize) -> Result<(), MathError> {
         let tol = thresholds::ACCENT_ALIGN.of(self.body);
+        let reach = thresholds::MATH_NEIGHBOR_GAP.of(self.body);
         loop {
             let mut made = false;
             for ai in 0..items.len() {
@@ -721,7 +781,9 @@ impl<'a> Builder<'a> {
                     continue;
                 };
                 let cx = i64::from(acc.center_x());
-                let mut best: Option<(usize, i64)> = None;
+                // 縦の隙間の最も小さい要素を先に選び、同じなら横の中央の近いものを選ぶ。
+                // 縦の隙間を見ないと、`\sum_{i=1}^{\hat{n}}` で、ずっと下の下の添字の要素に付けうるため。
+                let mut best: Option<(usize, (i64, i64))> = None;
                 for (j, x) in items.iter().enumerate() {
                     if j == ai
                         || matches!(self.sym(x), Some(Sym::Accent(_)))
@@ -732,10 +794,11 @@ impl<'a> Builder<'a> {
                     let inside =
                         cx >= i64::from(x.rect.x) - tol && cx <= i64::from(x.rect.right()) + tol;
                     let not_below = x.baseline >= acc.baseline;
-                    if inside && not_below {
-                        let d = (cx - i64::from(x.center_x())).abs();
-                        if best.is_none_or(|(_, bd)| d < bd) {
-                            best = Some((j, d));
+                    let v = vertical_gap(&acc.rect, &x.rect);
+                    if inside && not_below && v <= reach {
+                        let key = (v, (cx - i64::from(x.center_x())).abs());
+                        if best.is_none_or(|(_, bk)| key < bk) {
+                            best = Some((j, key));
                         }
                     }
                 }
@@ -810,7 +873,7 @@ impl<'a> Builder<'a> {
                 if let Some(slot) = items.get_mut(k) {
                     *slot = boxed;
                 }
-                self.attach_limits(items, k, depth, base_y, base_size, true)?;
+                k = self.attach_limits(items, k, depth, base_y, base_size, true)?;
             }
             k += 1;
         }
@@ -896,6 +959,8 @@ impl<'a> Builder<'a> {
     }
 
     /// 演算子の箱（`items[k]`）の真上と真下に、中央をそろえて置かれた小さい字形を添字にする。
+    /// 返り値は、詰めたあとの `items` の中の演算子の箱の位置。
+    /// 演算子の左にはみ出した添字を除くと位置が前にずれるので、呼び出し側はこの位置から先を見る。
     fn attach_limits(
         &mut self,
         items: &mut Vec<Item>,
@@ -904,17 +969,18 @@ impl<'a> Builder<'a> {
         base_y: Coord,
         base_size: Coord,
         allow_above: bool,
-    ) -> Result<(), MathError> {
+    ) -> Result<usize, MathError> {
         let Some(op) = items.get(k).copied() else {
-            return Ok(());
+            return Ok(k);
         };
         let pad = thresholds::FRACTION_RULE_PAD.of(self.body);
         let near = thresholds::MATH_NEIGHBOR_GAP.of(self.body);
         let size = op.size.max(base_size);
         let raise = thresholds::SUPERSCRIPT_RAISE.of(size);
         let drop = thresholds::SUBSCRIPT_DROP.of(size);
-        let mut above: Vec<usize> = Vec::new();
-        let mut below: Vec<usize> = Vec::new();
+        // 0：まだ選んでいない、1：上、2：下。上と下の両方に同じ要素を入れないため、1 つの表で持つ。
+        let mut side_of: Vec<u8> = vec![0; items.len()];
+        let mut queue: Vec<usize> = Vec::new();
         for (j, x) in items.iter().enumerate() {
             if j == k || !detect::smaller(x.size, size) {
                 continue;
@@ -923,53 +989,58 @@ impl<'a> Builder<'a> {
             if cx < i64::from(op.rect.x) - pad || cx > i64::from(op.rect.right()) + pad {
                 continue;
             }
+            // 上下は、行の基準のベースラインからのずれで決める。
+            // CMEX の字形の縦の範囲は実際より小さい（5 章「Glyph の分け方」）ので、演算子の字形の縦の範囲とは比べない。
             let d = i64::from(base_y) - i64::from(x.baseline);
-            if allow_above && d >= raise && x.rect.bottom() <= op.rect.y.max(x.rect.bottom()) {
-                above.push(j);
-            } else if -d >= drop && x.rect.x >= op.rect.x - Coord::try_from(pad).unwrap_or(0) {
-                below.push(j);
+            let mark = if allow_above && d >= raise {
+                1
+            } else if -d >= drop && i64::from(x.rect.x) >= i64::from(op.rect.x) - pad {
+                2
+            } else {
+                0
+            };
+            if mark != 0
+                && let Some(slot) = side_of.get_mut(j)
+            {
+                *slot = mark;
+                queue.push(j);
             }
         }
         // 添字の続き：同じベースラインで、隙間が本文のフォントサイズの 0.5 倍以内のものも入れる。
-        for side in [&mut above, &mut below] {
-            if side.is_empty() {
+        // 選んだ要素を 1 回ずつ取り出して隣を探すので、要素の数の 2 乗の手間で済む。
+        while let Some(s) = queue.pop() {
+            let (Some(y), Some(&mark)) = (items.get(s).copied(), side_of.get(s)) else {
                 continue;
-            }
-            let mut changed = true;
-            while changed {
-                changed = false;
-                for (j, x) in items.iter().enumerate() {
-                    if j == k || side.contains(&j) {
-                        continue;
-                    }
-                    let joined = side.iter().any(|&s| {
-                        items.get(s).is_some_and(|y| {
-                            (i64::from(x.baseline) - i64::from(y.baseline)).abs() <= raise
-                                && detect::smaller(x.size, size)
-                                && (i64::from(x.rect.x) - i64::from(y.rect.right()) <= near
-                                    && i64::from(y.rect.x) - i64::from(x.rect.right()) <= near)
-                        })
-                    });
-                    if joined {
-                        side.push(j);
-                        changed = true;
-                    }
+            };
+            for (j, x) in items.iter().enumerate() {
+                if j == k || side_of.get(j).is_none_or(|&m| m != 0) {
+                    continue;
+                }
+                let joined = (i64::from(x.baseline) - i64::from(y.baseline)).abs() <= raise
+                    && detect::smaller(x.size, size)
+                    && i64::from(x.rect.x) - i64::from(y.rect.right()) <= near
+                    && i64::from(y.rect.x) - i64::from(x.rect.right()) <= near;
+                if joined && let Some(slot) = side_of.get_mut(j) {
+                    *slot = mark;
+                    queue.push(j);
                 }
             }
         }
-        if above.is_empty() && below.is_empty() {
-            return Ok(());
+        let pick = |m: u8| -> Vec<Item> {
+            items
+                .iter()
+                .zip(side_of.iter())
+                .filter(|(_, s)| **s == m)
+                .map(|(x, _)| *x)
+                .collect()
+        };
+        let sup_items = pick(1);
+        let sub_items = pick(2);
+        if sup_items.is_empty() && sub_items.is_empty() {
+            return Ok(k);
         }
-        let sup_items: Vec<Item> = above
-            .iter()
-            .filter_map(|&j| items.get(j).copied())
-            .collect();
-        let sub_items: Vec<Item> = below
-            .iter()
-            .filter_map(|&j| items.get(j).copied())
-            .collect();
         let Kind::Boxed(op_id) = op.kind else {
-            return Ok(());
+            return Ok(k);
         };
         let mut parts = vec![op];
         parts.extend(sup_items.iter().copied());
@@ -988,15 +1059,17 @@ impl<'a> Builder<'a> {
         let mut boxed = self.boxed(id, &parts, Some(base_y), true);
         boxed.size = op.size;
         let mut rest: Vec<Item> = Vec::with_capacity(items.len());
+        let mut pos = 0;
         for (j, x) in items.iter().enumerate() {
             if j == k {
+                pos = rest.len();
                 rest.push(boxed);
-            } else if !above.contains(&j) && !below.contains(&j) {
+            } else if side_of.get(j).is_some_and(|&m| m == 0) {
                 rest.push(*x);
             }
         }
         *items = rest;
-        Ok(())
+        Ok(pos)
     }
 
     /// 8. 上付きと下付き。添字の基準と、その直後の小さい字形の続きを組にする。
@@ -1023,16 +1096,15 @@ impl<'a> Builder<'a> {
                 (Some(first), r, s, i + 1)
             };
             let mut scripts: Vec<Item> = Vec::new();
+            // 上付きと下付きが混ざると x の順の直前の要素が幅の狭いものになりうるので、右端の最大で比べる。
+            let mut max_right: Option<Coord> = base.map(|b| b.rect.right());
             while let Some(c) = items.get(j).copied() {
-                let prev_right = scripts
-                    .last()
-                    .map(|p| p.rect.right())
-                    .or(base.map(|b| b.rect.right()))
-                    .unwrap_or(c.rect.x);
+                let prev_right = max_right.unwrap_or(c.rect.x);
                 let small = detect::smaller(c.size, base_sz);
                 let close = i64::from(c.rect.x) - i64::from(prev_right) <= near;
                 let offset = self.script_offset(&c, base_ref, base_sz).is_some();
                 if small && close && (offset || !scripts.is_empty()) {
+                    max_right = Some(max_right.map_or(c.rect.right(), |m| m.max(c.rect.right())));
                     scripts.push(c);
                     j += 1;
                 } else {

@@ -445,15 +445,19 @@ pub fn is_relation_or_operator(c: char) -> bool {
     ) {
         return true;
     }
-    let mut buf = [0u8; 4];
-    let s = c.encode_utf8(&mut buf);
-    match single_char(s.as_bytes()).and_then(unicode_command) {
-        Some(name) => {
-            let idx = crate::math::tex::command_index(name);
-            idx.is_some_and(|i| crate::math::tex::command_class(i) != crate::math::tex::CLASS_ORD)
-        }
-        None => false,
-    }
+    command_class_of(c).is_some_and(|k| k != crate::math::tex::CLASS_ORD)
+}
+
+/// 関係の記号か（`=`、`<`、`>`、`\leq` など。演算の記号は含めない）。別行数式を aligned にまとめるときに使う。
+pub fn is_relation(c: char) -> bool {
+    matches!(c, '=' | '<' | '>')
+        || command_class_of(c).is_some_and(|k| k == crate::math::tex::CLASS_REL)
+}
+
+/// Unicode の文字の対応表のコマンドの種類（[`crate::math::tex::command_class`]）。対応表になければ `None`。
+fn command_class_of(c: char) -> Option<u8> {
+    let name = unicode_command(c)?;
+    crate::math::tex::command_index(name).map(crate::math::tex::command_class)
 }
 
 /// アクセントの字形なら、そのコマンド。

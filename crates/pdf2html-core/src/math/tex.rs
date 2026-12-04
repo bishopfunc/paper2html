@@ -296,8 +296,8 @@ pub const COMMANDS: &[(&[u8], u8)] = &[
 /// 1 文字のコマンド（`\{` など）で許すもの。`\\` は `aligned` の中だけで許す（[`check_tex`]）。
 pub const SYMBOL_COMMANDS: &[u8] = b"{}$&#_%|";
 
-/// `\begin{…}` と `\end{…}` で許す環境の名前。
-const ENVIRONMENT: &[u8] = b"aligned";
+/// `\begin` と `\end` の直後に置く引数。許す環境は `aligned` だけ。
+const ENVIRONMENT_ARG: &[u8] = b"{aligned}";
 
 /// 数式のモードでそのまま書いてよい ASCII の文字か（設計書 7 章「TeX の組み立て」の 10 の対応表）。
 pub fn char_allowed(b: u8) -> bool {
@@ -398,6 +398,8 @@ enum Task {
     Space,
     /// `aligned` の行の区切り（`\\`）。
     NewRow,
+    /// `aligned` の中身を書き終えた（[`Writer::aligned`] を 1 つ減らす）。
+    LeaveAligned,
 }
 
 /// 書き出しの状態。
@@ -407,6 +409,8 @@ struct Writer {
     after_word_command: bool,
     /// 直前に `\\` を書いたか（後ろに `[` が続くなら `{}` を入れる）。
     after_new_row: bool,
+    /// いま書いている `aligned` の入れ子の深さ。`&` を `aligned` の中だけで許すため。
+    aligned: usize,
 }
 
 impl Writer {
@@ -531,6 +535,7 @@ pub fn write_tex(tree: &Tree) -> Result<Vec<u8>, WriteError> {
         out: Vec::new(),
         after_word_command: false,
         after_new_row: false,
+        aligned: 0,
     };
     let mut stack: Vec<Task> = Vec::new();
     stack.push(Task::Node(tree.root));
@@ -555,6 +560,13 @@ pub fn write_tex(tree: &Tree) -> Result<Vec<u8>, WriteError> {
                 w.bytes(b"\\\\");
                 w.after_new_row = true;
                 w.space();
+            }
+            Task::LeaveAligned => {
+                if w.aligned == 0 {
+                    ok = false;
+                } else {
+                    w.aligned -= 1;
+                }
             }
             Task::Node(id) => {
                 // 木では各箱を 1 回だけ訪れる。超えたら輪があるので打ち切る。
@@ -681,8 +693,17 @@ fn push_node(tree: &Tree, node: &Node, stack: &mut Vec<Task>, w: &mut Writer) ->
             stack.push(Task::Delim(*d, *left));
             stack.push(Task::Cmd(*c));
         }
-        Node::AlignMark => w.byte(b'&'),
+        // `aligned` の外の `&` は KaTeX が拒むので、書き出しの失敗にする（check_tex も拒む）。
+        Node::AlignMark => {
+            if w.aligned > 0 {
+                w.byte(b'&');
+            } else {
+                ok = false;
+            }
+        }
         Node::Aligned(rows) => {
+            w.aligned += 1;
+            stack.push(Task::LeaveAligned);
             stack.push(Task::Lit(b"\\end{aligned}"));
             stack.push(Task::Space);
             let mut k = rows.len();
@@ -723,21 +744,21 @@ pub fn check_tex(tex: &[u8]) -> bool {
         if b == b'\\' {
             let start = i + 1;
             let mut end = start;
-            while end < tex.len() && tex.get(end).is_some_and(|c| c.is_ascii_alphabetic()) {
-                end += 1;
+            let mut letters = true;
+            while end < tex.len() && letters {
+                match tex.get(end) {
+                    Some(c) if c.is_ascii_alphabetic() => end += 1,
+                    _ => letters = false,
+                }
             }
             if end > start {
                 let name = tex.get(start..end).unwrap_or(&[]);
                 if name == b"begin" || name == b"end" {
                     // 直後が `{aligned}` であること。
                     let arg_start = end;
-                    let arg_end = arg_start + ENVIRONMENT.len() + 2;
+                    let arg_end = arg_start + ENVIRONMENT_ARG.len();
                     let arg = tex.get(arg_start..arg_end).unwrap_or(&[]);
-                    let mut expected = Vec::with_capacity(ENVIRONMENT.len() + 2);
-                    expected.push(b'{');
-                    expected.extend_from_slice(ENVIRONMENT);
-                    expected.push(b'}');
-                    if arg != expected.as_slice() {
+                    if arg != ENVIRONMENT_ARG {
                         ok = false;
                     } else if name == b"begin" {
                         env_depth += 1;

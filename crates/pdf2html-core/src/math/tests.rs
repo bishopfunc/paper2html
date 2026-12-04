@@ -242,6 +242,38 @@ fn 輪のある木と範囲外の子は書き出さない() {
 }
 
 #[test]
+fn aligned_の外の揃えは書き出さず_中の揃えは書き出す() {
+    let outside = Tree {
+        nodes: vec![Node::Char(b'a'), Node::AlignMark, Node::Row(vec![0, 1])],
+        root: 2,
+    };
+    assert_eq!(tex::write_tex(&outside), Err(tex::WriteError::Broken));
+    let inside = Tree {
+        nodes: vec![
+            Node::Char(b'a'),
+            Node::AlignMark,
+            Node::Row(vec![0, 1]),
+            Node::Aligned(vec![2]),
+        ],
+        root: 3,
+    };
+    let tex = tex::write_tex(&inside).expect("aligned の中の揃えは書き出す");
+    assert!(check_tex(&tex), "{}", String::from_utf8_lossy(&tex));
+    // aligned を閉じたあとの揃えは、外側にあるので書き出さない。
+    let after = Tree {
+        nodes: vec![
+            Node::Char(b'a'),
+            Node::Row(vec![0]),
+            Node::Aligned(vec![1]),
+            Node::AlignMark,
+            Node::Row(vec![2, 3]),
+        ],
+        root: 4,
+    };
+    assert_eq!(tex::write_tex(&after), Err(tex::WriteError::Broken));
+}
+
+#[test]
 fn text_の中の特別な文字と制御文字を書き換える() {
     let mut out = Vec::new();
     push_text_escaped(&mut out, "a\\^~{}$&#_%\u{1}\u{202E}b".as_bytes());
@@ -470,6 +502,73 @@ fn アクセントの字形を真下の字形に付ける() {
 }
 
 #[test]
+fn 大きな演算子の左にはみ出した下の添字を除いても次の演算子を飛ばさない() {
+    // 1 つ目の ∑ の下の添字 `i=1` は左にはみ出し、2 つ目の ∑ の下の添字 j は ∑ より少し左から始まる。
+    // 2 つ目の ∑ を飛ばすと、j は x の順で ∑ より前にあるので、∑ の添字にならない。
+    let mut b = B::new();
+    b.g("P", CMEX, 1000, 925, 100);
+    b.g("i", CMMI, 960, 1030, 70);
+    b.g("=", CMR, 990, 1030, 70);
+    b.g("1", CMR, 1020, 1030, 70);
+    b.g("P", CMEX, 1150, 925, 100);
+    b.g("j", CMMI, 1145, 1030, 70);
+    b.g("a", CMMI, 1250, 1000, 100);
+    assert_eq!(b.assemble(false).as_deref(), Ok("\\sum_{i = 1}\\sum_{j}a"));
+}
+
+#[test]
+fn 大きな演算子の上と下の添字の両方に同じ字形を入れない() {
+    // c は上の添字 n とも下の添字 i ともベースラインが近く、どちらの続きにもなりうる。
+    let mut b = B::new();
+    b.g("P", CMEX, 1000, 925, 100);
+    b.g("n", CMMI, 1015, 980, 70);
+    b.g("i", CMMI, 1015, 1010, 70);
+    b.g("c", CMMI, 1060, 995, 70);
+    b.g("a", CMMI, 1150, 1000, 100);
+    let tex = b.assemble(false).expect("組み立てられる");
+    assert_eq!(tex.matches('c').count(), 1, "{tex}");
+}
+
+#[test]
+fn 上の行の小さい字形を下の行の根号の指数にしない() {
+    let mut b = B::new();
+    b.g("x", CMMI, 1000, 1000, 100);
+    b.g("=", CMR, 1060, 1000, 100);
+    b.g("1", CMR, 1130, 1000, 100);
+    b.g("2", CMR, 1185, 970, 70);
+    b.g("y", CMMI, 1000, 1200, 100);
+    b.g("=", CMR, 1060, 1200, 100);
+    b.g("√", CMSY, 1180, 1200, 100);
+    b.rule(1230, 1155, 60);
+    b.g("a", CMMI, 1230, 1260, 100);
+    let tex = b.assemble(true).expect("組み立てられる");
+    assert!(tex.contains("\\sqrt{a}"), "{tex}");
+    assert!(!tex.contains("\\sqrt["), "{tex}");
+}
+
+#[test]
+fn アクセントは縦に最も近い字形に付ける() {
+    // 横の中央は下の i のほうがわずかに近いが、i は縦に離れている。
+    let mut b = B::new();
+    b.g("n", CMMI, 1000, 900, 70);
+    b.g("\u{2C6}", CMR, 1003, 900, 70);
+    b.g("i", CMMI, 1004, 1100, 70);
+    let tex = b.assemble(false).expect("組み立てられる");
+    assert!(tex.contains("\\hat{n}"), "{tex}");
+}
+
+#[test]
+fn 同じ仕事の中で箱を箱で包んで入れ子が深くなっても打ち切る() {
+    // 同じ位置に重ねたアクセントは、1 つの仕事の中で箱をさらに箱で包む。
+    let mut b = B::new();
+    b.g("x", CMMI, 1000, 1000, 100);
+    for k in 0..20 {
+        b.g("\u{2C6}", CMR, 1000, 1000 - 5 * k, 100);
+    }
+    assert_eq!(b.assemble(false), Err(MathError::TooDeep));
+}
+
+#[test]
 fn 字形の数が上限を超えたら打ち切る() {
     let mut b = B::new();
     for k in 0..=crate::limits::MAX_MATH_GLYPHS {
@@ -536,6 +635,56 @@ fn 本文の斜体の_1_文字の英字と括弧を_f_x_として見分ける() 
     b.g("x", TIMES_ITALIC, 1085, 1000, 100);
     b.g(")", CMR, 1130, 1000, 100);
     assert_eq!(b.inline_texts(), vec!["f(x)".to_string()]);
+}
+
+#[test]
+fn 括弧の中が斜体の語か空なら_f_x_にしない() {
+    let mut b = B::new();
+    b.g("f", TIMES_ITALIC, 1000, 1000, 100);
+    b.g("(", CMR, 1045, 1000, 100);
+    b.g("a", TIMES_ITALIC, 1085, 1000, 100);
+    b.g("b", TIMES_ITALIC, 1135, 1000, 100);
+    b.g(")", CMR, 1180, 1000, 100);
+    assert!(b.inline_texts().is_empty(), "{:?}", b.inline_texts());
+    let mut b = B::new();
+    b.g("f", TIMES_ITALIC, 1000, 1000, 100);
+    b.g("(", CMR, 1045, 1000, 100);
+    b.g(")", CMR, 1085, 1000, 100);
+    assert!(b.inline_texts().is_empty(), "{:?}", b.inline_texts());
+}
+
+#[test]
+fn 広げて入れた括弧は対にならなければ端でも途中でも外す() {
+    // 右端の開き括弧（`x = (see`）。
+    let mut b = B::new();
+    b.g("x", CMMI, 1000, 1000, 100);
+    b.g("=", CMR, 1060, 1000, 100);
+    b.g("(", CMR, 1120, 1000, 100);
+    b.g("s", CMR, 1160, 1000, 100);
+    b.g("e", CMR, 1210, 1000, 100);
+    b.g("e", CMR, 1260, 1000, 100);
+    assert_eq!(b.inline_texts(), vec!["x=".to_string()]);
+    // 左端の閉じ括弧と、その左の数字（`Sec. 2) + x`）。
+    let mut b = B::new();
+    b.g("S", CMR, 800, 1000, 100);
+    b.g("e", CMR, 850, 1000, 100);
+    b.g("c", CMR, 900, 1000, 100);
+    b.g(".", CMR, 950, 1000, 100);
+    b.g("2", CMR, 1020, 1000, 100);
+    b.g(")", CMR, 1070, 1000, 100);
+    b.g("+", CMR, 1130, 1000, 100);
+    b.g("x", CMMI, 1190, 1000, 100);
+    assert_eq!(b.inline_texts(), vec!["+x".to_string()]);
+}
+
+#[test]
+fn 揃えの位置に使う関係の記号に演算の記号を含めない() {
+    for c in ['=', '<', '>', '≤'] {
+        assert!(symbols::is_relation(c), "{c}");
+    }
+    for c in ['+', '−', '÷', '∪', '⊕', '·'] {
+        assert!(!symbols::is_relation(c), "{c}");
+    }
 }
 
 #[test]
@@ -666,14 +815,12 @@ fn arbitrary_tree() -> impl Strategy<Value = Tree> {
 
 proptest! {
     // ADR-0006 の証明の候補 4：書き出した TeX は、波括弧が釣り合い、コマンドが許可リストの中にある。
-    // 揃え（&）だけは aligned の外に出うるので、aligned の外の & を含む木は書き出しの後で検査に落ちうる。組み立ては & を aligned の行にだけ入れる。
+    // aligned の外の揃え（&）は、書き出しが失敗にする。
     #[test]
-    fn 書き出しに成功した_tex_は揃えを除いて検査を通る(tree in arbitrary_tree()) {
-        let has_mark = tree.nodes.iter().any(|n| matches!(n, Node::AlignMark));
-        if let Ok(tex) = tex::write_tex(&tree)
-            && !has_mark {
-                prop_assert!(check_tex(&tex), "{}", String::from_utf8_lossy(&tex));
-            }
+    fn 書き出しに成功した_tex_は検査を通る(tree in arbitrary_tree()) {
+        if let Ok(tex) = tex::write_tex(&tree) {
+            prop_assert!(check_tex(&tex), "{}", String::from_utf8_lossy(&tex));
+        }
     }
 
     #[test]

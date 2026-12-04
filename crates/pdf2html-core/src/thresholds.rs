@@ -108,7 +108,7 @@ pub const FRACTION_RULE_PAD: Ratio = Ratio::new(1, 10);
 pub const FRACTION_RULE_FILL: Ratio = Ratio::new(8, 10);
 /// 分子と分母、上線の下の字形を、横線から続けてたどる縦の隙間：本文のフォントサイズの 0.5 倍以内（「TeX の組み立て」の 4、5）。
 pub const FRACTION_STACK_GAP: Ratio = Ratio::new(1, 2);
-/// 分数の箱のベースラインを横線の下に置く距離：箱のフォントサイズの 0.25 倍（数式の軸の高さ。fixtures の実測で 0.25 倍）。
+/// 分数の箱のベースラインを横線の下に置く距離：箱のフォントサイズの 0.25 倍（数式の軸の高さ。確認用の PDF で 0.25 倍。実測、2026-12-04）。
 pub const FRACTION_AXIS: Ratio = Ratio::new(1, 4);
 /// 根号の中身の下端の余裕：本文のフォントサイズの 0.1 倍（「TeX の組み立て」の 3）。
 pub const ROOT_CONTENT_PAD: Ratio = Ratio::new(1, 10);
