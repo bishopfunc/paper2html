@@ -160,7 +160,8 @@ pub const COORD_LIMIT: i32 = 16_777_216;
 /// （設計書 7 章「段組みと読み順の復元」の手順 2、`thresholds::SPACE_GAP`）。
 ///
 /// 座標は `i32`（1/64 pt）で、コアが受け取る範囲にあることを前提にする。
-/// 左端とフォントサイズは絶対値が [`COORD_LIMIT`] 以下、右端は位置と幅の和なので `-COORD_LIMIT` 以上 `2 * COORD_LIMIT` 以下。
+/// 左端は絶対値が [`COORD_LIMIT`] 以下、フォントサイズは 0 以上 [`COORD_LIMIT`] 以下、
+/// 右端は位置と幅の和なので `-COORD_LIMIT` 以上 `2 * COORD_LIMIT` 以下。
 /// 差は `i32` で求め、比との積は `i64` で求める（設計書 4 章「コアの全体の決まり」）。
 /// Lean の側で、前提の範囲ではどの演算もあふれないことを証明する。
 pub fn space_between(prev_right: i32, next_left: i32, font_size: i32) -> bool {

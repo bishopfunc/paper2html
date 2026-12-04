@@ -563,7 +563,7 @@ def escape_into
   escape_into_loop out s 0#usize
 
 /-- [pdf2html_proof_html::space_between]:
-    Source: 'proofs/html-escape/src/lib.rs', lines 166:0-169:1
+    Source: 'proofs/html-escape/src/lib.rs', lines 167:0-170:1
     Visibility: public -/
 def space_between
   (prev_right : Std.I32) (next_left : Std.I32) (font_size : Std.I32) :
