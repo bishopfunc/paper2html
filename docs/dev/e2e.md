@@ -87,6 +87,19 @@ test.describe('viewer', () => {
 - 落ちたテストの trace とスクリーンショットを CI の成果物に残す（`trace: 'retain-on-failure'`）。
 - `test.only` を残したままコミットしない（CI では `forbidOnly` で落とす）。
 
+## まだ通らない流れ
+
+コアや viewer の機能が仮の実装のうちに、その機能が入ったら通るべき E2E を先に書くことがある。
+そうしたテストは skip せず、`e2e/pending.ts` の一覧に機能の名前と理由を書き、テストの本体の最初で `expectPending('<機能>')` を呼ぶ。
+
+- `expectPending` は、Playwright の `test.fail` で「今は失敗するはず」と宣言する。
+  テストは毎回流れ、失敗すれば通ったものとして数え、通ってしまえば落ちる。
+  skip と違い、機能が入ったのに宣言が残っていれば CI が知らせるため。
+- 機能を main に入れる PR で、`e2e/pending.ts` のその機能の値を `false` にする。
+  落ちたら、その機能はまだ仕様どおりに動いていない。
+- 失敗の理由が期待したもの（表示の文字列の食い違いなど）かは、`npx playwright test --reporter=json` の `errors` で確かめる。
+  `test.fail` は、準備の誤りなど別の理由の失敗でも通ったものとして数えるため。
+
 ## 見た目を確かめるとき
 
 何を確かめるかは [ui.md](ui.md) のチェックリストに従う。

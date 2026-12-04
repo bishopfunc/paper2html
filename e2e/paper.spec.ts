@@ -1,0 +1,185 @@
+// 2 段組みの論文の形をした fixture（fixtures/tex/paper.tex）を viewer で変換した表示（設計書 14 章「E2E」、7 章、9 章「表示の状態」）。
+// 期待値は paper.tex のソースから書いた。コアが仮の実装の機能は、統合のあとに通るテストとして expectPending を呼ぶ（e2e/pending.ts）。
+
+import type { Page } from '@playwright/test';
+import { expect, test } from './fixtures.ts';
+import { expectPending } from './pending.ts';
+
+const TITLE = 'Smoothing Noisy Sensor Readings with Local Averages';
+
+/** paper.tex の \section と \subsection と参考文献の見出し（番号と本文を 1 つの空白でつなぐ）。 */
+const HEADINGS = [
+  '1 Introduction',
+  '2 Method',
+  '2.1 Model',
+  '2.2 Reset Rule',
+  '3 Experiments',
+  '4 Conclusion',
+  'References',
+];
+
+/** 空白の続きを 1 つにし、前後の空白を除く。 */
+function squash(text: string): string {
+  return text.replace(/\s+/g, ' ').trim();
+}
+
+async function openPaper(page: Page, viewerUrl: (name: string) => string): Promise<void> {
+  await page.goto(viewerUrl('paper.pdf'));
+  // 変換を終えると状態の行が消える（設計書 9 章「変換中の状態」）。エラーなら、ここで分かるようにする。
+  await expect(page.getByTestId('viewer-status')).toBeHidden({ timeout: 15_000 });
+  await expect(page.getByTestId('viewer-error')).toBeHidden();
+}
+
+test.describe('viewer（2 段組みの論文）', () => {
+  test('論文の形をした PDF を開くと、エラーにならずに本文の段落が表示される', async ({ page, viewerUrl }) => {
+    await openPaper(page, viewerUrl);
+
+    await expect(page.getByTestId('viewer-paragraph').first()).toBeVisible();
+    await expect(page.getByTestId('viewer-article')).toContainText('Cheap sensors are everywhere');
+  });
+
+  test('上部のバーに題名と著者を表示し、タブの題名を論文の題名にする', async ({ page, viewerUrl }) => {
+    expectPending('headings');
+    await openPaper(page, viewerUrl);
+
+    await expect(page.getByTestId('viewer-title')).toHaveText(TITLE);
+    await expect(page.getByTestId('viewer-authors')).toContainText('Alice Example');
+    await expect(page.getByTestId('viewer-authors')).toContainText('Bob Example');
+    await expect(page).toHaveTitle(TITLE);
+  });
+
+  test('節と小節と参考文献の見出しを、番号つきでソースの順に表示する', async ({ page, viewerUrl }) => {
+    expectPending('headings');
+    await openPaper(page, viewerUrl);
+
+    // 概要の見出し（Abstract）を見出しとして出すかは設計書 7 章で決めていないので、比べる対象から除く。
+    const headings = (await page.getByTestId('viewer-heading').allTextContents())
+      .map(squash)
+      .filter((h) => h.toLowerCase() !== 'abstract');
+    expect(headings).toEqual(HEADINGS);
+  });
+
+  test('目次に節と小節を並べ、目次の項目を押すとその節へ移る', async ({ page, viewerUrl }) => {
+    expectPending('headings');
+    await openPaper(page, viewerUrl);
+
+    const toc = page.getByTestId('viewer-toc');
+    const items = (await toc.getByRole('link').allTextContents()).map(squash);
+    expect(items).toEqual(HEADINGS);
+    await toc.getByRole('link', { name: '3 Experiments' }).click();
+    await expect(page).toHaveURL(/#sec-3$/);
+    await expect(page.locator('#sec-3').getByTestId('viewer-heading')).toBeInViewport();
+  });
+
+  test('2 段組みのページでは、左の段の段落を右の段の段落より先に、ページの順に表示する', async ({
+    page,
+    viewerUrl,
+  }) => {
+    expectPending('readingOrder');
+    await openPaper(page, viewerUrl);
+
+    // 1 ページ目の左の段、1 ページ目の右の段、2 ページ目の順に並ぶ段落の書き出し（数式を含まないもの）。
+    const starts = [
+      'Cheap sensors are everywhere',
+      'Earlier notes on this problem',
+      'This section defines the average and the reset rule.',
+      'We recorded a thermometer next to a window',
+      'The reset rule lowered the error',
+      'A local average with a reset rule',
+    ];
+    const paragraphs = (await page.getByTestId('viewer-paragraph').allTextContents()).map(squash);
+    const positions = starts.map((s) => paragraphs.findIndex((p) => p.startsWith(s)));
+    expect(
+      positions.every((p) => p >= 0),
+      `段落の書き出しが見つからない: ${JSON.stringify(positions)}`,
+    ).toBe(true);
+    expect([...positions].sort((a, b) => a - b)).toEqual(positions);
+  });
+
+  test('数式を KaTeX で描き、別行数式の右に式の番号を置く', async ({ page, viewerUrl }) => {
+    expectPending('math');
+    await openPaper(page, viewerUrl);
+
+    const equations = page.locator('.equation');
+    await expect(equations).toHaveCount(2);
+    await expect(equations.locator('.equation-number')).toHaveText(['(1)', '(2)']);
+    // 別行数式 2 個とインライン数式（$x_t$ など）がどれも KaTeX で描かれている。
+    const math = page.getByTestId('viewer-math');
+    expect(await math.count()).toBeGreaterThan(2);
+    for (const el of await math.all()) {
+      await expect(el.locator('.katex')).toHaveCount(1);
+    }
+  });
+
+  test('別行数式の「TeX をコピー」を押すと、その数式の TeX がクリップボードに入り、「コピーしました」と出る', async ({
+    page,
+    context,
+    viewerUrl,
+  }) => {
+    expectPending('math');
+    // origin に chrome-extension:// の URL を渡すと「opaque origins には与えられない」と拒まれるので、
+    // origin を付けずにコンテキストの全体に与える（Playwright 1.65.2 の Chromium で実測、2026-12-04）。
+    await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+    await openPaper(page, viewerUrl);
+
+    const first = page.locator('.equation').first();
+    // KaTeX の MathML の出力は、描いた TeX を annotation に持つ。描いた TeX とコピーした TeX が同じであることを確かめる。
+    const annotation = first.locator('annotation[encoding="application/x-tex"]');
+    await expect(annotation).toHaveCount(1);
+    const tex = await annotation.textContent();
+    expect(tex ?? '').not.toBe('');
+    await first.getByRole('button', { name: 'TeX をコピー' }).click();
+
+    await expect(first.getByRole('button', { name: 'コピーしました' })).toBeVisible();
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(tex);
+  });
+
+  test('図をキャプションつきで表示する', async ({ page, viewerUrl }) => {
+    expectPending('figures');
+    await openPaper(page, viewerUrl);
+
+    const figure = page.locator('figure#fig-1');
+    await expect(figure.getByTestId('viewer-figure')).toHaveCount(1);
+    await expect(figure.locator('figcaption')).toHaveText(
+      /^Figure 1: Error of the plain average for each window length\. The error is smallest at a length of four\.$/,
+    );
+  });
+
+  test('booktabs の表を、見出しの行とデータの行をもつ HTML の表として表示する', async ({ page, viewerUrl }) => {
+    expectPending('tables');
+    await openPaper(page, viewerUrl);
+
+    const table = page.locator('figure#tab-1').getByTestId('viewer-table');
+    await expect(page.locator('figure#tab-1 figcaption')).toHaveText(
+      'Table 1: Mean squared error on the one-day recording.',
+    );
+    await expect(table.locator('thead th')).toHaveText(['Method', 'Error', 'Delay']);
+    await expect(table.locator('tbody tr')).toHaveCount(3);
+    await expect(table.locator('tbody tr').first().locator('td')).toHaveText(['Fixed window', '1.60', '4']);
+    await expect(table.locator('tbody tr').last().locator('td')).toHaveText(['Window with reset', '0.92', '1']);
+  });
+
+  test('参考文献を一覧にし、本文の引用の番号を参考文献の項目へのリンクにする', async ({ page, viewerUrl }) => {
+    expectPending('references');
+    await openPaper(page, viewerUrl);
+
+    const references = page.getByTestId('viewer-reference');
+    await expect(references).toHaveCount(3);
+    await expect(references.first()).toHaveText(/^\[1\]\s*A\. Example\. Averaging readings over a fixed window\./);
+    await expect(references.first()).toHaveAttribute('id', 'bib-1');
+    const article = page.getByTestId('viewer-article');
+    await expect(article.locator('a[href="#bib-1"]')).toHaveText([/^\[?1\]?$/]);
+    await expect(article.locator('a[href="#bib-3"]')).toHaveText([/^\[?3\]?$/]);
+  });
+
+  test('本文の図、表、式、節への参照を、それぞれの箇所へのリンクにする', async ({ page, viewerUrl }) => {
+    expectPending('references');
+    await openPaper(page, viewerUrl);
+
+    const article = page.getByTestId('viewer-article');
+    for (const id of ['fig-1', 'tab-1', 'eq-1', 'sec-3']) {
+      await expect(article.locator(`a[href="#${id}"]`).first(), id).toBeVisible();
+      await expect(page.locator(`#${id}`), id).toHaveCount(1);
+    }
+  });
+});
