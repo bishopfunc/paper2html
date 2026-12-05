@@ -22,6 +22,13 @@ export const DEFAULT_BODY_PX = 16;
 export const DEFAULT_CAPTION_RATIO = 0.9375;
 export const DEFAULT_TABLE_RATIO = 0.875;
 
+/** 本文のフォントサイズが分からないときの字の大きさ（これまでの 16 px と、15 px と 14 px の比）。 */
+export const DEFAULT_PAPER_SIZES: PaperSizes = Object.freeze({
+  body: DEFAULT_BODY_PX,
+  caption: DEFAULT_CAPTION_RATIO,
+  table: DEFAULT_TABLE_RATIO,
+});
+
 /** 決めた字の大きさ。reader にも渡す（設計書 6 章「viewer と reader」の ReaderDocument の sizes）。 */
 export interface PaperSizes {
   /** 本文の字の大きさ（CSS px）。 */
@@ -48,9 +55,9 @@ function ratio(size: number | null, body: number, fallback: number): number {
 /** コアの fontSizes から字の大きさを決める。 */
 export function paperSizes(fs: FontSizesOutput): PaperSizes {
   return {
-    body: isPositiveFinite(fs.body) ? clamp(fs.body * CSS_PX_PER_UNIT, MIN_BODY_PX, MAX_BODY_PX) : DEFAULT_BODY_PX,
-    caption: ratio(fs.caption, fs.body, DEFAULT_CAPTION_RATIO),
-    table: ratio(fs.table, fs.body, DEFAULT_TABLE_RATIO),
+    body: isPositiveFinite(fs.body) ? clamp(fs.body * CSS_PX_PER_UNIT, MIN_BODY_PX, MAX_BODY_PX) : DEFAULT_PAPER_SIZES.body,
+    caption: ratio(fs.caption, fs.body, DEFAULT_PAPER_SIZES.caption),
+    table: ratio(fs.table, fs.body, DEFAULT_PAPER_SIZES.table),
   };
 }
 

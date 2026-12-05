@@ -39,7 +39,7 @@
 import { SECTION_ID } from './html-allowlist.ts';
 import type { TocOutput } from './convert.ts';
 import { MAX_RENDER_PX } from './limits.ts';
-import { parsePaperSizes, type PaperSizes } from './paper-sizes.ts';
+import { DEFAULT_PAPER_SIZES, parsePaperSizes, type PaperSizes } from './paper-sizes.ts';
 
 /** reader のオリジン。 */
 export const READER_ORIGIN = 'https://bishopfunc.github.io';
@@ -239,7 +239,12 @@ export function parseReaderDocument(v: unknown): ReaderDocument | null {
   const tocRaw = own(v, 'toc');
   const html = own(v, 'html');
   const imagesRaw = own(v, 'images');
-  const sizes = parsePaperSizes(own(v, 'sizes'));
+  // sizes を送らない前の版の拡張からの中身は、これまでの字の大きさで受け取る（設計書 6 章「viewer と reader」の sizes）。
+  // reader は main に入るとすぐ公開されるが、拡張は手元でビルドして入れ直すまで前の版のままのため。
+  // 移行の処理：拡張を Chrome Web Store に出す前（設計書 16 章 Phase 5）に消し、sizes を必須にしてよい。
+  // それまでの利用者は手元でビルドした拡張だけで、入れ直せば sizes を送るため。
+  const sizesRaw = own(v, 'sizes');
+  const sizes = sizesRaw === undefined ? DEFAULT_PAPER_SIZES : parsePaperSizes(sizesRaw);
   if (sizes === null) return null;
   if (typeof title !== 'string' || typeof authors !== 'string') return null;
   if (typeof lang !== 'string' || !LANG.test(lang)) return null;

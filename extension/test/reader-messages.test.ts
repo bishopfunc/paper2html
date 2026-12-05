@@ -17,6 +17,7 @@ import {
   parseReaderToViewerMessage,
   type ReaderDocument,
 } from '../src/shared/reader-messages.ts';
+import type { PaperSizes } from '../src/shared/paper-sizes.ts';
 
 const EXT = 'abcdefghijklmnopabcdefghijklmnop';
 const KEY = '0123456789abcdef0123456789abcdef';
@@ -141,10 +142,17 @@ describe('parseReaderDocumentResponse', () => {
     expect(parseReaderDocumentResponse({ type: 'document', doc: { ...doc(), images: [noWidth] } })).toBeNull();
   });
 
-  it('字の大きさ（sizes）がないか、範囲の外なら拒む（設計書 9 章「字と図の大きさ」）', () => {
-    const { sizes: _, ...withoutSizes } = doc();
-    expect(parseReaderDocumentResponse({ type: 'document', doc: withoutSizes })).toBeNull();
+  it('字の大きさ（sizes）が範囲の外なら拒む（設計書 9 章「字と図の大きさ」）', () => {
     expect(parseReaderDocumentResponse({ type: 'document', doc: doc({ sizes: { body: 30, caption: 0.9, table: 0.8 } }) })).toBeNull();
+    expect(parseReaderDocumentResponse({ type: 'document', doc: doc({ sizes: null as unknown as PaperSizes }) })).toBeNull();
+  });
+
+  it('sizes を送らない前の版の拡張からの中身は、これまでの字の大きさ（16 px と 0.9375 と 0.875）で受け取る', () => {
+    const { sizes: _, ...withoutSizes } = doc();
+    expect(parseReaderDocumentResponse({ type: 'document', doc: withoutSizes })).toEqual({
+      type: 'document',
+      doc: { ...withoutSizes, sizes: { body: 16, caption: 0.9375, table: 0.875 } },
+    });
   });
 
   it('言語の形が違えば拒む', () => {
