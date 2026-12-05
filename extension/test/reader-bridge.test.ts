@@ -7,7 +7,7 @@ import { ReaderBridge, isReaderSender, type ReaderSender } from '../src/viewer/r
 
 const READER: ReaderSender = {
   origin: 'https://bishopfunc.github.io',
-  url: 'https://bishopfunc.github.io/pdf2html_chrome_extension/reader/#ext=x&key=y',
+  url: 'https://bishopfunc.github.io/paper2html/reader/#ext=x&key=y',
 };
 
 const DOC: ReaderDocument = { title: 't', authors: '', lang: 'en', toc: [], html: '<p>x</p>', images: [] };
@@ -88,9 +88,9 @@ describe('ReaderBridge', () => {
     const key = bridge.issue(DOC);
     const others: ReaderSender[] = [
       { origin: 'https://evil.example', url: READER.url },
-      { origin: READER.origin, url: 'https://bishopfunc.github.io/pdf2html_chrome_extension/other/' },
+      { origin: READER.origin, url: 'https://bishopfunc.github.io/paper2html/other/' },
       { origin: READER.origin, url: 'https://bishopfunc.github.io/other_repo/reader/' },
-      { origin: READER.origin, url: 'https://evil.example/pdf2html_chrome_extension/reader/' },
+      { origin: READER.origin, url: 'https://evil.example/paper2html/reader/' },
       { origin: READER.origin },
       { origin: READER.origin, url: 'not a url' },
       {},
@@ -210,7 +210,7 @@ describe('ReaderBridge の documentShown（ADR-0010）', () => {
 describe('isReaderSender', () => {
   it('reader のオリジンで、パスが reader の下のときだけ真', () => {
     expect(isReaderSender(READER)).toBe(true);
-    expect(isReaderSender({ origin: READER.origin, url: 'https://bishopfunc.github.io/pdf2html_chrome_extension/reader' })).toBe(false);
+    expect(isReaderSender({ origin: READER.origin, url: 'https://bishopfunc.github.io/paper2html/reader' })).toBe(false);
     expect(isReaderSender({ origin: 'https://bishopfunc.github.io.evil.example', url: READER.url })).toBe(false);
   });
 });

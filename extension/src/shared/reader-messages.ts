@@ -43,10 +43,10 @@ import { MAX_RENDER_PX } from './limits.ts';
 /** reader のオリジン。 */
 export const READER_ORIGIN = 'https://bishopfunc.github.io';
 /**
- * reader のパス。manifest の externally_connectable.matches はこのパスの下（/pdf2html_chrome_extension/reader/*）だけにする。
+ * reader のパス。manifest の externally_connectable.matches はこのパスの下（/paper2html/reader/*）だけにする。
  * 同じリポジトリのほかのページから chrome.runtime を使えないようにし、拡張が入っていることも知られないようにするため。
  */
-export const READER_BASE_PATH = '/pdf2html_chrome_extension/reader/';
+export const READER_BASE_PATH = '/paper2html/reader/';
 export const READER_URL = READER_ORIGIN + READER_BASE_PATH;
 /** 鍵の期限（ミリ秒。ADR-0008 の初期値）。 */
 export const KEY_TTL_MS = 60_000;

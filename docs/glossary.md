@@ -39,4 +39,4 @@ viewer と変換も利用者に見える言葉なので、設計書の 10 章に
 | 版面 | ページのうち本文を組む範囲。左右は、本文のフォントサイズの行の左端の最小値と右端の最大値で決める（設計書 7 章「段組みと読み順の復元」の 6） | 本文領域、組版範囲 |
 | 段落らしいブロック | 1 ページ目にある、両端揃えの段落の形をしたブロック。著者の範囲を止め、見出しのない概要の始まりにする。条件は設計書 7 章「題名、著者、概要」に書く | 本文らしいブロック |
 | メタ情報の札 | 概要の後ろに続く、`CCS Concepts`、`Keywords`、`Index Terms`、`ACM Reference Format` などの行頭の語。見出しのない概要をその手前で止める。一覧は設計書 7 章「題名、著者、概要」に書く | キーワードの見出し、ラベル |
-| reader | GitHub Pages で公開する、論文の中身を持たない静的なページ（`site/`、`https://bishopfunc.github.io/pdf2html_chrome_extension/reader/`）。viewer から渡された論文を、ほかの拡張が動く http(s) のページとして表示する（ADR-0008、設計書 4 章、6 章「viewer と reader」、9 章「reader」）。拡張の外のページで、拡張とは `externally_connectable` のメッセージだけでつながる。画面の文言とストアの説明文ではこの語を出さず、「Web ページ」と書く | リーダー、表示用ページ、公開ページ |
+| reader | GitHub Pages で公開する、論文の中身を持たない静的なページ（`site/`、`https://bishopfunc.github.io/paper2html/reader/`）。viewer から渡された論文を、ほかの拡張が動く http(s) のページとして表示する（ADR-0008、設計書 4 章、6 章「viewer と reader」、9 章「reader」）。拡張の外のページで、拡張とは `externally_connectable` のメッセージだけでつながる。画面の文言とストアの説明文ではこの語を出さず、「Web ページ」と書く | リーダー、表示用ページ、公開ページ |
