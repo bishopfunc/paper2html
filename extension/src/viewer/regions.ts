@@ -1,6 +1,8 @@
 // 図と、画像にする表と数式を、画面に近づいたときに抽出 Worker で描いて枠に入れる
 // （設計書 7 章「描き方」「描く画素数」「KaTeX での描画とコピー」、9 章「表示の状態」「変換中の状態」、13 章、ADR-0005）。
 // 枠は差し込む前に縦横の比を決めておき、描いた画像が入っても本文の位置がずれないようにする。
+// 表示の幅はまとめて読み、描いた画像は requestAnimationFrame 1 回分ずつまとめて差し込む（ADR-0011）。
+// 画像を 1 枚差し込むたびに大きな本文の layout がやり直され、幅を読むたびにその layout を待つため。
 
 import type { ConvertOutput } from '../shared/convert.ts';
 import type { RectUnits, RegionKind } from '../shared/messages.ts';
@@ -121,9 +123,14 @@ export interface RegionRendererDeps {
   createObserver: (onEnter: (targets: Element[]) => void) => RegionObserver;
   createObjectURL: (blob: Blob) => string;
   revokeObjectURL: (url: string) => void;
-  /** 対象の表示の幅（CSS px）。 */
-  displayWidth: (target: RegionTarget) => number;
+  /**
+   * 対象の表示の幅（CSS px）を、渡した順に返す。
+   * 幅を読むと layout が走るので、描き始める対象をまとめて渡し、差し込みより前に 1 回で読む（ADR-0011）。
+   */
+  displayWidths: (targets: readonly RegionTarget[]) => number[];
   devicePixelRatio: () => number;
+  /** 次の描画の前に fn を呼ぶ。本物は requestAnimationFrame。描いた画像の差し込みを 1 回分ずつまとめる（ADR-0011）。 */
+  requestFrame: (fn: () => void) => void;
   /** 描いていない対象がなくなったとき（初めから 0 個のときを含む）に 1 回だけ呼ぶ。 */
   onIdle: () => void;
 }
@@ -161,6 +168,9 @@ export class RegionRenderer {
   /** 描き始めた対象ごとの、描く画素数を決めたときの表示の幅（CSS px）。 */
   private readonly displayWidths = new Map<RegionTarget, number>();
   private readonly urls: string[] = [];
+  /** 描き終えて、次の requestFrame で差し込む画像。 */
+  private readonly pendingShows: { target: RegionTarget; blob: Blob }[] = [];
+  private frameRequested = false;
   private observer: RegionObserver | null = null;
   private remaining: number;
   private idle = false;
@@ -179,7 +189,7 @@ export class RegionRenderer {
       return;
     }
     const observer = this.deps.createObserver((frames) => {
-      for (const frame of frames) this.enter(frame);
+      this.enter(frames);
     });
     this.observer = observer;
     for (const frame of this.byFrame.keys()) observer.observe(frame);
@@ -208,7 +218,7 @@ export class RegionRenderer {
    * onProgress には、結果の出た対象の数と対象の数を渡す（ボタンの「図を描いています（3/12）」。設計書 9 章）。
    */
   async renderAll(onProgress?: (done: number, total: number) => void): Promise<RenderedRegion[]> {
-    for (const frame of [...this.byFrame.keys()]) this.enter(frame);
+    this.enter([...this.byFrame.keys()]);
     const total = this.targets.length;
     let done = 0;
     onProgress?.(done, total);
@@ -222,25 +232,40 @@ export class RegionRenderer {
     );
   }
 
-  /** 観測をやめ、作った blob の URL をすべて解放する（pagehide）。 */
+  /** 観測をやめ、作った blob の URL をすべて解放する（pagehide）。差し込みを待っている画像は捨てる。 */
   dispose(): void {
     this.disposed = true;
     this.observer?.disconnect();
     this.observer = null;
+    this.pendingShows.length = 0;
     for (const url of this.urls.splice(0)) this.deps.revokeObjectURL(url);
   }
 
-  private enter(frame: Element): void {
-    const target = this.byFrame.get(frame);
-    if (target === undefined || this.disposed) return;
-    this.byFrame.delete(frame);
-    this.observer?.unobserve(frame);
-    const displayWidth = this.deps.displayWidth(target);
+  /** 近づいた枠（renderAll ではすべての枠）の描画を始める。表示の幅は、どの枠も描き始める前にまとめて読む。 */
+  private enter(frames: readonly Element[]): void {
+    if (this.disposed) return;
+    const targets: RegionTarget[] = [];
+    for (const frame of frames) {
+      const target = this.byFrame.get(frame);
+      if (target === undefined) continue;
+      this.byFrame.delete(frame);
+      this.observer?.unobserve(frame);
+      targets.push(target);
+    }
+    if (targets.length === 0) return;
+    const widths = this.deps.displayWidths(targets);
+    const dpr = this.deps.devicePixelRatio();
+    targets.forEach((target, i) => {
+      this.begin(target, widths[i] ?? Number.NaN, dpr);
+    });
+  }
+
+  private begin(target: RegionTarget, displayWidth: number, devicePixelRatio: number): void {
     const size = renderSize({
       displayWidth,
       rectWidth: target.rect.w,
       rectHeight: target.rect.h,
-      devicePixelRatio: this.deps.devicePixelRatio(),
+      devicePixelRatio,
       pixelCap: target.pixelCap,
     });
     if (size === null) {
@@ -257,7 +282,8 @@ export class RegionRenderer {
       .then(
         (blob): Blob | null => {
           if (this.disposed) return null;
-          this.show(target, blob);
+          // 結果（renderAll の進み具合）は blob を受け取った時点で出し、差し込みは待たない。
+          this.queueShow(target, blob);
           return blob;
         },
         (): null => {
@@ -269,6 +295,18 @@ export class RegionRenderer {
         this.settle();
       });
     this.results.set(target, result);
+  }
+
+  /** 描いた画像を、次の requestFrame でまとめて差し込む列に積む。 */
+  private queueShow(target: RegionTarget, blob: Blob): void {
+    this.pendingShows.push({ target, blob });
+    if (this.frameRequested) return;
+    this.frameRequested = true;
+    this.deps.requestFrame(() => {
+      this.frameRequested = false;
+      if (this.disposed) return;
+      for (const { target: t, blob: b } of this.pendingShows.splice(0)) this.show(t, b);
+    });
   }
 
   private show(target: RegionTarget, blob: Blob): void {

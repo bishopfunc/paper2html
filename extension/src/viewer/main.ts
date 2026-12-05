@@ -27,7 +27,7 @@ import { ReaderBridge } from './reader-bridge.ts';
 import { buildReaderUrl } from '../shared/reader-messages.ts';
 import { parseSrc } from './src.ts';
 import { setupTocToggle } from './toc-toggle.ts';
-import { ExtractClient, ExtractError } from './worker-client.ts';
+import { canStartRenderHelper, ExtractClient, ExtractError } from './worker-client.ts';
 
 function byId<T extends HTMLElement>(id: string, type: new () => T): T {
   const el = document.getElementById(id);
@@ -210,6 +210,8 @@ function afterFirstPaint(): Promise<void> {
 
 /** 図と画像にする表と数式を、画面に近づいたときに描き始める。描くものがなくなったら Worker を止める。 */
 function startRegions(targets: RegionTarget[], client: ExtractClient): RegionRenderer {
+  // 描く対象が 1 つ以下なら、同時に描くものがないので、描画の補助の Worker を止める（ADR-0011）。
+  if (targets.length < 2) client.stopHelper();
   const renderer = new RegionRenderer(targets, {
     render: (request) => client.renderRegion(request),
     createObserver: createViewportObserver,
@@ -217,11 +219,19 @@ function startRegions(targets: RegionTarget[], client: ExtractClient): RegionRen
     revokeObjectURL: (url) => {
       URL.revokeObjectURL(url);
     },
-    displayWidth: (target) =>
-      target.kind === 'figure'
-        ? figureDisplayWidth(target.rect.w, ui.article.clientWidth)
-        : target.frame.getBoundingClientRect().width,
+    // 幅は、どの画像も差し込む前にまとめて読む。読むたびに layout を待たないため（ADR-0011）。
+    displayWidths: (list) => {
+      const column = ui.article.clientWidth;
+      return list.map((target) =>
+        target.kind === 'figure'
+          ? figureDisplayWidth(target.rect.w, column)
+          : target.frame.getBoundingClientRect().width,
+      );
+    },
     devicePixelRatio: () => window.devicePixelRatio,
+    requestFrame: (fn) => {
+      requestAnimationFrame(fn);
+    },
     onIdle: () => {
       // 描いていない図と画像にする数式がなくなったら、Worker を止めて PDF の写しを手放す（設計書 6 章）。
       client.release();
@@ -306,17 +316,24 @@ async function readerTabPlacement(): Promise<Pick<chrome.tabs.CreateProperties, 
  * 自動で開けなかったときも自動では開き直さず、ボタンの右に文言を出す（タブを開き続けないため。ADR-0009）。
  */
 function setupOpenReader(output: ConvertOutput, renderer: RegionRenderer): void {
+  // bench が読む時間は、自動で開く 1 回目だけ記録する（押して開き直したときの時間を混ぜないため。設計書 14 章「速さ」）。
+  let measured = false;
   const open = (): void => {
     if (ui.openReader.disabled) return;
     ui.openReader.disabled = true;
     setReaderMessage(null);
+    const measure = !measured;
+    measured = true;
     void (async () => {
       try {
+        const renderStart = performance.now();
         const regions = await renderer.renderAll((done, total) => {
           if (total > 0) ui.openReader.textContent = `図を描いています（${String(done)}/${String(total)}）`;
         });
+        if (measure) performance.measure('pdf2html:render-all', { start: renderStart, end: performance.now() });
         ui.openReader.textContent = READER_OPENING_LABEL;
         const result = await buildReaderDocument(output, regions, document);
+        if (measure) performance.measure('pdf2html:reader-document', { start: 'pdf2html:fetched', end: performance.now() });
         if (!result.ok) {
           setReaderMessage(result.reason === 'too-large' ? READER_TOO_LARGE : READER_FAILED);
           return;
@@ -358,6 +375,12 @@ async function convertPdf(src: URL): Promise<void> {
     onUnavailable: () => {
       renderer?.failAll();
     },
+    // 描画の補助の Worker を足して、抽出のあとは図を 2 件ずつ描く（ADR-0011）。
+    // navigator.deviceMemory は Chromium だけにあり、TypeScript の型にないので、あるときだけ読む。
+    renderHelper: canStartRenderHelper({
+      deviceMemory: (navigator as Navigator & { deviceMemory?: number }).deviceMemory,
+      hardwareConcurrency: navigator.hardwareConcurrency,
+    }),
   });
   const wasmReady = init();
   // 取得か抽出が先に失敗したときに、WASM の初期化の失敗が処理されない拒否として残らないようにする。

@@ -12,6 +12,9 @@ npm run bench -- ~/papers/Kim18a.pdf            # 手元の PDF も測る（コ�
 - 最初に、日付、機種、Node の版、測り方を出す。
   各 PDF の行には Chromium の版、1 回ごとの時間、中央値、最小、最大、1 回目、viewer が記録したほかの measure の中央値を出す。
 - 取得を終えてから本文と数式を表示し終えるまで（`pdf2html:after-fetch`）の中央値が 1000 ms を超えた PDF があれば失敗する。
+- reader に渡す前に図と画像にする数式をすべて描く時間（`pdf2html:render-all`）と、取得を終えてから reader に渡す文書ができるまで（`pdf2html:reader-document`）も出す（ADR-0011）。
+  この 2 つは 1 秒の目標と比べない。
+  1 回ごとに、変換を終えて reader に渡す文書ができるまで待つ。
 - 手元の PDF は、パスが普通のファイルで、100 MB 以下で、先頭の 1024 バイトに `%PDF-` を含むときだけ受け付ける。
   ローカルの HTTP サーバーは、ファイル名ではなく `local-<番号>.pdf` のパスで配る。
 - 結果は、機種と日付とともに PR の本文に書く（[docs/dev/testing.md](../docs/dev/testing.md)「変更の種類ごとに足すテスト」）。

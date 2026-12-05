@@ -237,6 +237,38 @@ test.describe('reader（Web ページとして開く）', () => {
     await expectReadableText(reader, 'reader');
   });
 
+  test('large.pdf では、描画の補助の Worker と 2 つで図と画像にする数式をすべて描き、reader に同じ数の画像を渡す（ADR-0011）', async ({
+    context,
+    page,
+    viewerUrl,
+  }) => {
+    test.setTimeout(90_000);
+    let workers = 0;
+    page.on('worker', () => {
+      workers += 1;
+    });
+    await convert(page, viewerUrl, 'large.pdf');
+    // 補助を起動するかは機種で決まる（extension/src/viewer/worker-client.ts の canStartRenderHelper）。
+    const helperExpected = await page.evaluate(() => {
+      const memory = (navigator as Navigator & { deviceMemory?: number }).deviceMemory;
+      return (memory === undefined || memory > 4) && navigator.hardwareConcurrency >= 3;
+    });
+    expect(workers).toBe(helperExpected ? 2 : 1);
+    const viewerArticle = page.getByTestId('viewer-article');
+    await expect(viewerArticle.locator('.is-failed')).toHaveCount(0);
+    await expect(viewerArticle.locator('[aria-busy="true"]')).toHaveCount(0);
+    // 描く対象は、図（画像にする表を含む）の枠と、KaTeX で描けずに画像にした数式の枠（render-math.ts の math-frame）。
+    const targets = await viewerArticle.locator('[data-figure], [data-math].math-frame').count();
+    const viewerImages = await viewerArticle.locator('[data-figure] img, [data-math].math-frame img').count();
+    expect(targets).toBeGreaterThan(1);
+    expect(viewerImages).toBe(targets);
+
+    const reader = await openAndShow(context, page);
+    const images = reader.getByTestId('reader-article').locator('img[data-reader-image]');
+    await expect(images).toHaveCount(viewerImages);
+    await expect(reader.getByTestId('reader-article').locator('.region-failed')).toHaveCount(0);
+  });
+
   test('reader の別行数式の「TeX をコピー」を押すと、その数式の TeX がクリップボードに入り、「コピーしました」と出る', async ({
     context,
     page,

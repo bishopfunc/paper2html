@@ -4,8 +4,15 @@
 import { describe, expect, it } from 'vitest';
 import { ExtractBuilder } from '../src/extract/pack.ts';
 import { MathClass } from '../src/shared/layout.ts';
+import { MAX_CONCURRENT_RENDERS, MAX_PDF_BYTES_FOR_HELPER } from '../src/shared/limits.ts';
 import type { PdfjsResources } from '../src/shared/messages.ts';
-import { ExtractClient, ExtractError, RenderError, type RegionRequest } from '../src/viewer/worker-client.ts';
+import {
+  canStartRenderHelper,
+  ExtractClient,
+  ExtractError,
+  RenderError,
+  type RegionRequest,
+} from '../src/viewer/worker-client.ts';
 
 const RESOURCES: PdfjsResources = {
   cMapUrl: 'chrome-extension://abc/pdfjs/cmaps/',
@@ -55,6 +62,12 @@ class FakeClock {
     const timers = [...this.timers.values()];
     this.timers.clear();
     for (const t of timers) t.fn();
+  }
+  /** 制限時間が ms の時計だけを進める。 */
+  fireDelay(ms: number): void {
+    const due = [...this.timers.entries()].filter(([, t]) => t.ms === ms);
+    for (const [id] of due) this.timers.delete(id);
+    for (const [, t] of due) t.fn();
   }
 }
 
@@ -432,5 +445,242 @@ describe('ExtractClient の renderRegion', () => {
     expect(worker.terminated).toBe(true);
     await expect(waiting).rejects.toMatchObject({ kind: 'unavailable' });
     await expect(client.renderRegion(REGION)).rejects.toMatchObject({ kind: 'unavailable' });
+  });
+});
+
+describe('canStartRenderHelper', () => {
+  it('コアが 3 つ以上で、deviceMemory が 4 GB より大きいか取れないときだけ、描画の補助の Worker を起動する（ADR-0011）', () => {
+    expect(canStartRenderHelper({ deviceMemory: 8, hardwareConcurrency: 10 })).toBe(true);
+    expect(canStartRenderHelper({ deviceMemory: undefined, hardwareConcurrency: 3 })).toBe(true);
+    expect(canStartRenderHelper({ deviceMemory: 4, hardwareConcurrency: 10 })).toBe(false);
+    expect(canStartRenderHelper({ deviceMemory: 8, hardwareConcurrency: 2 })).toBe(false);
+    expect(canStartRenderHelper({ deviceMemory: 8, hardwareConcurrency: undefined })).toBe(false);
+  });
+});
+
+/** 描画の補助の Worker を使う ExtractClient。workers[0] が Worker 0、workers[1] が補助。 */
+function helperSetup() {
+  const workers: FakeWorker[] = [];
+  const clock = new FakeClock();
+  let unavailable = 0;
+  const client = new ExtractClient({
+    renderHelper: true,
+    onUnavailable: () => {
+      unavailable += 1;
+    },
+    createWorker: () => {
+      const w = new FakeWorker();
+      workers.push(w);
+      return w as unknown as Worker;
+    },
+    setTimeout: clock.setTimeout,
+    clearTimeout: clock.clearTimeout,
+  });
+  const main = workers[0];
+  const helper = workers[1];
+  if (main === undefined || helper === undefined) throw new Error('Worker が 2 つ作られていない');
+  return { main, helper, workers, clock, client, unavailable: () => unavailable };
+}
+
+async function helperExtracted(pdf: Uint8Array = PDF) {
+  const s = helperSetup();
+  const promise = s.client.extract(pdf, RESOURCES);
+  s.main.reply({ type: 'extracted', data: extracted() });
+  await promise;
+  return s;
+}
+
+function renderRequests(worker: FakeWorker | undefined): { requestId: number; index: number }[] {
+  return (worker?.posted ?? []).filter((m) => (m as { type: string }).type === 'renderRegion') as {
+    requestId: number;
+    index: number;
+  }[];
+}
+
+function settledFlag(promise: Promise<unknown>): () => boolean {
+  let settled = false;
+  promise.then(
+    () => (settled = true),
+    () => (settled = true),
+  );
+  return () => settled;
+}
+
+describe('ExtractClient の描画の補助の Worker（ADR-0011）', () => {
+  it('Worker 0 と一緒に補助の Worker を起動し、extract を送るときに補助には PDF の写しを open させる', () => {
+    const { main, helper, client } = helperSetup();
+    expect(helper.posted).toEqual([]);
+    void client.extract(PDF, RESOURCES);
+    expect(main.posted).toEqual([{ type: 'extract', pdf: expect.any(ArrayBuffer), resources: RESOURCES }]);
+    expect(helper.posted).toEqual([{ type: 'open', pdf: expect.any(ArrayBuffer), resources: RESOURCES }]);
+    const sent = (helper.posted[0] as { pdf: ArrayBuffer }).pdf;
+    expect(sent).not.toBe((main.posted[0] as { pdf: ArrayBuffer }).pdf);
+    expect([...new Uint8Array(sent)]).toEqual([...PDF]);
+  });
+
+  it('抽出を終えるまでは、どちらの Worker にも描く要求を送らない', async () => {
+    const { main, helper, client } = helperSetup();
+    const extracting = client.extract(PDF, RESOURCES);
+    const render = client.renderRegion(REGION);
+    expect(renderRequests(main)).toEqual([]);
+    expect(renderRequests(helper)).toEqual([]);
+    main.reply({ type: 'extracted', data: extracted() });
+    await extracting;
+    expect(renderRequests(main)).toHaveLength(1);
+    main.reply({ type: 'regionRendered', requestId: lastRequestId(main), kind: 'figure', index: 0, blob: webp() });
+    await expect(render).resolves.toBeInstanceOf(Blob);
+  });
+
+  it('抽出のあとは、2 つの Worker に 1 件ずつ送り、同時に描くのは全体で 2 件までにする', async () => {
+    const { main, helper, client } = await helperExtracted();
+    const renders = [0, 1, 2, 3].map((index) => client.renderRegion({ ...REGION, index }));
+    expect(MAX_CONCURRENT_RENDERS).toBe(2);
+    expect(renderRequests(main).map((r) => r.index)).toEqual([0]);
+    expect(renderRequests(helper).map((r) => r.index)).toEqual([1]);
+    helper.reply({ type: 'regionRendered', requestId: lastRequestId(helper), kind: 'figure', index: 1, blob: webp() });
+    await renders[1];
+    // 手の空いた補助が次を取り、Worker 0 は前の応答を待ったまま。
+    expect(renderRequests(main).map((r) => r.index)).toEqual([0]);
+    expect(renderRequests(helper).map((r) => r.index)).toEqual([1, 2]);
+    main.reply({ type: 'regionRendered', requestId: lastRequestId(main), kind: 'figure', index: 0, blob: webp() });
+    await renders[0];
+    expect(renderRequests(main).map((r) => r.index)).toEqual([0, 3]);
+    main.reply({ type: 'regionRendered', requestId: lastRequestId(main), kind: 'figure', index: 3, blob: webp() });
+    helper.reply({ type: 'regionRendered', requestId: lastRequestId(helper), kind: 'figure', index: 2, blob: webp() });
+    await expect(Promise.all(renders)).resolves.toHaveLength(4);
+  });
+
+  it('ほかの Worker に送った要求の ID の応答は捨てる（セキュリティ）', async () => {
+    const { main, helper, client } = await helperExtracted();
+    const first = client.renderRegion(REGION);
+    const second = client.renderRegion({ ...REGION, index: 1 });
+    helper.reply({ type: 'regionRendered', requestId: lastRequestId(main), kind: 'figure', index: 0, blob: webp() });
+    const firstSettled = settledFlag(first);
+    await Promise.resolve();
+    expect(firstSettled()).toBe(false);
+    main.reply({ type: 'regionRendered', requestId: lastRequestId(main), kind: 'figure', index: 0, blob: webp() });
+    helper.reply({ type: 'regionRendered', requestId: lastRequestId(helper), kind: 'figure', index: 1, blob: webp() });
+    await expect(Promise.all([first, second])).resolves.toHaveLength(2);
+  });
+
+  it('補助の Worker への最初の要求には、open の時間を含めて extract と同じ制限時間を当てる', async () => {
+    const { clock, client } = await helperExtracted();
+    void client.renderRegion(REGION);
+    void client.renderRegion({ ...REGION, index: 1 });
+    expect(clock.delays().sort((a, b) => a - b)).toEqual([10_000, 30_000]);
+  });
+
+  it(`PDF が ${String(MAX_PDF_BYTES_FOR_HELPER)} バイトを超えたら、補助の Worker を止めて open させず、Worker 0 だけで 1 件ずつ描く`, async () => {
+    const big = new Uint8Array(MAX_PDF_BYTES_FOR_HELPER + 1);
+    const { main, helper, client } = await helperExtracted(big);
+    expect(helper.terminated).toBe(true);
+    expect(helper.posted).toEqual([]);
+    void client.renderRegion(REGION);
+    void client.renderRegion({ ...REGION, index: 1 });
+    expect(renderRequests(main).map((r) => r.index)).toEqual([0]);
+  });
+
+  it('補助の Worker が open に失敗したら、補助だけを止め、補助に送った図は失敗にせず Worker 0 で描き直す', async () => {
+    const { main, helper, client, unavailable } = await helperExtracted();
+    const first = client.renderRegion(REGION);
+    const second = client.renderRegion({ ...REGION, index: 1 });
+    helper.reply({ type: 'failed', kind: 'parse' });
+    expect(helper.terminated).toBe(true);
+    expect(client.isUnavailable()).toBe(false);
+    expect(unavailable()).toBe(0);
+    main.reply({ type: 'regionRendered', requestId: lastRequestId(main), kind: 'figure', index: 0, blob: webp() });
+    await first;
+    expect(renderRequests(main).map((r) => r.index)).toEqual([0, 1]);
+    main.reply({ type: 'regionRendered', requestId: lastRequestId(main), kind: 'figure', index: 1, blob: webp() });
+    await expect(second).resolves.toBeInstanceOf(Blob);
+  });
+
+  it('補助の Worker が最初の要求の間に error を出したら、open の失敗とみなして補助を外し、その図を Worker 0 で描き直す', async () => {
+    const { main, helper, workers, client } = await helperExtracted();
+    void client.renderRegion(REGION);
+    const second = client.renderRegion({ ...REGION, index: 1 });
+    helper.dispatchEvent(new Event('error'));
+    expect(helper.terminated).toBe(true);
+    // 補助は作り直さない。
+    expect(workers).toHaveLength(2);
+    main.reply({ type: 'regionRendered', requestId: lastRequestId(main), kind: 'figure', index: 0, blob: webp() });
+    await Promise.resolve();
+    await Promise.resolve();
+    main.reply({ type: 'regionRendered', requestId: lastRequestId(main), kind: 'figure', index: 1, blob: webp() });
+    await expect(second).resolves.toBeInstanceOf(Blob);
+  });
+
+  it('PDF の取得中に補助の Worker が error を出したら、補助を外し、抽出は Worker 0 で続ける', async () => {
+    const { main, helper, client } = helperSetup();
+    helper.dispatchEvent(new Event('error'));
+    expect(helper.terminated).toBe(true);
+    const extracting = client.extract(PDF, RESOURCES);
+    expect(helper.posted).toEqual([]);
+    main.reply({ type: 'extracted', data: extracted() });
+    await expect(extracting).resolves.toBeDefined();
+  });
+
+  it('補助の Worker の 2 件目からの時間切れでは、補助だけを作り直し、その図だけ timeout で失敗する', async () => {
+    const { main, helper, workers, clock, client } = await helperExtracted();
+    const first = client.renderRegion(REGION);
+    const second = client.renderRegion({ ...REGION, index: 1 });
+    main.reply({ type: 'regionRendered', requestId: lastRequestId(main), kind: 'figure', index: 0, blob: webp() });
+    helper.reply({ type: 'regionRendered', requestId: lastRequestId(helper), kind: 'figure', index: 1, blob: webp() });
+    await Promise.all([first, second]);
+    const third = client.renderRegion({ ...REGION, index: 2 });
+    const fourth = client.renderRegion({ ...REGION, index: 3 });
+    expect(renderRequests(helper).map((r) => r.index)).toEqual([1, 3]);
+    // Worker 0 の図を先に終え、補助の図だけを時間切れにする。
+    main.reply({ type: 'regionRendered', requestId: lastRequestId(main), kind: 'figure', index: 2, blob: webp() });
+    await third;
+    clock.fire();
+    await expect(fourth).rejects.toMatchObject({ kind: 'timeout' });
+    expect(helper.terminated).toBe(true);
+    expect(main.terminated).toBe(false);
+    expect(workers[2]?.posted[0]).toEqual({ type: 'open', pdf: expect.any(ArrayBuffer), resources: RESOURCES });
+    expect(client.isUnavailable()).toBe(false);
+  });
+
+  it('Worker 0 が開き直せなかったら、補助の Worker も止め、残りの図をすべて unavailable にして onUnavailable を 1 回呼ぶ', async () => {
+    const { helper, workers, clock, client, unavailable } = await helperExtracted();
+    void client.renderRegion(REGION).catch(() => undefined);
+    const onHelper = client.renderRegion({ ...REGION, index: 1 });
+    // Worker 0 の要求だけを時間切れにする（補助の最初の要求は制限時間が長い）。
+    clock.fireDelay(10_000);
+    const recreated = workers[2];
+    recreated?.reply({ type: 'failed', kind: 'parse' });
+    expect(helper.terminated).toBe(true);
+    await expect(onHelper).rejects.toMatchObject({ kind: 'unavailable' });
+    expect(unavailable()).toBe(1);
+    expect(client.isUnavailable()).toBe(true);
+  });
+
+  it('release では、2 つの Worker を止め、どちらの待っている図も unavailable で失敗させる', async () => {
+    const { main, helper, client } = await helperExtracted();
+    const first = client.renderRegion(REGION);
+    const second = client.renderRegion({ ...REGION, index: 1 });
+    client.release();
+    expect(main.terminated).toBe(true);
+    expect(helper.terminated).toBe(true);
+    await expect(first).rejects.toMatchObject({ kind: 'unavailable' });
+    await expect(second).rejects.toMatchObject({ kind: 'unavailable' });
+  });
+
+  it('stopHelper で補助の Worker を止め、補助が描いていた図は Worker 0 で描き直す。止めた補助の応答は捨てる', async () => {
+    const { main, helper, client } = await helperExtracted();
+    const first = client.renderRegion(REGION);
+    const second = client.renderRegion({ ...REGION, index: 1 });
+    const helperId = lastRequestId(helper);
+    client.stopHelper();
+    expect(helper.terminated).toBe(true);
+    helper.reply({ type: 'regionRendered', requestId: helperId, kind: 'figure', index: 1, blob: webp() });
+    const secondSettled = settledFlag(second);
+    await Promise.resolve();
+    expect(secondSettled()).toBe(false);
+    main.reply({ type: 'regionRendered', requestId: lastRequestId(main), kind: 'figure', index: 0, blob: webp() });
+    await first;
+    expect(renderRequests(main).map((r) => r.index)).toEqual([0, 1]);
+    main.reply({ type: 'regionRendered', requestId: lastRequestId(main), kind: 'figure', index: 1, blob: webp() });
+    await expect(second).resolves.toBeInstanceOf(Blob);
   });
 });

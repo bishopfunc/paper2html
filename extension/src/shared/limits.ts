@@ -54,6 +54,10 @@ export const FETCH_TIMEOUT_MS = 60_000;
 export const EXTRACT_TIMEOUT_MS = 30_000;
 /** renderRegion の時間（1 回、ミリ秒）。 */
 export const RENDER_TIMEOUT_MS = 10_000;
+/** 全体で同時に描く renderRegion の数（ADR-0011。4096² の canvas は 1 枚で約 64 MB）。 */
+export const MAX_CONCURRENT_RENDERS = 2;
+/** 描画の補助の Worker を起動する PDF のバイト数の上限（50 MB、初期値。ADR-0011）。PDF をもう 1 つ持つため。 */
+export const MAX_PDF_BYTES_FOR_HELPER = 50 * 1024 * 1024;
 /** Worker の中で renderTask.cancel() を呼ぶまでの時間（ミリ秒、提案）。 */
 export const WORKER_RENDER_TIMEOUT_MS = 8_000;
 /** `%PDF-` を探す先頭のバイト数。 */

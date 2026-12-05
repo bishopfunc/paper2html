@@ -3,6 +3,8 @@
 // 各 PDF を、拡張を読み込んだ新しいコンテキストで決まった回数だけ開き直し、中央値を目標と比べる（1 回目は、拡張を読み込んだ直後の冷えた状態）。
 // 取得の時間（viewer の読み込みの開始から pdf2html:fetched の印まで）と、viewer が記録したほかの measure も出す。
 // 段階ごとの measure（Worker と pdf.js と WASM の読み込み、抽出、複製、変換、KaTeX、最初の描画）は、各段階の担当が viewer に足すと、ここに自動で出る。
+// reader に渡す前に図と画像にする数式をすべて描く時間（pdf2html:render-all）と、取得を終えてから reader に渡す文書ができるまで
+// （pdf2html:reader-document）も出す。1 秒の目標とは比べない（設計書 14 章「速さ」、ADR-0011）。
 // 入口は bench/run.ts（npm run bench）で、機種と日付はそちらが出す。結果は PR の本文に書く（docs/dev/testing.md）。
 
 import type { CDPSession, Page } from '@playwright/test';
@@ -25,11 +27,15 @@ interface Run {
   measures: Record<string, number>;
 }
 
-/** 変換が終わる（pdf2html:after-fetch が記録される）か、エラーの状態になるまで待つ。 */
+/**
+ * 変換が終わり、reader に渡す文書ができる（pdf2html:after-fetch と pdf2html:reader-document が記録される）か、
+ * エラーの状態になるまで待つ。
+ */
 async function waitForConversion(page: Page): Promise<void> {
   const state = () =>
     page.evaluate(() => {
-      if (performance.getEntriesByName('pdf2html:after-fetch', 'measure').length > 0) return 'done';
+      const recorded = (name: string): boolean => performance.getEntriesByName(name, 'measure').length > 0;
+      if (recorded('pdf2html:after-fetch') && recorded('pdf2html:reader-document')) return 'done';
       const error = document.querySelector('[data-testid="viewer-error"]');
       return error instanceof HTMLElement && !error.hidden ? `error: ${error.textContent ?? ''}` : 'running';
     });
