@@ -211,6 +211,51 @@ describe('setupReferenceCards', () => {
     expect(link('cite-1').hasAttribute('aria-describedby')).toBe(false);
   });
 
+  it('キーボードでフォーカスして開いたカードは、マウスがリンクやカードから離れても、フォーカスが残る間は閉じない', () => {
+    const { card, link } = setup();
+    const outside = document.getElementById('outside');
+    link('cite-1').focus();
+    pointer(link('cite-1'), 'pointerover', 'mouse');
+    pointer(link('cite-1'), 'pointerout', 'mouse', outside);
+    vi.advanceTimersByTime(CLOSE_DELAY_MS * 2);
+    expect(card.hidden).toBe(false);
+    pointer(card, 'pointerenter', 'mouse');
+    pointer(card, 'pointerleave', 'mouse', outside);
+    vi.advanceTimersByTime(CLOSE_DELAY_MS * 2);
+    expect(card.hidden).toBe(false);
+  });
+
+  it('マウスで押してフォーカスが残ったリンクでは、載せて開いたカードを、離れたら閉じる', () => {
+    const { card, link } = setup();
+    const cite = link('cite-1');
+    pointer(cite, 'pointerdown', 'mouse');
+    cite.focus();
+    pointer(cite, 'pointerup', 'mouse');
+    cite.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+    expect(card.hidden).toBe(true);
+
+    pointer(cite, 'pointerover', 'mouse');
+    vi.advanceTimersByTime(OPEN_DELAY_MS);
+    expect(card.hidden).toBe(false);
+    pointer(cite, 'pointerout', 'mouse', document.getElementById('outside'));
+    vi.advanceTimersByTime(CLOSE_DELAY_MS);
+    expect(card.hidden).toBe(true);
+  });
+
+  it('開いている間に画面の幅が変わると、カードを画面の内に置き直す', () => {
+    const { card, link } = setup();
+    const root = document.documentElement;
+    const cite = link('cite-1');
+    cite.getBoundingClientRect = () => new DOMRect(500, 100, 20, 20);
+    Object.defineProperty(root, 'clientWidth', { value: 1000, configurable: true });
+    cite.focus();
+    expect(card.style.left).toBe('500px');
+    Object.defineProperty(root, 'clientWidth', { value: 300, configurable: true });
+    window.dispatchEvent(new Event('resize'));
+    expect(card.style.left).toBe(`${String(300 - CARD_MARGIN_PX)}px`);
+    delete (root as { clientWidth?: number }).clientWidth;
+  });
+
   it('マウスでリンクを押すと、項目へ移る既定の動作を止めずにカードを閉じる', () => {
     const { card, link } = setup();
     pointer(link('cite-1'), 'pointerover', 'mouse');

@@ -159,6 +159,9 @@ export function setupReferenceCards(article: HTMLElement, options: ReferenceCard
   let wasOpenAtPress = false;
   // Esc で閉じてリンクにフォーカスを戻すときは、そのフォーカスで開き直さない。
   let refocusing = false;
+  // キーボードのフォーカスでリンクを指している間は、マウスが離れても閉じない（閉じるのはフォーカスが出たとき）。
+  // マウスで押したリンクにもフォーカスは残るので、押したときのフォーカスでは立てない。
+  let heldByFocus = false;
 
   const cancelOpen = (): void => {
     if (openTimer !== null) clearTimer(openTimer.handle);
@@ -187,6 +190,7 @@ export function setupReferenceCards(article: HTMLElement, options: ReferenceCard
     cancelClose();
     if (current !== null) current.removeAttribute('aria-describedby');
     current = null;
+    heldByFocus = false;
     card.hidden = true;
     text.replaceChildren();
   };
@@ -211,7 +215,7 @@ export function setupReferenceCards(article: HTMLElement, options: ReferenceCard
 
   const scheduleClose = (): void => {
     cancelOpen();
-    if (current === null || closeTimer !== null) return;
+    if (current === null || closeTimer !== null || heldByFocus) return;
     closeTimer = setTimer(() => {
       closeTimer = null;
       close();
@@ -327,7 +331,9 @@ export function setupReferenceCards(article: HTMLElement, options: ReferenceCard
     (event) => {
       if (pressing || refocusing) return;
       const link = citationLink(event.target, article);
-      if (link !== null) open(link);
+      if (link === null) return;
+      open(link);
+      if (link === current) heldByFocus = true;
     },
     { signal },
   );
@@ -338,6 +344,14 @@ export function setupReferenceCards(article: HTMLElement, options: ReferenceCard
       if (link === null || link !== current) return;
       if (event.relatedTarget instanceof Node && card.contains(event.relatedTarget)) return;
       close();
+    },
+    { signal },
+  );
+  // 開いたまま画面の幅が変わったら、画面の内に置き直す（CSS は幅だけを縮めるので、前の left のままでは外に出うる）。
+  doc.defaultView?.addEventListener(
+    'resize',
+    () => {
+      if (current !== null) position(current);
     },
     { signal },
   );
