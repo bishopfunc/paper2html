@@ -66,6 +66,10 @@ pub enum Node {
     AlignMark,
     /// `\begin{aligned}` の行の列（各行は [`Node::Row`]）。
     Aligned(Vec<usize>),
+    /// `\begin{cases}` の行の列（各行は [`Node::Row`] で、列の間に [`Node::AlignMark`] を置く）。
+    Cases(Vec<usize>),
+    /// `\overset{上}{下}`（上、下）。`\overset{\text{def}}{=}` のように関係の記号の上に置いた字。
+    Overset(usize, usize),
 }
 
 /// 組み上げた箱の木。`nodes[root]` が数式の全体。
@@ -94,6 +98,7 @@ pub const COMMANDS: &[(&[u8], u8)] = &[
     // 構造
     (b"frac", CLASS_ORD),
     (b"sqrt", CLASS_ORD),
+    (b"overset", CLASS_ORD),
     (b"left", CLASS_ORD),
     (b"right", CLASS_ORD),
     (b"bigl", CLASS_ORD),
@@ -163,6 +168,8 @@ pub const COMMANDS: &[(&[u8], u8)] = &[
     (b"tanh", CLASS_ORD),
     (b"dim", CLASS_ORD),
     (b"ker", CLASS_ORD),
+    (b"argmin", CLASS_ORD),
+    (b"argmax", CLASS_ORD),
     // ギリシャ文字
     (b"alpha", CLASS_ORD),
     (b"beta", CLASS_ORD),
@@ -296,8 +303,8 @@ pub const COMMANDS: &[(&[u8], u8)] = &[
 /// 1 文字のコマンド（`\{` など）で許すもの。`\\` は `aligned` の中だけで許す（[`check_tex`]）。
 pub const SYMBOL_COMMANDS: &[u8] = b"{}$&#_%|";
 
-/// `\begin` と `\end` の直後に置く引数。許す環境は `aligned` だけ。
-const ENVIRONMENT_ARG: &[u8] = b"{aligned}";
+/// `\begin` と `\end` の直後に置く引数。許す環境は `aligned` と `cases` だけ。
+const ENVIRONMENT_ARGS: &[&[u8]] = &[b"{aligned}", b"{cases}"];
 
 /// 数式のモードでそのまま書いてよい ASCII の文字か（設計書 7 章「TeX の組み立て」の 10 の対応表）。
 pub fn char_allowed(b: u8) -> bool {
@@ -357,11 +364,18 @@ pub fn command_name(index: u16) -> Option<&'static [u8]> {
 }
 
 /// 箱（[`Node::Cmd`]、[`Node::Group`]、[`Node::Sized`]）に入れてよいコマンドか。
-/// `\begin`、`\end`、`\left`、`\right` は対で書く必要があり、書き出しが [`Node::Aligned`] と [`Node::LeftRight`] から
-/// だけ出すので、箱には入れない。
+/// `\begin`、`\end`、`\left`、`\right` は対で書く必要があり、書き出しが [`Node::Aligned`]、[`Node::Cases`]、
+/// [`Node::LeftRight`] からだけ出すので、箱には入れない。
+/// `\overset` は引数を 2 つ取るので、[`Node::Overset`] からだけ出す。
 pub fn command_in_node(index: u16) -> bool {
     match command_name(index) {
-        Some(name) => name != b"begin" && name != b"end" && name != b"left" && name != b"right",
+        Some(name) => {
+            name != b"begin"
+                && name != b"end"
+                && name != b"left"
+                && name != b"right"
+                && name != b"overset"
+        }
         None => false,
     }
 }
@@ -380,6 +394,25 @@ pub fn node_class(tree: &Tree, id: usize) -> u8 {
         Some(Node::Char(b)) => char_class(*b),
         Some(Node::Cmd(c)) => command_class(*c),
         Some(Node::AlignMark) => CLASS_REL,
+        // `\overset{…}{=}` は、KaTeX でも下の記号と同じ種類になる。
+        Some(Node::Overset(_, base)) => node_class_shallow(tree, *base),
+        _ => CLASS_ORD,
+    }
+}
+
+/// [`node_class`] の、[`Node::Overset`] をたどらない版（輪のある木でも止まるように、1 段だけ見る）。
+fn node_class_shallow(tree: &Tree, id: usize) -> u8 {
+    match tree.nodes.get(id) {
+        Some(Node::Char(b)) => char_class(*b),
+        Some(Node::Cmd(c)) => command_class(*c),
+        Some(Node::Row(children)) if children.len() == 1 => match children.first() {
+            Some(c) => match tree.nodes.get(*c) {
+                Some(Node::Char(b)) => char_class(*b),
+                Some(Node::Cmd(k)) => command_class(*k),
+                _ => CLASS_ORD,
+            },
+            None => CLASS_ORD,
+        },
         _ => CLASS_ORD,
     }
 }
@@ -396,9 +429,9 @@ enum Task {
     Delim(Delim, bool),
     /// 空白を 1 つ入れる（直前が空白か `{` なら入れない）。
     Space,
-    /// `aligned` の行の区切り（`\\`）。
+    /// `aligned` と `cases` の行の区切り（`\\`）。
     NewRow,
-    /// `aligned` の中身を書き終えた（[`Writer::aligned`] を 1 つ減らす）。
+    /// `aligned` か `cases` の中身を書き終えた（[`Writer::aligned`] を 1 つ減らす）。
     LeaveAligned,
 }
 
@@ -409,7 +442,7 @@ struct Writer {
     after_word_command: bool,
     /// 直前に `\\` を書いたか（後ろに `[` が続くなら `{}` を入れる）。
     after_new_row: bool,
-    /// いま書いている `aligned` の入れ子の深さ。`&` を `aligned` の中だけで許すため。
+    /// いま書いている `aligned` と `cases` の入れ子の深さ。`&` を環境の中だけで許すため。
     aligned: usize,
 }
 
@@ -701,10 +734,22 @@ fn push_node(tree: &Tree, node: &Node, stack: &mut Vec<Task>, w: &mut Writer) ->
                 ok = false;
             }
         }
-        Node::Aligned(rows) => {
+        Node::Overset(over, base) => {
+            stack.push(Task::Lit(b"}"));
+            stack.push(Task::Node(*base));
+            stack.push(Task::Lit(b"}{"));
+            stack.push(Task::Node(*over));
+            stack.push(Task::Lit(b"{"));
+            w.command(b"overset");
+        }
+        Node::Aligned(rows) | Node::Cases(rows) => {
+            let (begin, end): (&'static [u8], &'static [u8]) = match node {
+                Node::Cases(_) => (b"\\begin{cases}", b"\\end{cases}"),
+                _ => (b"\\begin{aligned}", b"\\end{aligned}"),
+            };
             w.aligned += 1;
             stack.push(Task::LeaveAligned);
-            stack.push(Task::Lit(b"\\end{aligned}"));
+            stack.push(Task::Lit(end));
             stack.push(Task::Space);
             let mut k = rows.len();
             while k > 0 {
@@ -717,7 +762,7 @@ fn push_node(tree: &Tree, node: &Node, stack: &mut Vec<Task>, w: &mut Writer) ->
                 }
             }
             stack.push(Task::Space);
-            stack.push(Task::Lit(b"\\begin{aligned}"));
+            stack.push(Task::Lit(begin));
         }
     }
     ok
@@ -729,14 +774,16 @@ fn push_node(tree: &Tree, node: &Node, stack: &mut Vec<Task>, w: &mut Writer) ->
 /// 字句の決まり：
 /// - コマンドは、`\` に続く英字の最も長い続きか、`\` に続く英字以外の 1 文字とする。
 /// - 波括弧の釣り合いは、コマンドとして読んだ `\{` と `\}` を除いた `{` と `}` で数える。
-/// - `\begin{…}` と `\end{…}` は、環境の名前が `aligned` のときだけ許し、入れ子で対になることを確かめる。
+/// - `\begin{…}` と `\end{…}` は、環境の名前が `aligned` か `cases` のときだけ許し、
+///   入れ子で同じ名前どうしが対になることを確かめる。
 ///
 /// 設計書の決まりに加えて、次も拒む（書き出しはこれらを出さないので、出たら組み立ての誤りとして扱う）。
 /// - 生の `%`（行の終わりまでがコメントになる）、`#`、`$`、制御文字。
-/// - `aligned` の外の `&` と `\\`。
+/// - `aligned` と `cases` の外の `&` と `\\`。
 pub fn check_tex(tex: &[u8]) -> bool {
     let mut depth: usize = 0;
-    let mut env_depth: usize = 0;
+    // 開いている環境の名前（[`ENVIRONMENT_ARGS`] の中の位置）の列。
+    let mut envs: Vec<usize> = Vec::new();
     let mut ok = true;
     let mut i = 0;
     while i < tex.len() && ok {
@@ -754,18 +801,29 @@ pub fn check_tex(tex: &[u8]) -> bool {
             if end > start {
                 let name = tex.get(start..end).unwrap_or(&[]);
                 if name == b"begin" || name == b"end" {
-                    // 直後が `{aligned}` であること。
-                    let arg_start = end;
-                    let arg_end = arg_start + ENVIRONMENT_ARG.len();
-                    let arg = tex.get(arg_start..arg_end).unwrap_or(&[]);
-                    if arg != ENVIRONMENT_ARG {
-                        ok = false;
-                    } else if name == b"begin" {
-                        env_depth += 1;
-                    } else if env_depth == 0 {
-                        ok = false;
-                    } else {
-                        env_depth -= 1;
+                    // 直後が `{aligned}` か `{cases}` であること。
+                    let mut kind: Option<usize> = None;
+                    let mut arg_end = end;
+                    let mut e = 0;
+                    while e < ENVIRONMENT_ARGS.len() && kind.is_none() {
+                        if let Some(arg) = ENVIRONMENT_ARGS.get(e) {
+                            let stop = end + arg.len();
+                            if tex.get(end..stop) == Some(*arg) {
+                                kind = Some(e);
+                                arg_end = stop;
+                            }
+                        }
+                        e += 1;
+                    }
+                    match kind {
+                        None => ok = false,
+                        Some(k) => {
+                            if name == b"begin" {
+                                envs.push(k);
+                            } else if envs.pop() != Some(k) {
+                                ok = false;
+                            }
+                        }
                     }
                     i = arg_end;
                 } else {
@@ -775,7 +833,7 @@ pub fn check_tex(tex: &[u8]) -> bool {
             } else {
                 let c = tex.get(start).copied();
                 ok = match c {
-                    Some(b'\\') => env_depth > 0,
+                    Some(b'\\') => !envs.is_empty(),
                     Some(c) => SYMBOL_COMMANDS.contains(&c),
                     None => false,
                 };
@@ -791,12 +849,12 @@ pub fn check_tex(tex: &[u8]) -> bool {
                     depth -= 1;
                 }
             } else if b == b'&' {
-                ok = env_depth > 0;
+                ok = !envs.is_empty();
             } else if b == b'%' || b == b'#' || b == b'$' || b < 0x20 || b == 0x7F {
                 ok = false;
             }
             i += 1;
         }
     }
-    ok && depth == 0 && env_depth == 0
+    ok && depth == 0 && envs.is_empty()
 }

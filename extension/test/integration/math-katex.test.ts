@@ -43,6 +43,7 @@ const UPPER_ARG = new Set(['mathbb', 'mathcal', 'mathscr']);
 /** コアが組み立てる形で、そのコマンドを使う TeX。 */
 function sample(name: string): string {
   if (name === 'frac') return '\\frac{a}{b}';
+  if (name === 'overset') return 'a \\overset{\\text{def}}{=} b';
   if (name === 'left' || name === 'right') return '\\left( a \\right)';
   if (SIZED.has(name)) return `\\${name}(`;
   if (name === 'begin' || name === 'end') return '\\begin{aligned} a &= b \\\\ {}[0, 1] &= c \\end{aligned}';
@@ -67,6 +68,10 @@ describe('許可リスト（KaTeX との結合）', () => {
     expect(() => katex.renderToString(sample(name), katexOptions(false))).not.toThrow();
   });
 
+  it('cases の環境を設計書 7 章の設定で例外なく描ける', () => {
+    const tex = 'f = \\begin{cases} 1 & x > 0 \\\\ 0 & \\text{otherwise} \\end{cases}';
+    expect(() => katex.renderToString(tex, katexOptions(true))).not.toThrow();
+  });
   it.each(['\\{', '\\}', '\\$', '\\&', '\\#', '\\_', '\\%', '\\|'])('1 文字のコマンド %s を例外なく描ける', (tex) => {
     expect(() => katex.renderToString(tex, katexOptions(false))).not.toThrow();
   });
@@ -81,6 +86,17 @@ describe('許可リスト（KaTeX との結合）', () => {
 });
 
 describe('確認用の PDF から組み立てた TeX（KaTeX との結合）', () => {
+  // math-limits.tex の別行数式の期待値（コアの単体テスト crates/pdf2html-core/tests/fixtures.rs が出力と比べる）。
+  const limits = readFileSync(join(root, 'fixtures', 'tex', 'math-limits.display.txt'), 'utf8')
+    .split('\n')
+    .filter((l) => l !== '' && !l.startsWith('%'));
+  it('math-limits の別行数式の期待値が 4 つある', () => {
+    expect(limits).toHaveLength(4);
+  });
+  it.each(limits)('math-limits：%s を例外なく描ける', (tex) => {
+    expect(() => katex.renderToString(tex, katexOptions(true))).not.toThrow();
+  });
+
   for (const name of ['math-cm', 'math-ptm']) {
     const lines = readFileSync(join(root, 'fixtures', 'tex', `${name}.math-out.txt`), 'utf8')
       .split('\n')

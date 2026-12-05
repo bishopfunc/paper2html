@@ -122,6 +122,9 @@ pub const EQUATION_NUMBER_GAP: Ratio = Ratio::new(1, 1);
 pub const DISPLAY_MERGE_GAP: Ratio = Ratio::new(1, 2);
 /// 大きな演算子の上下の添字の縦の隙間：本文のフォントサイズの 1.0 倍以内（提案）。
 pub const LARGE_OPERATOR_GAP: Ratio = Ratio::new(1, 1);
+/// 対になる右の区切りのない CMEX の左の区切り（cases の `\{`）の縦の範囲：ベースラインの下へフォントサイズの 3 倍まで
+/// （cmex10 の最も大きい区切りの高さ。設計書 7 章「別行数式とインライン数式」）。
+pub const DELIM_REACH: Ratio = Ratio::new(3, 1);
 /// 数式の Rule を探す範囲の広げ幅：本文のフォントサイズの 0.2 倍（提案）。
 pub const MATH_RULE_PAD: Ratio = Ratio::new(2, 10);
 /// 分数の横線の横の範囲に足す余裕：本文のフォントサイズの 0.1 倍（「TeX の組み立て」の 4。大きな演算子の x の範囲にも使う）。
@@ -153,6 +156,11 @@ pub const ALIGNED_ROW_GAP: Ratio = Ratio::new(2, 1);
 pub const ALIGNED_REL_DX: Ratio = Ratio::new(2, 10);
 /// アクセントの字形の横の中央と、その下の字形の横の範囲のずれの許容：本文のフォントサイズの 0.1 倍（「TeX の組み立て」の 6）。
 pub const ACCENT_ALIGN: Ratio = Ratio::new(1, 10);
+/// 基準と同じ大きさの字形も添字にする基準のフォントサイズ：本文のフォントサイズの 0.65 倍以下（TeX の scriptscript。
+/// 設計書 7 章「TeX の組み立て」の 8）。
+pub const SCRIPT_SCRIPT_SIZE: Ratio = Ratio::new(65, 100);
+/// cases の列の境目の横の隙間：本文のフォントサイズの 0.8 倍以上（TeX の cases の列の間は 1 em。設計書 7 章「TeX の組み立て」の 2）。
+pub const CASES_COLUMN_GAP: Ratio = Ratio::new(4, 5);
 
 // --- 7 章「図と画像の最適化」「表」 ---
 
