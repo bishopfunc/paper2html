@@ -1,5 +1,6 @@
 // 見た目のベンチマークの報告。ケースごとのルールの点と VLM の点から総合の点と評価を求め、results.csv と report.html を書く（ADR-0016、RUBRIC.md「総合の点と評価」）。
-// 使い方：node bench/quality/report/report.ts --out <出力先> --benchmark <benchmarks/*.json のパス>
+// 使い方：node bench/quality/report/report.ts --out <出力先> --benchmark <benchmarks/*.json のパス> [--speed <speed.json のパス>]
+// --speed を渡すと、変換の速さのベンチマーク（npm run bench -- --out）の結果も同じ report.html と summary.md に載せる。
 
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -14,6 +15,7 @@ import {
   type Vlm,
 } from '../shared/case-types.ts';
 import { printable } from '../shared/options.ts';
+import { TARGET_MS, buildSpeedMarkdown, parseSpeedData, type SpeedData } from '../../speed/options.ts';
 
 export type Grade = 'A' | 'B' | 'C' | 'D';
 
@@ -345,9 +347,29 @@ export interface ReportInput {
   benchmark: Benchmark;
   run: RunInfo | null;
   rows: CaseRow[];
+  /** 変換の速さのベンチマークの結果（--speed）。なければ節を出さない。 */
+  speed?: SpeedData | null;
 }
 
-export function buildHtml({ out, benchmark, run, rows }: ReportInput): string {
+/** 変換の速さの節。1 秒の目標と比べるのは pdf2html:after-fetch の中央値だけ（設計書 14 章「速さ」）。 */
+function speedSection(speed: SpeedData): string {
+  const f = (v: number): string => v.toFixed(1);
+  const over = speed.results.filter((r) => !r.ok).length;
+  const rows = speed.results
+    .map(
+      (r) =>
+        `<tr><td>${escapeHtml(r.title)}</td><td>${f(r.afterFetch.median)}</td><td>${f(r.afterFetch.min)}</td><td>${f(r.afterFetch.max)}</td><td>${f(r.afterFetch.first)}</td><td>${r.readerDocument === null ? '—' : f(r.readerDocument)}</td><td class="${r.ok ? 'grade-text-A' : 'grade-text-D'}">${r.ok ? '以内' : '超過'}</td></tr>`,
+    )
+    .join('');
+  return `<h2 id="speed">変換の速さ</h2>
+<p>${escapeHtml(speed.meta.date)}、${escapeHtml(speed.meta.machine)}、Node ${escapeHtml(speed.meta.node)}。各 PDF を ${String(speed.meta.runs)} 回開き、取得を終えてから本文と数式を表示し終えるまで（pdf2html:after-fetch）の中央値を ${String(TARGET_MS)} ms と比べた。${speed.results.length === 0 ? '結果がない。' : over === 0 ? `${String(speed.results.length)} 件すべてが目標以内。` : `${String(speed.results.length)} 件のうち ${String(over)} 件が目標を超えた。`}</p>
+<table>
+<thead><tr><th>PDF</th><th>中央値 (ms)</th><th>最小</th><th>最大</th><th>1 回目</th><th>reader に渡す文書まで (ms)</th><th>目標</th></tr></thead>
+<tbody>${rows}</tbody>
+</table>`;
+}
+
+export function buildHtml({ out, benchmark, run, rows, speed = null }: ReportInput): string {
   const means = categoryMeans(rows.map((r) => ({ category: r.c.category, finalScore: r.finalScore })));
   const overall = overallScore(means);
   const t = run?.timingsMs;
@@ -414,6 +436,7 @@ export function buildHtml({ out, benchmark, run, rows }: ReportInput): string {
 <thead><tr><th>ID</th><th>カテゴリ</th><th>ルール</th><th>VLM</th><th>総合</th><th>評価</th></tr></thead>
 <tbody>${caseIndex}</tbody>
 </table>
+${speed === null ? '' : speedSection(speed)}
 <div class="controls">
   <label><input type="checkbox" id="toggle-marks" checked> 違う部分の印を表示</label>
   <span class="legend"><span class="mark-missing">もう片方にない語</span><span class="mark-changed">違う語</span><span class="mark-pixel">画素の差</span></span>
@@ -439,7 +462,12 @@ export function mdCell(text: string): string {
 const LOWEST_COUNT = 5;
 
 /** CI が $GITHUB_STEP_SUMMARY に足す summary.md。全体の点、4 つのカテゴリの平均と件数、点の低いケースを書く。 */
-export function buildSummaryMd(benchmark: Benchmark, run: RunInfo | null, rows: readonly CaseRow[]): string {
+export function buildSummaryMd(
+  benchmark: Benchmark,
+  run: RunInfo | null,
+  rows: readonly CaseRow[],
+  speed: SpeedData | null = null,
+): string {
   const means = categoryMeans(rows.map((r) => ({ category: r.c.category, finalScore: r.finalScore })));
   const overall = overallScore(means);
   const lines = [
@@ -465,11 +493,17 @@ export function buildSummaryMd(benchmark: Benchmark, run: RunInfo | null, rows: 
       lines.push(`- \`${r.c.id}\`（${mdCell(r.c.subcategory)}）：${fmt(r.finalScore)}（${r.grade}）`);
     }
   }
+  if (speed !== null) lines.push('', buildSpeedMarkdown(speed.meta, speed.results).trimEnd());
   return `${lines.join('\n')}\n`;
 }
 
-export function report(out: string, benchmarkPath: string): { rows: CaseRow[]; overall: number | null } {
+export function report(
+  out: string,
+  benchmarkPath: string,
+  speedPath: string | null = null,
+): { rows: CaseRow[]; overall: number | null } {
   const benchmark = parseBenchmark(JSON.parse(readFileSync(benchmarkPath, 'utf8')));
+  const speed = speedPath === null ? null : parseSpeedData(JSON.parse(readFileSync(speedPath, 'utf8')));
   const run = readJson<RunInfo>(join(out, 'run.json'));
   // 流したケース（cases/<id> があるもの）だけを、ベンチマークの順に並べる。
   const cases = benchmark.cases.filter((c) => existsSync(caseDir(out, c.id)));
@@ -478,35 +512,37 @@ export function report(out: string, benchmarkPath: string): { rows: CaseRow[]; o
     return buildRow(c, readJson<Metrics>(join(dir, 'metrics.json')), readJson<Vlm>(join(dir, 'vlm.json')));
   });
   writeFileSync(join(out, 'results.csv'), buildCsv(rows));
-  writeFileSync(join(out, 'report.html'), buildHtml({ out, benchmark, run, rows }));
-  writeFileSync(join(out, 'summary.md'), buildSummaryMd(benchmark, run, rows));
+  writeFileSync(join(out, 'report.html'), buildHtml({ out, benchmark, run, rows, speed }));
+  writeFileSync(join(out, 'summary.md'), buildSummaryMd(benchmark, run, rows, speed));
   const means = categoryMeans(rows.map((r) => ({ category: r.c.category, finalScore: r.finalScore })));
   return { rows, overall: overallScore(means) };
 }
 
-function parseReportArgs(args: readonly string[], cwd: string): { out: string; benchmark: string } {
+function parseReportArgs(args: readonly string[], cwd: string): { out: string; benchmark: string; speed: string | null } {
   let out: string | null = null;
   let benchmark: string | null = null;
+  let speed: string | null = null;
   for (let i = 0; i < args.length; i += 1) {
     const arg = args[i] ?? '';
     const v = args[i + 1];
-    if ((arg === '--out' || arg === '--benchmark') && (v === undefined || v.startsWith('--'))) {
+    if ((arg === '--out' || arg === '--benchmark' || arg === '--speed') && (v === undefined || v.startsWith('--'))) {
       throw new Error(`${arg} の後ろに値を渡してください`);
     }
     if (arg === '--out') out = resolve(cwd, v ?? '');
     else if (arg === '--benchmark') benchmark = resolve(cwd, v ?? '');
+    else if (arg === '--speed') speed = resolve(cwd, v ?? '');
     else throw new Error(`知らない引数です: ${printable(arg)}`);
     i += 1;
   }
   if (out === null) throw new Error('--out に出力先を渡してください');
   if (benchmark === null) throw new Error('--benchmark にベンチマークの JSON のパスを渡してください');
-  return { out, benchmark };
+  return { out, benchmark, speed };
 }
 
 if (import.meta.main) {
   try {
-    const { out, benchmark } = parseReportArgs(process.argv.slice(2), process.cwd());
-    const { rows, overall } = report(out, benchmark);
+    const { out, benchmark, speed } = parseReportArgs(process.argv.slice(2), process.cwd());
+    const { rows, overall } = report(out, benchmark, speed);
     process.stdout.write(
       `report: ${String(rows.length)} 件、全体の点 ${fmt(overall)}。${join(out, 'report.html')} 、results.csv、summary.md を書いた\n`,
     );

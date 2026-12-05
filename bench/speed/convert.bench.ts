@@ -8,10 +8,12 @@
 // 入口は bench/speed/run.ts（npm run bench）で、機種と日付はそちらが出す。結果は PR の本文に書く（docs/dev/testing.md）。
 
 import type { CDPSession, Page } from '@playwright/test';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { expect, fixturePdfNames, test } from '../../e2e/fixtures.ts';
-import { TARGET_MS, benchTitle, median, readEnv } from './options.ts';
+import { TARGET_MS, benchTitle, median, readEnv, resultFileName, type SpeedResult } from './options.ts';
 
-const { runs: RUNS, pdfs: localPdfs } = readEnv(process.env);
+const { runs: RUNS, pdfs: localPdfs, out: OUT } = readEnv(process.env);
 const targets = [...fixturePdfNames().map((name) => ({ name, label: name })), ...localPdfs].map((t) => ({
   name: t.name,
   title: benchTitle(t),
@@ -79,7 +81,8 @@ for (const target of targets) {
       console.log(line);
     };
     const cdp = await page.context().newCDPSession(page);
-    log(`${target.title}（${await chromiumVersion(cdp)}）`);
+    const chromium = await chromiumVersion(cdp);
+    log(`${target.title}（${chromium}）`);
     await cdp.detach();
 
     // viewer は変換を終えると reader のタブを自動で開き（ADR-0009）、reader が表示し終えると viewer のタブを閉じる（ADR-0010）。
@@ -107,6 +110,25 @@ for (const target of targets) {
       log(`  ${name}：中央値 ${ms(median(values))}`);
     }
     testInfo.annotations.push({ type: 'bench', description: lines.join('\n') });
+
+    // --out のときは、目標と比べる前に結果を書く。超えた PDF の結果も報告に出すため。
+    if (OUT !== null) {
+      const readerDocument = results.flatMap((r) => {
+        const v = r.measures['pdf2html:reader-document'];
+        return v === undefined ? [] : [v];
+      });
+      const result: SpeedResult = {
+        title: target.title,
+        chromium,
+        runs: RUNS,
+        afterFetch: { median: center, min: Math.min(...afterFetch), max: Math.max(...afterFetch), first: afterFetch[0] ?? Number.NaN },
+        readerDocument: readerDocument.length === 0 ? null : median(readerDocument),
+        ok: center <= TARGET_MS,
+      };
+      const dir = join(OUT, 'results');
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(dir, resultFileName(target.title)), `${JSON.stringify(result, null, 2)}\n`);
+    }
 
     expect(center, `${target.title} の取得のあとの時間の中央値が ${String(TARGET_MS)} ms を超えた`).toBeLessThanOrEqual(
       TARGET_MS,

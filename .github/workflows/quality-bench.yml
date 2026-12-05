@@ -14,6 +14,8 @@ on:
       - 'crates/pdf2html-wasm/**'
       - 'extension/src/**'
       - 'bench/quality/**'
+      - 'bench/speed/**'
+      - 'fixtures/pdf/**'
       # 撮影が import する E2E の部品と、表示を変えうる依存（pdf.js、KaTeX、Playwright の版）とビルドの設定。
       - 'e2e/fixtures.ts'
       - 'e2e/layout-checks.ts'
@@ -131,21 +133,45 @@ jobs:
       - run: npm ci
       - name: Playwright の Chromium を入れる（入っていれば何もしない）
         run: npx playwright install chromium
-      - run: npm run bench:quality
+      # 速さは、見た目のベンチマーク（53 件の agy を同時に起こす）より先に、機械の空いているうちに測る。
+      - name: 変換の速さのベンチマークを流す
+        id: speed
+        run: npm run bench -- --out outputs/speed
         env:
           CI: 'true'
-      - name: 全体の点とカテゴリごとの点をジョブの要約に書く
+      # 速さが目標を超えても（前の手順が失敗しても）、見た目のベンチマークと報告とコメントは流す。
+      - name: 見た目のベンチマークを流す（報告は次の手順で書く）
+        if: '!cancelled()'
+        run: npm run bench:quality -- --no-report
+        env:
+          CI: 'true'
+      # 報告の HTML は、2 つのベンチマークの結果から別の手順で作る（速さの表も同じ report.html と summary.md に載せる）。
+      - name: 報告（report.html、results.csv、summary.md）を書く
+        if: '!cancelled()'
+        run: |
+          shopt -s nullglob
+          dirs=(outputs/*_attention)
+          speed=outputs/speed/speed.json
+          if [ ${#dirs[@]} -eq 0 ]; then
+            echo '見た目のベンチマークの出力がないので、報告を書かない。'
+            exit 1
+          fi
+          dir="${dirs[${#dirs[@]}-1]}"
+          args=(--out "$dir" --benchmark bench/quality/benchmarks/attention.json)
+          if [ -f "$speed" ]; then args+=(--speed "$speed"); fi
+          node bench/quality/report/report.ts "${args[@]}"
+      - name: 全体の点とカテゴリごとの点と変換の速さをジョブの要約に書く
         if: always()
         run: |
           shopt -s nullglob
-          files=(outputs/*/summary.md)
-          if [ ${#files[@]} -eq 0 ]; then
-            echo '見た目のベンチマークの要約（summary.md）がありません。ログを確かめてください。' >> "$GITHUB_STEP_SUMMARY"
-            exit 0
+          files=(outputs/*_attention/summary.md)
+          if [ ${#files[@]} -gt 0 ]; then
+            cat "${files[@]}" >> "$GITHUB_STEP_SUMMARY"
+          elif [ -f outputs/speed/speed.md ]; then
+            cat outputs/speed/speed.md >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo 'ベンチマークの要約がありません。ログを確かめてください。' >> "$GITHUB_STEP_SUMMARY"
           fi
-          for f in "${files[@]}"; do
-            cat "$f" >> "$GITHUB_STEP_SUMMARY"
-          done
       - name: 報告（report.html、ケースの画像、results.csv）を残す
         id: upload
         if: always()
@@ -173,21 +199,25 @@ jobs:
           body="$RUNNER_TEMP/quality-bench-comment.md"
           {
             echo "$marker"
-            echo '## 見た目のベンチマーク（PR の作者の Mac で、agy で採点）'
+            echo '## ベンチマーク（PR の作者の Mac で、見た目は agy で採点）'
             echo
             echo "コミット ${HEAD_SHA:0:7}、ジョブの結果：${JOB_STATUS}、[実行のログ](${RUN_URL})"
             echo
             if [ -n "$ARTIFACT_URL" ]; then
-              echo "報告（report.html、ケースの画像、results.csv）：[quality-bench-report-vlm](${ARTIFACT_URL})（14 日で消える）"
+              echo "報告（report.html、ケースの画像、results.csv、speed.json）：[quality-bench-report-vlm](${ARTIFACT_URL})（14 日で消える）"
             else
               echo '報告の artifact はない。実行のログを確かめる。'
             fi
             echo
             shopt -s nullglob
-            files=(outputs/*/summary.md)
+            files=(outputs/*_attention/summary.md)
             if [ ${#files[@]} -gt 0 ]; then
-              # summary.md の見出しを、コメントの見出しより 1 段下げる。
+              # summary.md の見出しを、コメントの見出しより 1 段下げる（速さの表は summary.md に入っている）。
               sed -e '1s/^## /### /' "${files[@]}"
+            elif [ -f outputs/speed/speed.md ]; then
+              echo '見た目のベンチマークの要約（summary.md）はない。'
+              echo
+              cat outputs/speed/speed.md
             else
               echo '要約（summary.md）はない。'
             fi

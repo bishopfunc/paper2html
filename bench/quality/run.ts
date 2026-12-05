@@ -1,5 +1,5 @@
 // npm run bench:quality の入口（ADR-0016、RUBRIC.md）。PDF の取得と検査、出力先の作成、各段（prepare と capture を並列、score、judge、report）の起動と時間、run.json を受け持つ。
-// 使い方：npm run bench:quality -- [--benchmark attention] [--no-vlm] [--judge agy|claude] [--model <名前>] [--concurrency <数>] [--cases id1,id2] [--out outputs]
+// 使い方：npm run bench:quality -- [--benchmark attention] [--no-vlm] [--judge agy|claude] [--model <名前>] [--concurrency <数>] [--cases id1,id2] [--out outputs] [--no-report]
 
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -25,7 +25,7 @@ import { which } from '../../scripts/tools.ts';
 const repoRoot = join(import.meta.dirname, '..', '..');
 const qualityDir = import.meta.dirname;
 const USAGE =
-  '使い方：npm run bench:quality -- [--benchmark attention] [--no-vlm] [--judge agy|claude] [--model <名前>] [--concurrency <数>] [--cases id1,id2] [--out outputs]';
+  '使い方：npm run bench:quality -- [--benchmark attention] [--no-vlm] [--judge agy|claude] [--model <名前>] [--concurrency <数>] [--cases id1,id2] [--out outputs] [--no-report]';
 /** PDF の取得を待つ上限。 */
 const DOWNLOAD_TIMEOUT_MS = 120_000;
 
@@ -263,7 +263,7 @@ async function main(options: QualityOptions): Promise<boolean> {
   // report は run.json を読むので、先に書いておく。
   // このときの total は報告の段を含まず、report.html にはそう書く。報告の段の後でもう一度書き、run.json の total は報告を含む。
   save();
-  if (ok) {
+  if (ok && options.report) {
     const r = await runPhase('report', process.execPath, [
       join('bench', 'quality', 'report', 'report.ts'),
       '--out',
@@ -283,7 +283,7 @@ async function main(options: QualityOptions): Promise<boolean> {
   }
   console.log('');
   console.log(`run.json：${runJson}`);
-  if (ok) {
+  if (ok && options.report) {
     console.log(`results.csv：${join(out, 'results.csv')}`);
     console.log(`report.html：${join(out, 'report.html')}`);
   }

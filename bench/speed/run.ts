@@ -1,13 +1,25 @@
 // npm run bench の入口（設計書 14 章「速さ」、2 章「速さの基準」）。
 // 機種と日付を出してから、Playwright で bench/speed/convert.bench.ts を流す。
-// 使い方：npm run bench -- [--runs <回数>] [手元の PDF のパス ...]
+// 使い方：npm run bench -- [--runs <回数>] [--out <ディレクトリ>] [手元の PDF のパス ...]
+// --out を渡すと、PDF ごとの結果をまとめた speed.json と speed.md をそこに書く（見た目のベンチマークの報告と PR のコメントに載せるため）。
 // 手元の PDF（コミットしない第三者の論文など）は、fixtures/pdf/ の PDF に加えて測る。npm run build は npm run bench が先に流す。
 
 import { execFileSync, spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { arch, cpus, platform, release, totalmem } from 'node:os';
 import { join } from 'node:path';
-import { ENV_PDFS, ENV_RUNS, TARGET_MS, parseArgs, type BenchOptions } from './options.ts';
+import {
+  ENV_OUT,
+  ENV_PDFS,
+  ENV_RUNS,
+  TARGET_MS,
+  buildSpeedMarkdown,
+  parseArgs,
+  type BenchOptions,
+  type SpeedMeta,
+  type SpeedResult,
+} from './options.ts';
 
 const repoRoot = join(import.meta.dirname, '..', '..');
 
@@ -36,18 +48,19 @@ try {
   options = parseArgs(process.argv.slice(2), process.env['INIT_CWD'] ?? process.cwd());
 } catch (e) {
   console.error(`bench: ${e instanceof Error ? e.message : String(e)}`);
-  console.error('使い方：npm run bench -- [--runs <回数>] [手元の PDF のパス ...]');
+  console.error('使い方：npm run bench -- [--runs <回数>] [--out <ディレクトリ>] [手元の PDF のパス ...]');
   process.exit(2);
 }
 
 const cpu = cpus();
 const model = macModel();
+const date = localIsoNow();
+const machine =
+  `${model === null ? '' : `${model}、`}${cpu[0]?.model ?? '不明な CPU'}（${String(cpu.length)} コア）、` +
+  `メモリー ${String(Math.round(totalmem() / 1024 ** 3))} GB、${platform()} ${release()} ${arch()}`;
 console.log('pdf2html bench');
-console.log(`日付：${localIsoNow()}`);
-console.log(
-  `機種：${model === null ? '' : `${model}、`}${cpu[0]?.model ?? '不明な CPU'}（${String(cpu.length)} コア）、` +
-    `メモリー ${String(Math.round(totalmem() / 1024 ** 3))} GB、${platform()} ${release()} ${arch()}`,
-);
+console.log(`日付：${date}`);
+console.log(`機種：${machine}`);
 console.log(`Node：${process.version}`);
 console.log(
   `測り方：各 PDF を ${String(options.runs)} 回開き、取得を終えてから本文と数式を表示し終えるまで（pdf2html:after-fetch）の中央値を ${String(TARGET_MS)} ms と比べる`,
@@ -55,10 +68,36 @@ console.log(
 if (options.pdfs.length > 0) console.log(`手元の PDF：${options.pdfs.map((p) => p.label).join('、')}`);
 console.log('');
 
+const resultsDir = options.out === null ? null : join(options.out, 'results');
+if (resultsDir !== null) {
+  // 前の実行の結果を、今回の結果と混ぜないよう消す。
+  rmSync(resultsDir, { recursive: true, force: true });
+  mkdirSync(resultsDir, { recursive: true });
+}
+
 const cli = createRequire(import.meta.url).resolve('@playwright/test/cli');
 const result = spawnSync(process.execPath, [cli, 'test', '-c', join('bench', 'speed', 'playwright.config.ts')], {
   cwd: repoRoot,
   stdio: 'inherit',
-  env: { ...process.env, [ENV_RUNS]: String(options.runs), [ENV_PDFS]: JSON.stringify(options.pdfs) },
+  env: {
+    ...process.env,
+    [ENV_RUNS]: String(options.runs),
+    [ENV_PDFS]: JSON.stringify(options.pdfs),
+    [ENV_OUT]: options.out ?? '',
+  },
 });
+
+// 目標を超えた PDF があっても（終了コードが 0 でなくても）、書けた結果はまとめる。
+if (options.out !== null && resultsDir !== null) {
+  const results: SpeedResult[] = existsSync(resultsDir)
+    ? readdirSync(resultsDir)
+        .filter((f) => f.endsWith('.json'))
+        .map((f) => JSON.parse(readFileSync(join(resultsDir, f), 'utf8')) as SpeedResult)
+        .sort((a, b) => a.title.localeCompare(b.title))
+    : [];
+  const meta: SpeedMeta = { date, machine, node: process.version, runs: options.runs };
+  writeFileSync(join(options.out, 'speed.json'), `${JSON.stringify({ meta, results }, null, 2)}\n`);
+  writeFileSync(join(options.out, 'speed.md'), buildSpeedMarkdown(meta, results));
+  console.log(`speed.json と speed.md を書いた：${options.out}`);
+}
 process.exit(result.status ?? 1);
