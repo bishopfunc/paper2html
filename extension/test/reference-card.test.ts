@@ -175,6 +175,42 @@ describe('setupReferenceCards', () => {
     expect(link('cite-2').getAttribute('aria-describedby')).toBe(card.id);
   });
 
+  it('開いた引用から離れて、閉じる前に別の引用に載せると、前の閉じる時間に邪魔されずにその項目のカードを開く', () => {
+    const { card, link } = setup();
+    const outside = document.getElementById('outside');
+    pointer(link('cite-1'), 'pointerover', 'mouse');
+    vi.advanceTimersByTime(OPEN_DELAY_MS);
+    pointer(link('cite-1'), 'pointerout', 'mouse', outside);
+    vi.advanceTimersByTime(CLOSE_DELAY_MS / 2);
+    pointer(link('cite-2'), 'pointerover', 'mouse');
+    vi.advanceTimersByTime(OPEN_DELAY_MS);
+    expect(card.hidden).toBe(false);
+    expect(card.querySelector('.reference-card-jump')?.getAttribute('href')).toBe('#bib-2');
+  });
+
+  it('開く前に別の引用から離れたら、開いていたカードも閉じる', () => {
+    const { card, link } = setup();
+    const outside = document.getElementById('outside');
+    pointer(link('cite-1'), 'pointerover', 'mouse');
+    vi.advanceTimersByTime(OPEN_DELAY_MS);
+    pointer(link('cite-1'), 'pointerout', 'mouse', link('cite-2'));
+    pointer(link('cite-2'), 'pointerover', 'mouse');
+    pointer(link('cite-2'), 'pointerout', 'mouse', outside);
+    vi.advanceTimersByTime(CLOSE_DELAY_MS);
+    expect(card.hidden).toBe(true);
+  });
+
+  it('引用から「項目へ移動」にフォーカスを移しても開いたままで、カードの外へ移すと閉じる', () => {
+    const { card, link } = setup();
+    link('cite-1').focus();
+    const jump = card.querySelector<HTMLAnchorElement>('.reference-card-jump');
+    jump?.focus();
+    expect(card.hidden).toBe(false);
+    link('fig-ref').focus();
+    expect(card.hidden).toBe(true);
+    expect(link('cite-1').hasAttribute('aria-describedby')).toBe(false);
+  });
+
   it('マウスでリンクを押すと、項目へ移る既定の動作を止めずにカードを閉じる', () => {
     const { card, link } = setup();
     pointer(link('cite-1'), 'pointerover', 'mouse');

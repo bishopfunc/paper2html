@@ -230,6 +230,9 @@ export function setupReferenceCards(article: HTMLElement, options: ReferenceCard
       }
       if (openTimer?.link === link) return;
       cancelOpen();
+      // 前の引用のカードを閉じる時間が先に来ると、close() がこの開く予約まで消すので、閉じる時間を止める。
+      // 開く前にこの引用から離れたら、pointerout が前のカードの閉じる時間を入れ直す。
+      cancelClose();
       openTimer = {
         link,
         handle: setTimer(() => {
@@ -249,7 +252,7 @@ export function setupReferenceCards(article: HTMLElement, options: ReferenceCard
       // リンクの中の子の要素の間を動いただけなら離れていない。
       if (event.relatedTarget instanceof Node && link.contains(event.relatedTarget)) return;
       if (openTimer?.link === link) cancelOpen();
-      if (link === current && !(event.relatedTarget instanceof Node && card.contains(event.relatedTarget))) {
+      if (current !== null && !(event.relatedTarget instanceof Node && card.contains(event.relatedTarget))) {
         scheduleClose();
       }
     },
@@ -334,6 +337,17 @@ export function setupReferenceCards(article: HTMLElement, options: ReferenceCard
       const link = citationLink(event.target, article);
       if (link === null || link !== current) return;
       if (event.relatedTarget instanceof Node && card.contains(event.relatedTarget)) return;
+      close();
+    },
+    { signal },
+  );
+  // カードは本文の外にあるので、カードからフォーカスが出たときは本文の focusout に届かない。カードの側で受ける。
+  card.addEventListener(
+    'focusout',
+    (event) => {
+      if (current === null) return;
+      const next = event.relatedTarget;
+      if (next instanceof Node && (card.contains(next) || current.contains(next))) return;
       close();
     },
     { signal },
