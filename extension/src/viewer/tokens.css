@@ -1,15 +1,16 @@
 /* viewer の色、フォント、間隔のトークン（docs/dev/ui.md「見た目の土台」、設計書 9 章）。画面の CSS からは名前で参照する。
- * 紙に近い少し暖かい面に、少し青みのある黒の文字を置き、アクセントは深い青緑の 1 色だけにする。
+ * 論文を読む面は白にし（利用者の決定、2026-12-04）、文字は少し青みのある黒、アクセントは深い青緑の 1 色だけにする。
  * 本文はセリフ体で 1 段に流し、上部のバー、目次、ボタンなどの操作の部品はシステムのサンセリフにする。
  */
 :root {
   --color-text: oklch(25% 0.018 255);
   --color-text-muted: oklch(47% 0.016 255);
-  --color-surface: oklch(97.6% 0.007 85);
-  --color-surface-raised: oklch(94.6% 0.009 85);
-  --color-surface-sunken: oklch(91.5% 0.011 85);
-  --color-border: oklch(86.5% 0.012 85);
-  --color-border-strong: oklch(72% 0.014 85);
+  /* 面。白の上に、浮かせる面と沈める面を、ごく薄い寒色の灰で置く。 */
+  --color-surface: oklch(100% 0 0);
+  --color-surface-raised: oklch(97.6% 0.003 255);
+  --color-surface-sunken: oklch(95.2% 0.005 255);
+  --color-border: oklch(90% 0.005 255);
+  --color-border-strong: oklch(72% 0.008 255);
   --color-accent: oklch(46% 0.085 200);
   --color-accent-strong: oklch(38% 0.08 200);
   --color-on-accent: oklch(98% 0.006 200);
