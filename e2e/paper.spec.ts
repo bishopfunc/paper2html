@@ -70,7 +70,7 @@ test.describe('viewer（2 段組みの論文）', () => {
     await expect(page.locator('#sec-3').getByTestId('viewer-heading')).toBeInViewport();
   });
 
-  test('広い画面では目次を左端の余白に寄せ、本文の列を目次の右に残る領域の中央に置き、領域が狭ければ本文の列を縮めて目次と重ねない', async ({
+  test('広い画面では目次と本文の列の組を画面の中央に置き、画面が組より狭ければ本文の列を縮めて目次と重ねない', async ({
     page,
     viewerUrl,
   }) => {
@@ -107,16 +107,16 @@ test.describe('viewer（2 段組みの論文）', () => {
         };
       });
 
-    // 1600 px：本文の列は最大の幅で、目次の右端と間隔の後から画面の右端の余白までの中央にある。
+    // 1600 px：本文の列は最大の幅で、目次の左端から本文の列の右端までの組の左右の余白が等しい。
     const wide = await measure();
-    expect(Math.abs(wide.toc.left - wide.padLeft)).toBeLessThanOrEqual(1);
     expect(Math.abs(wide.main.width - wide.columnMax)).toBeLessThanOrEqual(1);
-    const leftSpace = wide.main.left - (wide.toc.right + wide.gap);
+    expect(Math.abs(wide.main.left - (wide.toc.right + wide.gap))).toBeLessThanOrEqual(1);
+    const leftSpace = wide.toc.left - wide.padLeft;
     const rightSpace = wide.viewport - wide.padRight - wide.main.right;
     expect(leftSpace).toBeGreaterThan(0);
     expect(Math.abs(leftSpace - rightSpace)).toBeLessThanOrEqual(1);
 
-    // 1100 px：領域が本文の列の最大の幅より狭いので、本文の列を領域の幅に縮め、目次と重ねない。
+    // 1100 px：組が画面より広いので、本文の列を縮めて画面いっぱいにし、目次と重ねない。
     await page.setViewportSize({ width: 1100, height: 800 });
     const narrow = await measure();
     expect(Math.abs(narrow.toc.left - narrow.padLeft)).toBeLessThanOrEqual(1);

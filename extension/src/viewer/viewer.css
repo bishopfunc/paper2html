@@ -291,9 +291,9 @@ body {
 }
 
 /* 広い画面では、目次を本文の列の左に置き、「目次」のボタンを出さない。
- * 目次は画面の左端の余白に寄せ、本文の列は目次の右に残る領域の中央に置く（設計書 9 章「表示の状態」の目次）。
- * 画面の中央に置くと、目次の右と本文の間より本文の右の余白のほうが広く空き、紙面が左に寄って見えるため。
- * 右の列（目次の右に残る領域）の中で本文の列を中央にそろえ、領域が狭ければ本文の列を領域の幅に縮める。
+ * 目次と本文の列を 1 つの組にして画面の中央に置く（設計書 9 章「表示の状態」の目次）。
+ * 目次を左端に寄せると、本文の列をどこに置いても、目次が左にある分だけ紙面全体が左に寄って見えるため。
+ * 画面が組の幅より狭ければ、本文の列（minmax の 0 の側）が縮む。
  */
 @media (width >= 64rem) {
   .topbar-toc-toggle {
@@ -301,15 +301,8 @@ body {
   }
 
   .layout:has(.toc:not([hidden])) {
-    grid-template-columns: var(--toc-width) minmax(0, 1fr);
-    justify-content: stretch;
+    grid-template-columns: var(--toc-width) minmax(0, var(--column-max));
     column-gap: var(--space-5);
-  }
-
-  .layout:has(.toc:not([hidden])) .article-column {
-    justify-self: center;
-    width: 100%;
-    max-width: var(--column-max);
   }
 
   .toc {
