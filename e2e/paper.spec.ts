@@ -4,6 +4,7 @@
 import type { Page } from '@playwright/test';
 import { expect, test } from './fixtures.ts';
 import { expectPending } from './pending.ts';
+import { expectReferenceCard } from './reference-card-checks.ts';
 
 const TITLE = 'Smoothing Noisy Sensor Readings with Local Averages';
 
@@ -231,6 +232,16 @@ test.describe('viewer（2 段組みの論文）', () => {
     const article = page.getByTestId('viewer-article');
     await expect(article.locator('a[href="#bib-1"]')).toHaveText([/^\[?1\]?$/]);
     await expect(article.locator('a[href="#bib-3"]')).toHaveText([/^\[?3\]?$/]);
+  });
+
+  test('本文の引用にマウスを載せるか、フォーカスするか、タッチで押すと参考文献のカードが出て、「項目へ移動」で項目へ移る', async ({
+    page,
+    viewerUrl,
+  }) => {
+    expectPending('references');
+    await openPaper(page, viewerUrl);
+
+    await expectReferenceCard(page, 'viewer');
   });
 
   test('本文の図、表、式、節への参照を、それぞれの箇所へのリンクにする', async ({ page, viewerUrl }) => {

@@ -232,6 +232,14 @@ export class RegionRenderer {
     );
   }
 
+  /**
+   * root の中の、描いていない対象の描画を、画面に近づくのを待たずに始める。
+   * 参考文献のカードに写す項目の中の画像にする数式を、項目が画面から遠くても描くため（設計書 9 章「表示の状態」の参考文献のカード）。
+   */
+  renderWithin(root: Element): void {
+    this.enter([...this.byFrame.keys()].filter((frame) => root.contains(frame)));
+  }
+
   /** 観測をやめ、作った blob の URL をすべて解放する（pagehide）。差し込みを待っている画像は捨てる。 */
   dispose(): void {
     this.disposed = true;

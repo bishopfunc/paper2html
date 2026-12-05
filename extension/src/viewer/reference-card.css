@@ -1,0 +1,104 @@
+/* 参考文献のカード（設計書 9 章「表示の状態」の参考文献のカード、shared/dom/reference-card.ts）。
+ * viewer と reader が同じ見た目にするため、どちらの入口からも読む。viewer.css と分けたのは、カードがほかの画面の部品に頼らないため。
+ * カードは body の直下に置き、reference-card.ts が文書の座標で left と top を入れる。
+ */
+.reference-card {
+  position: absolute;
+  z-index: var(--layer-card);
+  display: flex;
+  gap: var(--space-3);
+  width: max-content;
+  max-width: min(var(--reference-card-width), calc(100vw - 2 * var(--space-2)));
+  padding: var(--space-3);
+  border: var(--border-width) solid var(--color-border);
+  border-radius: var(--radius);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-raised);
+  color: var(--color-text);
+  font-family: var(--font-ui);
+  line-height: var(--line-height-tight);
+  text-align: left;
+}
+
+.reference-card-icon {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: var(--reference-card-icon);
+  height: var(--reference-card-icon);
+  border: var(--border-width) solid var(--color-border);
+  border-radius: var(--radius);
+  background: var(--color-surface-sunken);
+  color: var(--color-text-muted);
+}
+
+.reference-card-icon svg {
+  width: 60%;
+  height: 60%;
+  fill: none;
+  stroke: currentcolor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.reference-card-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.reference-card-label {
+  margin: 0;
+  color: var(--color-text-muted);
+  font-size: var(--font-size-xs);
+  letter-spacing: var(--letter-spacing-ui);
+}
+
+.reference-card-text {
+  font-size: var(--font-size-small);
+  font-weight: var(--font-weight-strong);
+  overflow-wrap: anywhere;
+}
+
+.reference-card-text .reference-label {
+  margin-right: var(--space-1);
+  font-variant-numeric: tabular-nums;
+}
+
+.reference-card-jump {
+  align-self: flex-start;
+  margin-top: var(--space-1);
+  color: var(--color-accent);
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-medium);
+  text-decoration: underline;
+  text-decoration-color: var(--color-accent-border);
+  text-underline-offset: var(--underline-offset);
+  transition:
+    color var(--duration) var(--ease-out),
+    text-decoration-color var(--duration) var(--ease-out);
+}
+
+.reference-card-jump:hover {
+  color: var(--color-accent-strong);
+  text-decoration-color: currentcolor;
+}
+
+.reference-card-jump:active {
+  color: var(--color-accent-strong);
+}
+
+/* フォーカスの枠は動かさずにすぐ出す（docs/dev/ui.md「操作できる要素の状態」）。 */
+.reference-card-jump:focus-visible {
+  outline: var(--focus-ring) solid var(--color-focus);
+  outline-offset: var(--focus-offset);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .reference-card-jump {
+    transition: none;
+  }
+}

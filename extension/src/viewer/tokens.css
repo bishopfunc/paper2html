@@ -79,6 +79,13 @@
   /* 描けなかった図の枠の最小の高さ。 */
   --failed-frame-min-height: 3rem;
   /* 本文の列と目次が並ぶ幅（64rem）と、余白を詰める幅（40rem）は、CSS の変数を @media に書けないので viewer.css の @media に直接書く。 */
+  /* 参考文献のカード（設計書 9 章「表示の状態」）。幅の上限と、左の文書のアイコンの四角の大きさ。 */
+  --reference-card-width: 26rem;
+  --reference-card-icon: 2.5rem;
+  /* 本文の上に重ねる面の影。色を付けず、面の明るさの差だけで重なりを示す（docs/dev/ui.md「使わない見た目」）。 */
+  --shadow-raised: 0 2px 10px oklch(28% 0.008 255 / 0.14);
+  /* 重ねる順。目次のパネルが 1、上部のバーが 2 で、参考文献のカードはその上に出す。 */
+  --layer-card: 3;
   --duration: 160ms;
   --ease-out: cubic-bezier(0.2, 0, 0, 1);
   /* 図を描いている間の枠の明るさの変化（1 往復の半分の時間と、暗い側の不透明度）。 */

@@ -1,0 +1,407 @@
+// @vitest-environment jsdom
+// 参考文献のカード（設計書 9 章「表示の状態」の参考文献のカード）。開き方と閉じ方を、マウス、キーボード、タッチの操作ごとに確かめる。
+
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  CARD_GAP_PX,
+  CARD_MARGIN_PX,
+  CLOSE_DELAY_MS,
+  citationLink,
+  copyReferenceItem,
+  OPEN_DELAY_MS,
+  placeCard,
+  REFERENCE_CARD_JUMP,
+  REFERENCE_CARD_LABEL,
+  setupReferenceCards,
+} from '../src/shared/dom/reference-card.ts';
+
+const ARTICLE = `
+<p>Earlier notes used fixed windows <a href="#bib-1" id="cite-1">[1]</a> or weights <a href="#bib-2" id="cite-2">[2]</a>,
+see <a href="#fig-1" id="fig-ref">Figure 1</a> and <a href="#bib-9" id="cite-missing">[9]</a>.</p>
+<ol class="references">
+  <li id="bib-1" data-testid="viewer-reference"><span class="reference-label">[1]</span>A. Example. Averaging readings over a fixed window. 2020.</li>
+  <li id="bib-2" data-testid="viewer-reference"><span class="reference-label">[2]</span>B. Example. Exponential weights <span class="math-inline" data-testid="viewer-math" id="x">x</span>.<button>TeX をコピー</button></li>
+</ol>`;
+
+let dispose: (() => void) | null = null;
+
+function setup() {
+  document.body.innerHTML = `<article id="article">${ARTICLE}</article><p id="outside">outside</p>`;
+  const article = document.getElementById('article') as HTMLElement;
+  dispose = setupReferenceCards(article, { prefix: 'viewer' });
+  const card = document.querySelector<HTMLElement>('[data-testid="viewer-reference-card"]');
+  if (card === null) throw new Error('カードがない');
+  const link = (id: string) => document.getElementById(id) as HTMLAnchorElement;
+  return { article, card, link };
+}
+
+function pointer(target: Element, type: string, pointerType: string, relatedTarget: Element | null = null): void {
+  target.dispatchEvent(new PointerEvent(type, { bubbles: type !== 'pointerenter' && type !== 'pointerleave', pointerType, relatedTarget }));
+}
+
+/** 押して離してから click を送る。click の既定の動作を止めたかを返す。 */
+function tap(target: Element, pointerType: string): boolean {
+  pointer(target, 'pointerdown', pointerType);
+  pointer(target, 'pointerup', pointerType);
+  const click = new MouseEvent('click', { bubbles: true, cancelable: true });
+  target.dispatchEvent(click);
+  return click.defaultPrevented;
+}
+
+const squash = (s: string | null): string => (s ?? '').replace(/\s+/g, ' ').trim();
+
+describe('placeCard', () => {
+  const viewport = { width: 1000, height: 800 };
+  const card = { width: 300, height: 120 };
+
+  it('リンクの下に、リンクの左端にそろえて置く', () => {
+    expect(placeCard({ left: 100, top: 200, right: 120, bottom: 220 }, card, viewport)).toEqual({
+      left: 100,
+      top: 220 + CARD_GAP_PX,
+    });
+  });
+
+  it('下に収まらず上に収まるときは上に置き、どちらにも収まらなければ下に置く', () => {
+    expect(placeCard({ left: 100, top: 700, right: 120, bottom: 720 }, card, viewport).top).toBe(700 - CARD_GAP_PX - 120);
+    expect(placeCard({ left: 100, top: 50, right: 120, bottom: 70 }, { width: 300, height: 760 }, viewport).top).toBe(
+      70 + CARD_GAP_PX,
+    );
+  });
+
+  it('画面の右端からはみ出すなら左へずらし、左端より左には出さない', () => {
+    expect(placeCard({ left: 900, top: 200, right: 920, bottom: 220 }, card, viewport).left).toBe(1000 - 300 - CARD_MARGIN_PX);
+    expect(placeCard({ left: 2, top: 200, right: 20, bottom: 220 }, card, viewport).left).toBe(CARD_MARGIN_PX);
+    expect(placeCard({ left: 100, top: 200, right: 120, bottom: 220 }, { width: 1200, height: 100 }, viewport).left).toBe(
+      CARD_MARGIN_PX,
+    );
+  });
+});
+
+describe('citationLink と copyReferenceItem', () => {
+  afterEach(() => {
+    document.body.innerHTML = '';
+  });
+
+  it('本文の中の #bib- へのリンクだけを引用のリンクとみなす', () => {
+    document.body.innerHTML = `<article id="a">${ARTICLE}</article><a id="out" href="#bib-1">[1]</a>`;
+    const article = document.getElementById('a') as HTMLElement;
+    const get = (id: string) => document.getElementById(id);
+    expect(citationLink(get('cite-1'), article)).toBe(get('cite-1'));
+    expect(citationLink(get('fig-ref'), article)).toBeNull();
+    expect(citationLink(get('out'), article)).toBeNull();
+    expect(citationLink(article, article)).toBeNull();
+  });
+
+  it('項目を写すとき、id と data-testid を外し、ボタンを除き、文と番号を残す', () => {
+    document.body.innerHTML = ARTICLE;
+    const copy = copyReferenceItem(document.getElementById('bib-2') as Element, document);
+    const box = document.createElement('div');
+    box.append(copy);
+    expect(squash(box.textContent)).toBe('[2]B. Example. Exponential weights x.');
+    expect(box.querySelector('[id], [data-testid], button')).toBeNull();
+    expect(box.querySelector('.reference-label')?.textContent).toBe('[2]');
+    expect(box.querySelector('.math-inline')).not.toBeNull();
+  });
+});
+
+describe('setupReferenceCards', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    dispose?.();
+    dispose = null;
+    document.body.innerHTML = '';
+    vi.useRealTimers();
+  });
+
+  it('マウスを載せて 200 ms で、ラベル、項目の文、項目へ移るリンクのカードを開き、リンクからカードを指す', () => {
+    const { card, link } = setup();
+    pointer(link('cite-1'), 'pointerover', 'mouse');
+    vi.advanceTimersByTime(OPEN_DELAY_MS - 1);
+    expect(card.hidden).toBe(true);
+    vi.advanceTimersByTime(1);
+    expect(card.hidden).toBe(false);
+
+    expect(card.querySelector('.reference-card-label')?.textContent).toBe(REFERENCE_CARD_LABEL);
+    expect(squash(card.querySelector('.reference-card-text')?.textContent ?? null)).toBe(
+      '[1]A. Example. Averaging readings over a fixed window. 2020.',
+    );
+    const jump = card.querySelector<HTMLAnchorElement>('.reference-card-jump');
+    expect(jump?.getAttribute('href')).toBe('#bib-1');
+    expect(squash(jump?.textContent ?? null)).toBe(`↳ ${REFERENCE_CARD_JUMP}`);
+    expect(card.querySelector('.reference-card-icon svg')).not.toBeNull();
+    expect(link('cite-1').getAttribute('aria-describedby')).toBe(card.id);
+    expect(card.id).toBe('viewer-reference-card');
+  });
+
+  it('開く前にリンクから離れたら開かない', () => {
+    const { card, link } = setup();
+    pointer(link('cite-1'), 'pointerover', 'mouse');
+    pointer(link('cite-1'), 'pointerout', 'mouse', document.getElementById('outside'));
+    vi.advanceTimersByTime(OPEN_DELAY_MS * 2);
+    expect(card.hidden).toBe(true);
+  });
+
+  it('リンクから離れて 300 ms で閉じるが、その間にカードに入れば閉じず、カードから出ると閉じる', () => {
+    const { card, link } = setup();
+    const cite = link('cite-1');
+    pointer(cite, 'pointerover', 'mouse');
+    vi.advanceTimersByTime(OPEN_DELAY_MS);
+
+    pointer(cite, 'pointerout', 'mouse', document.getElementById('outside'));
+    vi.advanceTimersByTime(CLOSE_DELAY_MS - 1);
+    expect(card.hidden).toBe(false);
+    pointer(card, 'pointerenter', 'mouse');
+    vi.advanceTimersByTime(CLOSE_DELAY_MS * 2);
+    expect(card.hidden).toBe(false);
+
+    pointer(card, 'pointerleave', 'mouse', document.getElementById('outside'));
+    vi.advanceTimersByTime(CLOSE_DELAY_MS);
+    expect(card.hidden).toBe(true);
+    expect(cite.hasAttribute('aria-describedby')).toBe(false);
+  });
+
+  it('別の引用に載せ直すと、その項目のカードに替わり、前のリンクからはカードを指さない', () => {
+    const { card, link } = setup();
+    pointer(link('cite-1'), 'pointerover', 'mouse');
+    vi.advanceTimersByTime(OPEN_DELAY_MS);
+    pointer(link('cite-1'), 'pointerout', 'mouse', link('cite-2'));
+    pointer(link('cite-2'), 'pointerover', 'mouse');
+    vi.advanceTimersByTime(OPEN_DELAY_MS);
+    expect(card.hidden).toBe(false);
+    expect(card.querySelector('.reference-card-jump')?.getAttribute('href')).toBe('#bib-2');
+    expect(link('cite-1').hasAttribute('aria-describedby')).toBe(false);
+    expect(link('cite-2').getAttribute('aria-describedby')).toBe(card.id);
+  });
+
+  it('開いた引用から離れて、閉じる前に別の引用に載せると、前の閉じる時間に邪魔されずにその項目のカードを開く', () => {
+    const { card, link } = setup();
+    const outside = document.getElementById('outside');
+    pointer(link('cite-1'), 'pointerover', 'mouse');
+    vi.advanceTimersByTime(OPEN_DELAY_MS);
+    pointer(link('cite-1'), 'pointerout', 'mouse', outside);
+    vi.advanceTimersByTime(CLOSE_DELAY_MS / 2);
+    pointer(link('cite-2'), 'pointerover', 'mouse');
+    vi.advanceTimersByTime(OPEN_DELAY_MS);
+    expect(card.hidden).toBe(false);
+    expect(card.querySelector('.reference-card-jump')?.getAttribute('href')).toBe('#bib-2');
+  });
+
+  it('開く前に別の引用から離れたら、開いていたカードも閉じる', () => {
+    const { card, link } = setup();
+    const outside = document.getElementById('outside');
+    pointer(link('cite-1'), 'pointerover', 'mouse');
+    vi.advanceTimersByTime(OPEN_DELAY_MS);
+    pointer(link('cite-1'), 'pointerout', 'mouse', link('cite-2'));
+    pointer(link('cite-2'), 'pointerover', 'mouse');
+    pointer(link('cite-2'), 'pointerout', 'mouse', outside);
+    vi.advanceTimersByTime(CLOSE_DELAY_MS);
+    expect(card.hidden).toBe(true);
+  });
+
+  it('引用から「項目へ移動」にフォーカスを移しても開いたままで、カードの外へ移すと閉じる', () => {
+    const { card, link } = setup();
+    link('cite-1').focus();
+    const jump = card.querySelector<HTMLAnchorElement>('.reference-card-jump');
+    jump?.focus();
+    expect(card.hidden).toBe(false);
+    link('fig-ref').focus();
+    expect(card.hidden).toBe(true);
+    expect(link('cite-1').hasAttribute('aria-describedby')).toBe(false);
+  });
+
+  it('キーボードでフォーカスして開いたカードは、マウスがリンクやカードから離れても、フォーカスが残る間は閉じない', () => {
+    const { card, link } = setup();
+    const outside = document.getElementById('outside');
+    link('cite-1').focus();
+    pointer(link('cite-1'), 'pointerover', 'mouse');
+    pointer(link('cite-1'), 'pointerout', 'mouse', outside);
+    vi.advanceTimersByTime(CLOSE_DELAY_MS * 2);
+    expect(card.hidden).toBe(false);
+    pointer(card, 'pointerenter', 'mouse');
+    pointer(card, 'pointerleave', 'mouse', outside);
+    vi.advanceTimersByTime(CLOSE_DELAY_MS * 2);
+    expect(card.hidden).toBe(false);
+  });
+
+  it('フォーカスで開いた後、マウスで別の引用のカードに替えたら、そのカードはマウスが離れると閉じる', () => {
+    const { card, link } = setup();
+    link('cite-1').focus();
+    pointer(link('cite-2'), 'pointerover', 'mouse');
+    vi.advanceTimersByTime(OPEN_DELAY_MS);
+    expect(card.querySelector('.reference-card-jump')?.getAttribute('href')).toBe('#bib-2');
+    pointer(link('cite-2'), 'pointerout', 'mouse', document.getElementById('outside'));
+    vi.advanceTimersByTime(CLOSE_DELAY_MS);
+    expect(card.hidden).toBe(true);
+  });
+
+  it('マウスで開いたカードの「項目へ移動」にキーボードでフォーカスすると、マウスが離れても閉じない', () => {
+    const { card, link } = setup();
+    const outside = document.getElementById('outside');
+    pointer(link('cite-1'), 'pointerover', 'mouse');
+    vi.advanceTimersByTime(OPEN_DELAY_MS);
+    pointer(link('cite-1'), 'pointerout', 'mouse', outside);
+    card.querySelector<HTMLAnchorElement>('.reference-card-jump')?.focus();
+    vi.advanceTimersByTime(CLOSE_DELAY_MS * 2);
+    expect(card.hidden).toBe(false);
+    link('fig-ref').focus();
+    expect(card.hidden).toBe(true);
+  });
+
+  it('マウスで押してフォーカスが残ったリンクでは、載せて開いたカードを、離れたら閉じる', () => {
+    const { card, link } = setup();
+    const cite = link('cite-1');
+    pointer(cite, 'pointerdown', 'mouse');
+    cite.focus();
+    pointer(cite, 'pointerup', 'mouse');
+    cite.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+    expect(card.hidden).toBe(true);
+
+    pointer(cite, 'pointerover', 'mouse');
+    vi.advanceTimersByTime(OPEN_DELAY_MS);
+    expect(card.hidden).toBe(false);
+    pointer(cite, 'pointerout', 'mouse', document.getElementById('outside'));
+    vi.advanceTimersByTime(CLOSE_DELAY_MS);
+    expect(card.hidden).toBe(true);
+  });
+
+  it('開いている間に画面の幅が変わると、カードを画面の内に置き直す', () => {
+    const { card, link } = setup();
+    const root = document.documentElement;
+    const cite = link('cite-1');
+    cite.getBoundingClientRect = () => new DOMRect(500, 100, 20, 20);
+    Object.defineProperty(root, 'clientWidth', { value: 1000, configurable: true });
+    cite.focus();
+    expect(card.style.left).toBe('500px');
+    Object.defineProperty(root, 'clientWidth', { value: 300, configurable: true });
+    window.dispatchEvent(new Event('resize'));
+    expect(card.style.left).toBe(`${String(300 - CARD_MARGIN_PX)}px`);
+    delete (root as { clientWidth?: number }).clientWidth;
+  });
+
+  it('マウスでリンクを押すと、項目へ移る既定の動作を止めずにカードを閉じる', () => {
+    const { card, link } = setup();
+    pointer(link('cite-1'), 'pointerover', 'mouse');
+    vi.advanceTimersByTime(OPEN_DELAY_MS);
+    expect(tap(link('cite-1'), 'mouse')).toBe(false);
+    expect(card.hidden).toBe(true);
+  });
+
+  it('キーボードでフォーカスするとすぐ開き、フォーカスがリンクの外に出ると閉じる', () => {
+    const { card, link } = setup();
+    link('cite-1').focus();
+    expect(card.hidden).toBe(false);
+    link('cite-2').focus();
+    expect(card.querySelector('.reference-card-jump')?.getAttribute('href')).toBe('#bib-2');
+    link('fig-ref').focus();
+    expect(card.hidden).toBe(true);
+  });
+
+  it('Enter での click（押す操作のない click）は、項目へ移る既定の動作を止めずに閉じる', () => {
+    const { card, link } = setup();
+    link('cite-1').focus();
+    const click = new MouseEvent('click', { bubbles: true, cancelable: true });
+    link('cite-1').dispatchEvent(click);
+    expect(click.defaultPrevented).toBe(false);
+    expect(card.hidden).toBe(true);
+  });
+
+  it('Esc キーで閉じ、カードの中にフォーカスがあればリンクに戻す', () => {
+    const { card, link } = setup();
+    link('cite-1').focus();
+    card.querySelector<HTMLAnchorElement>('.reference-card-jump')?.focus();
+    expect(card.hidden).toBe(false);
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    expect(card.hidden).toBe(true);
+    expect(document.activeElement).toBe(link('cite-1'));
+  });
+
+  it('タッチで押すと、移らずにカードを開き、もう一度押すと移り、カードの外を押すと閉じる', () => {
+    const { card, link } = setup();
+    expect(tap(link('cite-1'), 'touch')).toBe(true);
+    expect(card.hidden).toBe(false);
+    expect(tap(link('cite-1'), 'touch')).toBe(false);
+    expect(card.hidden).toBe(true);
+
+    expect(tap(link('cite-2'), 'touch')).toBe(true);
+    expect(card.hidden).toBe(false);
+    pointer(document.getElementById('outside') as Element, 'pointerdown', 'touch');
+    expect(card.hidden).toBe(true);
+  });
+
+  it('タッチの操作では、載せたことにならず開かない（pointerover の後に開く処理を待たない）', () => {
+    const { card, link } = setup();
+    pointer(link('cite-1'), 'pointerover', 'touch');
+    vi.advanceTimersByTime(OPEN_DELAY_MS * 2);
+    expect(card.hidden).toBe(true);
+  });
+
+  it('カードの「項目へ移動」を押すと、既定の動作（項目へ移る）を止めずにカードを閉じる', () => {
+    const { card, link } = setup();
+    tap(link('cite-1'), 'touch');
+    const jump = card.querySelector('.reference-card-jump') as HTMLAnchorElement;
+    expect(tap(jump, 'touch')).toBe(false);
+    expect(card.hidden).toBe(true);
+  });
+
+  it('指す項目が文書にないリンクでは、カードを出さず、タッチでも既定の動作を止めない', () => {
+    const { card, link } = setup();
+    pointer(link('cite-missing'), 'pointerover', 'mouse');
+    vi.advanceTimersByTime(OPEN_DELAY_MS);
+    expect(card.hidden).toBe(true);
+    link('cite-missing').focus();
+    expect(card.hidden).toBe(true);
+    expect(tap(link('cite-missing'), 'touch')).toBe(false);
+  });
+
+  it('図への参照のリンクではカードを出さない', () => {
+    const { card, link } = setup();
+    pointer(link('fig-ref'), 'pointerover', 'mouse');
+    vi.advanceTimersByTime(OPEN_DELAY_MS);
+    link('fig-ref').focus();
+    expect(card.hidden).toBe(true);
+  });
+
+  it('開いても、写した項目が元の項目と ID を重ねない', () => {
+    const { link } = setup();
+    link('cite-2').focus();
+    expect(document.querySelectorAll('[id="bib-2"]')).toHaveLength(1);
+    expect(document.querySelectorAll('[id="x"]')).toHaveLength(1);
+    expect(document.querySelectorAll('[data-testid="viewer-reference"]')).toHaveLength(2);
+    expect(document.querySelectorAll('[data-testid="viewer-math"]')).toHaveLength(1);
+  });
+
+  it('開いたときに onOpen に写す項目を渡し、開いている間に項目が変わったら写し直す', async () => {
+    document.body.innerHTML = `<article id="article">${ARTICLE}</article>`;
+    const article = document.getElementById('article') as HTMLElement;
+    const opened: Element[] = [];
+    dispose = setupReferenceCards(article, { prefix: 'viewer', onOpen: (item) => opened.push(item) });
+    const card = document.querySelector('.reference-card') as HTMLElement;
+    const item = document.getElementById('bib-2') as HTMLElement;
+    (document.getElementById('cite-2') as HTMLAnchorElement).focus();
+    expect(opened).toEqual([item]);
+
+    // 画像にする数式が描き上がったときのように、項目の中に画像が入る。
+    const img = document.createElement('img');
+    img.alt = '数式';
+    item.querySelector('.math-inline')?.replaceChildren(img);
+    await Promise.resolve();
+    expect(card.querySelector('.reference-card-text img[alt="数式"]')).not.toBeNull();
+
+    // 閉じた後の変化は写さない（次に開くときに写す）。
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    item.append('later');
+    await Promise.resolve();
+    expect(card.querySelector('.reference-card-text')?.textContent).toBe('');
+  });
+
+  it('返した関数を呼ぶと、カードを消し、以後は開かない', () => {
+    const { link } = setup();
+    dispose?.();
+    dispose = null;
+    expect(document.querySelector('.reference-card')).toBeNull();
+    link('cite-1').focus();
+    expect(document.querySelector('.reference-card')).toBeNull();
+  });
+});

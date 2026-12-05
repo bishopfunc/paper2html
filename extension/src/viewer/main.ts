@@ -10,11 +10,13 @@ import 'katex/contrib/copy-tex';
 import './tokens.css';
 import './viewer.css';
 import './progress.css';
+import './reference-card.css';
 import init, { convert } from '../../pkg/pdf2html_wasm.js';
 import { parseConvertFailure, type ConvertOutput } from '../shared/convert.ts';
 import type { Extracted } from '../shared/layout.ts';
 import type { PdfjsResources } from '../shared/messages.ts';
 import { createCopyTex } from '../shared/dom/copy-tex.ts';
+import { setupReferenceCards } from '../shared/dom/reference-card.ts';
 import { buildArticle, buildToc } from './document-view.ts';
 import { errorMessage, type ViewerError } from './errors.ts';
 import { buildReaderDocument } from './export-reader.ts';
@@ -442,6 +444,8 @@ async function convertPdf(src: URL): Promise<void> {
     // 字の大きさは、図と画像にする数式の枠の幅を測る前に決める（設計書 9 章「字と図の大きさ」）。
     applyPaperSizes(ui.layout, paperSizes(output.fontSizes));
     ui.article.replaceChildren(article.fragment);
+    // 写す項目の中の画像にする数式は、項目が画面から遠くても、カードを開いたときに描き始める。
+    setupReferenceCards(ui.article, { prefix: 'viewer', onOpen: (item) => renderer?.renderWithin(item) });
     setProgress('done');
     hideProgress();
     await afterFirstPaint();
