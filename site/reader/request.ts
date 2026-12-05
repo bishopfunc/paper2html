@@ -2,7 +2,11 @@
 // 表示し終えたら viewer に知らせ、viewer のタブを閉じさせる（ADR-0010）。
 // chrome.runtime.sendMessage は呼び出し側から渡し、単体テストで偽物に差し替える。
 
-import type { ReaderToViewerMessage } from '../../extension/src/shared/reader-messages.ts';
+import {
+  parseReaderDocumentResponse,
+  type ReaderDocument,
+  type ReaderToViewerMessage,
+} from '../../extension/src/shared/reader-messages.ts';
 
 /** reader が応答を待つ時間（ミリ秒。設計書 6 章「上限」）。 */
 export const RESPONSE_TIMEOUT_MS = 10_000;
@@ -105,4 +109,63 @@ export async function requestDocument(
   } finally {
     clearTimeout(timer);
   }
+}
+
+/** receiveAndShow に渡す、ページの状態と画面の操作（単体テストで偽物に差し替える）。 */
+export interface ReceiveDeps {
+  /** URL のフラグメントから読んだ拡張の ID と鍵。読めなければ null。 */
+  fragment: { ext: string; key: string } | null;
+  /** ほかのページの枠（iframe）の中で開かれたか。 */
+  inFrame: boolean;
+  /** findSendMessage の結果。 */
+  send: SendMessage | null;
+  /** 検査を通った中身を表示する。本文の HTML が許可リストの検査を通らなければ、表示せずに false を返す。 */
+  showDocument: (doc: ReaderDocument) => boolean;
+  showError: (e: ReaderError) => void;
+  /** 理由をコンソールにだけ出す。中身の文字列は渡さない（設計書 13 章）。 */
+  warn: (message: string) => void;
+  timeoutMs?: number;
+}
+
+/**
+ * viewer に中身を求め、確かめて表示し、表示できたときだけ documentShown を送る（設計書 6 章「viewer と reader」、ADR-0010）。
+ * 13 章の reader の行のどれになっても documentShown を送らない。
+ * 落ちたときに viewer のタブを残し、そこから開き直せるようにするため。
+ */
+export async function receiveAndShow(deps: ReceiveDeps): Promise<void> {
+  // ほかのページの枠（iframe）の中では、中身を求めない。meta の CSP では frame-ancestors を使えず枠に入れることは
+  // 止められないので、同じオリジン（https://bishopfunc.github.io の別のリポジトリのページ）の親が reader を枠に入れ、
+  // 受け取った中身を読むことを、ここで防ぐ（設計書 12 章「reader の公開」）。
+  if (deps.inFrame) {
+    deps.warn('reader: 枠の中では中身を求めない');
+    deps.showError({ kind: 'unavailable' });
+    return;
+  }
+  const fragment = deps.fragment;
+  if (fragment === null) {
+    deps.showError({ kind: 'unavailable' });
+    return;
+  }
+  const send = deps.send;
+  if (send === null) {
+    deps.showError({ kind: 'no-extension' });
+    return;
+  }
+  const result = await requestDocument(send, fragment, deps.timeoutMs);
+  if (result.kind !== 'document') {
+    deps.showError(result);
+    return;
+  }
+  const response = parseReaderDocumentResponse(result.data);
+  if (response?.type !== 'document') {
+    deps.warn(response === null ? 'reader: 応答が検査を通らなかった' : 'reader: 鍵が期限切れか使用済み');
+    deps.showError({ kind: 'unavailable' });
+    return;
+  }
+  if (!deps.showDocument(response.doc)) {
+    deps.warn('reader: 本文の HTML が許可リストの検査を通らなかった');
+    deps.showError({ kind: 'unavailable' });
+    return;
+  }
+  notifyShown(send, fragment);
 }

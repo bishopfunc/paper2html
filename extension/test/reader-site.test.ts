@@ -22,7 +22,9 @@ import {
   findSendMessage,
   notifyShown,
   readerErrorMessage,
+  receiveAndShow,
   requestDocument,
+  type ReceiveDeps,
   type SendMessage,
 } from '../../site/reader/request.ts';
 import siteConfig from '../../vite.site.config.ts';
@@ -309,6 +311,74 @@ describe('notifyShown（ADR-0010）', () => {
     // 拒否が処理されない拒否として残らないことを、マイクロタスクを流してから確かめる。
     await Promise.resolve();
     expect(rejected).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('receiveAndShow（設計書 13 章の reader の行、ADR-0010「閉じないとき」）', () => {
+  const target = { ext: 'a'.repeat(32), key: '0'.repeat(32) };
+  const readerDoc: ReaderDocument = { title: 't', authors: '', lang: 'en', toc: [], html: '<p>x</p>', images: [] };
+
+  function setup(response: unknown, shown: boolean, overrides: Partial<ReceiveDeps> = {}) {
+    const send = vi.fn<SendMessage>().mockResolvedValue(response);
+    const errors: unknown[] = [];
+    const docs: ReaderDocument[] = [];
+    const deps: ReceiveDeps = {
+      fragment: target,
+      inFrame: false,
+      send,
+      showDocument: (doc) => {
+        docs.push(doc);
+        return shown;
+      },
+      showError: (e) => errors.push(e),
+      warn: () => undefined,
+      ...overrides,
+    };
+    const sentTypes = (): unknown[] => send.mock.calls.map(([, m]) => m.type);
+    return { deps, send, errors, docs, sentTypes };
+  }
+
+  it('表示できたら、getDocument の後に documentShown を 1 回だけ送る', async () => {
+    const { deps, errors, docs, sentTypes } = setup({ type: 'document', doc: readerDoc }, true);
+    await receiveAndShow(deps);
+    expect(docs).toEqual([readerDoc]);
+    expect(errors).toEqual([]);
+    expect(sentTypes()).toEqual(['getDocument', 'documentShown']);
+  });
+
+  it('本文が許可リストの検査を通らず表示できなければ、エラーにして documentShown を送らない', async () => {
+    const { deps, errors, docs, sentTypes } = setup({ type: 'document', doc: readerDoc }, false);
+    await receiveAndShow(deps);
+    expect(docs).toHaveLength(1);
+    expect(errors).toEqual([{ kind: 'unavailable' }]);
+    expect(sentTypes()).toEqual(['getDocument']);
+  });
+
+  it('応答が形の検査を通らないか unavailable なら、表示せず documentShown を送らない', async () => {
+    for (const response of [{ type: 'document', doc: { ...readerDoc, extra: 1 } }, { type: 'unavailable' }, undefined]) {
+      const { deps, errors, docs, sentTypes } = setup(response, true);
+      await receiveAndShow(deps);
+      expect(docs).toEqual([]);
+      expect(errors).toEqual([{ kind: 'unavailable' }]);
+      expect(sentTypes()).toEqual(['getDocument']);
+    }
+  });
+
+  it('枠の中、フラグメントがない、拡張に接続できないときは、何も送らない', async () => {
+    const inFrame = setup({ type: 'document', doc: readerDoc }, true, { inFrame: true });
+    await receiveAndShow(inFrame.deps);
+    expect(inFrame.errors).toEqual([{ kind: 'unavailable' }]);
+    expect(inFrame.send).not.toHaveBeenCalled();
+
+    const noFragment = setup({ type: 'document', doc: readerDoc }, true, { fragment: null });
+    await receiveAndShow(noFragment.deps);
+    expect(noFragment.errors).toEqual([{ kind: 'unavailable' }]);
+    expect(noFragment.send).not.toHaveBeenCalled();
+
+    const noSend = setup({ type: 'document', doc: readerDoc }, true, { send: null });
+    await receiveAndShow(noSend.deps);
+    expect(noSend.errors).toEqual([{ kind: 'no-extension' }]);
+    expect(noSend.docs).toEqual([]);
   });
 });
 

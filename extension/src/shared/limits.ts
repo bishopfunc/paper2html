@@ -60,8 +60,11 @@ export const MAX_CONCURRENT_RENDERS = 2;
 export const MAX_PDF_BYTES_FOR_HELPER = 50 * 1024 * 1024;
 /** ページごとの抽出に使う抽出 Worker の数の上限（Worker 0 を含む。初期値。ADR-0011）。 */
 export const MAX_EXTRACT_WORKERS = 3;
-/** ページごとの抽出を複数の Worker に分ける、文書のページの数の下限（初期値。ADR-0011）。これより少なければ Worker 0 だけで抽出する。 */
-export const PARALLEL_EXTRACT_MIN_PAGES = 12;
+/**
+ * ページごとの抽出のしきい値（初期値。ADR-0011）。これ以下のページの文書は Worker 0 だけで抽出し、これより多ければ分ける。
+ * Worker 0 の最初のかたまりも、このページの数にする（設計書 6 章「ページごとの抽出の並列」）。
+ */
+export const PARALLEL_EXTRACT_THRESHOLD_PAGES = 12;
 /** ページごとの抽出で、Worker 1 つあたりに割り当てるページの数の下限（初期値）。Worker の数を ceil(ページ数 / これ) 以下にする。 */
 export const MIN_PAGES_PER_WORKER = 8;
 /** ページごとの抽出で、1 回の extractPages で頼むページの数（初期値）。 */

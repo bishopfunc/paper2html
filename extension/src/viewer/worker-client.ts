@@ -15,7 +15,7 @@ import {
   MAX_PDF_BYTES_FOR_HELPER,
   MIN_PAGES_PER_WORKER,
   PARALLEL_EXTRACT_MEMORY_BYTES,
-  PARALLEL_EXTRACT_MIN_PAGES,
+  PARALLEL_EXTRACT_THRESHOLD_PAGES,
   RENDER_TIMEOUT_MS,
 } from '../shared/limits.ts';
 import { mergeExtracted } from '../shared/merge-extracted.ts';
@@ -108,10 +108,11 @@ export function extractWorkersForBytes(pdfBytes: number): number {
 
 /**
  * 文書のページの数から見た、ページごとの抽出に使う Worker の数（ADR-0011）。
- * PARALLEL_EXTRACT_MIN_PAGES より少なければ 1（Worker 0 だけ）にし、多ければ 1 つあたり MIN_PAGES_PER_WORKER ページ以上にする。
+ * PARALLEL_EXTRACT_THRESHOLD_PAGES 以下なら 1（Worker 0 だけ）にし、多ければ 1 つあたり MIN_PAGES_PER_WORKER ページ以上にする。
+ * Worker 0 の最初のかたまりがしきい値ぶんのページなので、しきい値ちょうどの文書には、ほかの Worker に頼むページが残らない。
  */
 export function extractWorkersForPages(numPages: number, available: number): number {
-  if (numPages < PARALLEL_EXTRACT_MIN_PAGES) return 1;
+  if (numPages <= PARALLEL_EXTRACT_THRESHOLD_PAGES) return 1;
   return Math.max(1, Math.min(available, Math.ceil(numPages / MIN_PAGES_PER_WORKER)));
 }
 
@@ -133,7 +134,7 @@ export interface ExtractClientOptions {
   /**
    * ページごとの抽出に使う抽出 Worker の数の上限（Worker 0 と描画の補助を含む。maxExtractWorkers。ADR-0011）。
    * 2 以上なら、足りない分の Worker を Worker 0 と一緒に起動しておき、extract では load で開かせてページの数を聞き、
-   * ページの数が PARALLEL_EXTRACT_MIN_PAGES 以上ならページを分けて抽出する。渡さないか 1 以下なら、extract を Worker 0 に送る。
+   * ページの数が PARALLEL_EXTRACT_THRESHOLD_PAGES より多ければページを分けて抽出する。渡さないか 1 以下なら、extract を Worker 0 に送る。
    */
   extractWorkers?: number;
 }
@@ -195,7 +196,7 @@ interface RenderPending {
   id: number;
   timer: unknown;
   job: RenderJob;
-  /** 開いた（作り直した）Worker への最初の要求か。補助の Worker では、この要求の間の error を open の失敗とみなす。 */
+  /** open か load で開いた Worker への最初の要求か。補助の Worker では、この要求の間の error を開く処理の失敗とみなす。 */
   afterOpen: boolean;
 }
 
@@ -210,6 +211,12 @@ interface Slot {
   current: ExtractPending | RenderPending | LoadPending | PagesPending | null;
   /** open を送ったあと、まだ最初の renderRegion を送っていないか（open の時間を含めて長い制限時間を当てる）。 */
   reopened: boolean;
+  /**
+   * open か load を送ったあと、まだ最初の renderRegion を送っていないか（設計書 6 章「描画の補助の Worker」）。
+   * 補助では、その要求の間の error を開く処理の失敗とみなして外す。load は loaded を受け取ってから描く要求を送るので、
+   * 制限時間は reopened で分け、load では長くしない。
+   */
+  fresh: boolean;
 }
 
 /** 抽出 Worker を持ち、extract と renderRegion を送る。抽出のあとは、描画の補助の Worker を 1 つ足しうる。 */
@@ -234,13 +241,13 @@ export class ExtractClient {
   constructor(options: ExtractClientOptions) {
     this.options = options;
     // PDF の取得と並行して Worker と pdf.js の読み込みを始めるため、作った時点で Worker を起動する（設計書 7 章の 8）。
-    const main: Slot = { role: 'main', worker: undefined as unknown as Worker, current: null, reopened: false };
+    const main: Slot = { role: 'main', worker: undefined as unknown as Worker, current: null, reopened: false, fresh: false };
     this.main = main;
     this.spawn(main);
     // 補助の Worker も、スクリプトと pdf.js の読み込みを PDF の取得の間に済ませるため、ここで起動する（ADR-0011）。
     // 新しく起動した Worker は、読み込みと最初のフォントの読み込みに 100 ms 以上かかり、抽出のあとに起動すると描き始めに間に合わなかった。
     if (options.renderHelper === true) {
-      const helper: Slot = { role: 'helper', worker: undefined as unknown as Worker, current: null, reopened: false };
+      const helper: Slot = { role: 'helper', worker: undefined as unknown as Worker, current: null, reopened: false, fresh: false };
       this.helper = helper;
       this.spawn(helper);
     }
@@ -250,7 +257,7 @@ export class ExtractClient {
     if (want >= 2) {
       const count = Math.max(0, want - 1 - (this.helper === null ? 0 : 1));
       for (let i = 0; i < count; i += 1) {
-        const extra: Slot = { role: 'extra', worker: undefined as unknown as Worker, current: null, reopened: false };
+        const extra: Slot = { role: 'extra', worker: undefined as unknown as Worker, current: null, reopened: false, fresh: false };
         this.extras.push(extra);
         this.spawn(extra);
       }
@@ -442,6 +449,7 @@ export class ExtractClient {
     } else if (current?.type === 'render') {
       if (slot.role === 'helper' && current.afterOpen) {
         // 補助の Worker は open に応答を返さないので、最初の要求の間の error は open の失敗と区別できない。
+        // load で開いた補助も、ページごとの抽出のあとの最初の描画で同じ規則にする（設計書 6 章「描画の補助の Worker」）。
         // 補助は速くするためだけにあるので、図を失敗にせず、補助を外して Worker 0 で描き直す（ADR-0011）。
         this.dropHelper();
         return;
@@ -515,6 +523,7 @@ export class ExtractClient {
     const copy = pdf.slice().buffer;
     if (this.post(slot, { type: 'open', pdf: copy, resources }, [copy])) {
       slot.reopened = true;
+      slot.fresh = true;
     } else {
       this.failOpenOf(slot);
     }
@@ -629,13 +638,13 @@ export class ExtractClient {
       // 抽出だけの Worker には、ページの数が分かってから load を送る（planPages）。短い PDF で、Worker 0 の抽出と
       // CPU を取り合わないため。描画の補助は、描画のためにどのみち開くので、ここで送る。
       for (const slot of pool.filter((s) => s.role !== 'extra')) this.sendLoad(state, slot);
-      // Worker 0 には、loaded を待たずに先頭の PARALLEL_EXTRACT_MIN_PAGES ページを頼む（Worker は文書のページの数で頭打ちにする）。
+      // Worker 0 には、loaded を待たずに先頭の PARALLEL_EXTRACT_THRESHOLD_PAGES ページを頼む（Worker は文書のページの数で頭打ちにする）。
       // loaded を待ってから頼むと、その往復の間 viewer のメインスレッドの手が空くのを待ち、短い PDF で遅くなったため（2026-12-05 の実測）。
-      // しきい値より短い PDF では、これが全ページを 1 回で頼むことになり、逐次の抽出と同じ結果になる。
+      // しきい値以下の PDF では、これが全ページを 1 回で頼むことになり、逐次の抽出と同じ結果になる。
       if (this.parallel === state && this.main.current?.type === 'load') {
         const id = this.nextId;
         this.nextId += 1;
-        const range = { start: 0, end: PARALLEL_EXTRACT_MIN_PAGES };
+        const range = { start: 0, end: PARALLEL_EXTRACT_THRESHOLD_PAGES };
         this.main.current = { type: 'pages', id, range, loading: true };
         if (!this.post(this.main, { type: 'extractPages', requestId: id, ...range }, [])) {
           this.finishParallel(new ExtractError('parse'));
@@ -652,6 +661,7 @@ export class ExtractClient {
     const copy = pdf.slice().buffer;
     if (this.post(slot, { type: 'load', pdf: copy, resources }, [copy])) {
       slot.current = { type: 'load' };
+      slot.fresh = true;
     } else if (slot === this.main) {
       this.finishParallel(new ExtractError('parse'));
     } else {
@@ -748,9 +758,9 @@ export class ExtractClient {
       this.finishParallel(mergeExtracted([]));
       return;
     }
-    // 先頭の PARALLEL_EXTRACT_MIN_PAGES ページは、Worker 0 に頼んである。残りがなければ Worker 0 だけで抽出する。
-    state.next = Math.min(PARALLEL_EXTRACT_MIN_PAGES, numPages);
-    const count = state.next >= numPages ? 1 : extractWorkersForPages(numPages, state.pool.length);
+    // 先頭の PARALLEL_EXTRACT_THRESHOLD_PAGES ページは、Worker 0 に頼んである。しきい値以下の文書は残りがなく、Worker 0 だけで抽出する。
+    state.next = Math.min(PARALLEL_EXTRACT_THRESHOLD_PAGES, numPages);
+    const count = extractWorkersForPages(numPages, state.pool.length);
     for (const slot of state.pool.slice(count)) this.leaveExtraction(slot, false);
     for (const slot of state.pool.filter((s) => s.role === 'extra')) this.sendLoad(state, slot);
   }
@@ -902,11 +912,12 @@ export class ExtractClient {
   private dispatch(slot: Slot, job: RenderJob): void {
     const id = this.nextId;
     this.nextId += 1;
-    const afterOpen = slot.reopened;
-    const timeout = afterOpen
+    const afterOpen = slot.fresh;
+    const timeout = slot.reopened
       ? (this.options.timeoutMs ?? EXTRACT_TIMEOUT_MS)
       : (this.options.renderTimeoutMs ?? RENDER_TIMEOUT_MS);
     slot.reopened = false;
+    slot.fresh = false;
     const pending: RenderPending = { type: 'render', id, timer: undefined, job, afterOpen };
     slot.current = pending;
     pending.timer = this.setTimer(() => {

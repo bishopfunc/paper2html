@@ -81,6 +81,9 @@ export class ReaderBridge {
     const bytes = new Uint8Array(KEY_BYTES);
     this.deps.fillRandom(bytes);
     const key = toHex(bytes);
+    // 前の鍵の document を受け取った reader が描いている間に押し直したとき、その reader の知らせで閉じると、
+    // 新しい鍵の reader が中身を求める相手がいなくなる。新しい鍵を作ったら、前の鍵の知らせでは閉じない（設計書 6 章）。
+    this.delivered = null;
     while (this.pending.size >= MAX_PENDING_KEYS) {
       const oldest = this.pending.keys().next();
       if (oldest.done === true) break;

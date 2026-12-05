@@ -10,7 +10,7 @@ import {
   MAX_CONCURRENT_RENDERS,
   MAX_EXTRACT_WORKERS,
   MAX_PDF_BYTES_FOR_HELPER,
-  PARALLEL_EXTRACT_MIN_PAGES,
+  PARALLEL_EXTRACT_THRESHOLD_PAGES,
 } from '../src/shared/limits.ts';
 import { mergeExtracted } from '../src/shared/merge-extracted.ts';
 import type { PdfjsResources } from '../src/shared/messages.ts';
@@ -712,9 +712,10 @@ describe('ページごとの抽出の Worker の数（ADR-0011）', () => {
     expect(extractWorkersForBytes(200 * 1024 * 1024)).toBe(1);
   });
 
-  it('しきい値より短い文書は Worker 0 だけにし、長い文書は 1 つあたり 8 ページ以上にする', () => {
-    expect(extractWorkersForPages(PARALLEL_EXTRACT_MIN_PAGES - 1, 3)).toBe(1);
-    expect(extractWorkersForPages(PARALLEL_EXTRACT_MIN_PAGES, 3)).toBeGreaterThan(1);
+  it('しきい値以下の文書は Worker 0 だけにし、それより長い文書は 1 つあたり 8 ページ以上にする', () => {
+    expect(extractWorkersForPages(PARALLEL_EXTRACT_THRESHOLD_PAGES - 1, 3)).toBe(1);
+    expect(extractWorkersForPages(PARALLEL_EXTRACT_THRESHOLD_PAGES, 3)).toBe(1);
+    expect(extractWorkersForPages(PARALLEL_EXTRACT_THRESHOLD_PAGES + 1, 3)).toBeGreaterThan(1);
     expect(extractWorkersForPages(16, 3)).toBe(2);
     expect(extractWorkersForPages(17, 3)).toBe(3);
     expect(extractWorkersForPages(57, 2)).toBe(2);
@@ -776,13 +777,13 @@ function replyPages(worker: FakeWorker, numPages: number) {
 
 describe('ExtractClient のページごとの抽出（ADR-0011）', () => {
   // しきい値の初期値を bench で決め直しても通るよう、ページの番号はしきい値からの差で書く。
-  const T = PARALLEL_EXTRACT_MIN_PAGES;
+  const T = PARALLEL_EXTRACT_THRESHOLD_PAGES;
   it('Worker 0 と描画の補助に load を送り、Worker 0 には loaded を待たずに先頭のページを頼む。抽出だけの Worker にはまだ送らない', () => {
     const { main, helper, extra, client } = parallelSetup();
     void client.extract(PDF, RESOURCES);
     expect(main.posted).toEqual([
       { type: 'load', pdf: expect.any(ArrayBuffer), resources: RESOURCES },
-      { type: 'extractPages', requestId: expect.any(Number), start: 0, end: PARALLEL_EXTRACT_MIN_PAGES },
+      { type: 'extractPages', requestId: expect.any(Number), start: 0, end: PARALLEL_EXTRACT_THRESHOLD_PAGES },
     ]);
     expect(helper.posted).toEqual([{ type: 'load', pdf: expect.any(ArrayBuffer), resources: RESOURCES }]);
     expect(extra.posted).toEqual([]);
@@ -803,6 +804,31 @@ describe('ExtractClient のページごとの抽出（ADR-0011）', () => {
       [1, 10],
       [10, 10],
     ]);
+  });
+
+  it('しきい値ちょうどの文書は、Worker 0 の最初のかたまりで全ページを抽出し、抽出だけの Worker を止める', async () => {
+    const { main, helper, extra, client } = parallelSetup();
+    const promise = client.extract(PDF, RESOURCES);
+    main.reply({ type: 'loaded', numPages: T });
+    expect(extra.terminated).toBe(true);
+    expect(extra.posted).toEqual([]);
+    helper.reply({ type: 'loaded', numPages: T });
+    expect(pagesRequests(helper)).toEqual([]);
+    const data = replyPages(main, T);
+    await expect(promise).resolves.toBe(data);
+  });
+
+  it('しきい値より 1 ページ長い文書は、残りの 1 ページをほかの Worker に頼む', async () => {
+    const { main, helper, extra, client } = parallelSetup();
+    const promise = client.extract(PDF, RESOURCES);
+    main.reply({ type: 'loaded', numPages: T + 1 });
+    helper.reply({ type: 'loaded', numPages: T + 1 });
+    expect(pagesRequests(helper).map((r) => [r.start, r.end])).toEqual([[T, T + 1]]);
+    expect(extra.terminated).toBe(true);
+    replyPages(helper, T + 1);
+    replyPages(main, T + 1);
+    const result = await promise;
+    expect(result.pages.length / 12).toBe(T + 1);
   });
 
   it('長い文書は、残りのページを 4 ページずつ手の空いた Worker に頼み、ページの順につなぐ。終えたら抽出だけの Worker を止める', async () => {
@@ -940,6 +966,78 @@ describe('ExtractClient のページごとの抽出（ADR-0011）', () => {
     main.reply({ type: 'regionRendered', requestId: lastRequestId(main), kind: 'figure', index: 0, blob: webp() });
     helper.reply({ type: 'regionRendered', requestId: lastRequestId(helper), kind: 'figure', index: 1, blob: webp() });
     await expect(Promise.all(renders)).resolves.toHaveLength(2);
+  });
+
+  // main.ts は、描画の補助を起動するとき（コアが 3 つ以上）は必ず extractWorkers を 2 以上にするので、
+  // 製品では補助は open ではなく load で開く。補助の失敗の規則を、この経路でも確かめる（設計書 6 章「描画の補助の Worker」）。
+  async function parallelExtracted(numPages: number) {
+    const s = parallelSetup();
+    const promise = s.client.extract(PDF, RESOURCES);
+    s.main.reply({ type: 'loaded', numPages });
+    s.helper.reply({ type: 'loaded', numPages });
+    if (numPages > T) {
+      s.extra.reply({ type: 'loaded', numPages });
+      replyPages(s.helper, numPages);
+      replyPages(s.extra, numPages);
+    }
+    replyPages(s.main, numPages);
+    await promise;
+    return s;
+  }
+
+  for (const numPages of [10, T + 8]) {
+    it(`load で開いた描画の補助が最初の描く要求の間に error を出したら、補助を外し、その図を Worker 0 で描き直す（${String(numPages)} ページ）`, async () => {
+      const { main, helper, workers, client } = await parallelExtracted(numPages);
+      const first = client.renderRegion(REGION);
+      const second = client.renderRegion({ ...REGION, index: 1 });
+      expect(renderRequests(helper).map((r) => r.index)).toEqual([1]);
+      helper.dispatchEvent(new Event('error'));
+      expect(helper.terminated).toBe(true);
+      // 補助は作り直さない。
+      expect(workers).toHaveLength(3);
+      main.reply({ type: 'regionRendered', requestId: lastRequestId(main), kind: 'figure', index: 0, blob: webp() });
+      await first;
+      expect(renderRequests(main).map((r) => r.index)).toEqual([0, 1]);
+      main.reply({ type: 'regionRendered', requestId: lastRequestId(main), kind: 'figure', index: 1, blob: webp() });
+      await expect(second).resolves.toBeInstanceOf(Blob);
+      expect(client.isUnavailable()).toBe(false);
+    });
+  }
+
+  it('load で開いた描画の補助への最初の描く要求は、loaded を受け取ってから送るので、10 秒の制限時間にする', async () => {
+    const { clock, client } = await parallelExtracted(10);
+    void client.renderRegion(REGION);
+    void client.renderRegion({ ...REGION, index: 1 });
+    expect(clock.delays()).toEqual([10_000, 10_000]);
+  });
+
+  it('load で開いた描画の補助の 2 件目からの error では、補助を作り直して open で開き直させ、その図だけ crashed で失敗する', async () => {
+    const { main, helper, workers, client } = await parallelExtracted(10);
+    const first = client.renderRegion(REGION);
+    const second = client.renderRegion({ ...REGION, index: 1 });
+    main.reply({ type: 'regionRendered', requestId: lastRequestId(main), kind: 'figure', index: 0, blob: webp() });
+    helper.reply({ type: 'regionRendered', requestId: lastRequestId(helper), kind: 'figure', index: 1, blob: webp() });
+    await Promise.all([first, second]);
+    void client.renderRegion({ ...REGION, index: 2 });
+    const fourth = client.renderRegion({ ...REGION, index: 3 });
+    expect(renderRequests(helper).map((r) => r.index)).toEqual([1, 3]);
+    helper.dispatchEvent(new Event('error'));
+    await expect(fourth).rejects.toMatchObject({ kind: 'crashed' });
+    expect(helper.terminated).toBe(true);
+    expect(workers[3]?.posted[0]).toEqual({ type: 'open', pdf: expect.any(ArrayBuffer), resources: RESOURCES });
+  });
+
+  it(`PDF が ${String(MAX_PDF_BYTES_FOR_HELPER)} バイトを超えたら、描画の補助を止めて load を送らず、Worker 0 だけで描く`, async () => {
+    const { main, helper, client } = parallelSetup();
+    const promise = client.extract(new Uint8Array(MAX_PDF_BYTES_FOR_HELPER + 1), RESOURCES);
+    expect(helper.terminated).toBe(true);
+    expect(helper.posted).toEqual([]);
+    main.reply({ type: 'loaded', numPages: 10 });
+    replyPages(main, 10);
+    await promise;
+    void client.renderRegion(REGION);
+    void client.renderRegion({ ...REGION, index: 1 });
+    expect(renderRequests(main).map((r) => r.index)).toEqual([0]);
   });
 
   it('extractWorkers を渡さなければ、これまでどおり Worker 0 に extract を送る', () => {

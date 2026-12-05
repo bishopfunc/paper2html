@@ -182,6 +182,19 @@ describe('ReaderBridge の documentShown（ADR-0010）', () => {
     expect(shownCount()).toBe(1);
   });
 
+  it('document を返した後に新しい鍵を作ると、前の鍵の知らせでは呼ばず、新しい鍵の知らせで呼ぶ', () => {
+    // 前の reader が描いている間に「Web ページとして開く」を押し直したとき、新しい reader が受け取る前に閉じないため。
+    const { bridge, shownCount } = setup();
+    const first = bridge.issue(DOC);
+    bridge.handle({ type: 'getDocument', key: first }, READER);
+    const second = bridge.issue(DOC);
+    bridge.handle({ type: 'documentShown', key: first }, READER);
+    expect(shownCount()).toBe(0);
+    expect(bridge.handle({ type: 'getDocument', key: second }, READER)).toEqual({ type: 'document', doc: DOC });
+    bridge.handle({ type: 'documentShown', key: second }, READER);
+    expect(shownCount()).toBe(1);
+  });
+
   it('listener は documentShown に sendResponse を呼ばない', () => {
     const { bridge, shownCount } = setup();
     const key = bridge.issue(DOC);

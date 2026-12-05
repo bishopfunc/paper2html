@@ -8,13 +8,9 @@ import '../../extension/src/viewer/viewer.css';
 import './reader.css';
 import { createCopyTex } from '../../extension/src/shared/dom/copy-tex.ts';
 import { setupTocToggle } from '../../extension/src/shared/dom/toc-toggle.ts';
-import {
-  parseReaderDocumentResponse,
-  parseReaderFragment,
-  type ReaderDocument,
-} from '../../extension/src/shared/reader-messages.ts';
+import { parseReaderFragment, type ReaderDocument } from '../../extension/src/shared/reader-messages.ts';
 import { attachImages, buildReaderView } from './render.ts';
-import { findSendMessage, notifyShown, readerErrorMessage, requestDocument, type ReaderError } from './request.ts';
+import { findSendMessage, readerErrorMessage, receiveAndShow, type ReaderError } from './request.ts';
 
 function byId<T extends HTMLElement>(id: string, type: new () => T): T {
   const el = document.getElementById(id);
@@ -72,42 +68,16 @@ async function start(): Promise<void> {
   const fragment = parseReaderFragment(location.hash);
   // 鍵を含む URL が、コピーや履歴から別の場所に渡らないよう、読んだらすぐにフラグメントを消す（設計書 6 章）。
   if (location.hash !== '') history.replaceState(null, '', location.pathname + location.search);
-  // ほかのページの枠（iframe）の中では、中身を求めない。meta の CSP では frame-ancestors を使えず枠に入れることは
-  // 止められないので、同じオリジン（https://bishopfunc.github.io の別のリポジトリのページ）の親が reader を枠に入れ、
-  // 受け取った中身を読むことを、ここで防ぐ（設計書 12 章「reader の公開」）。
-  if (window.top !== window) {
-    console.warn('reader: 枠の中では中身を求めない');
-    showError({ kind: 'unavailable' });
-    return;
-  }
-  if (fragment === null) {
-    showError({ kind: 'unavailable' });
-    return;
-  }
-  const send = findSendMessage(globalThis);
-  if (send === null) {
-    showError({ kind: 'no-extension' });
-    return;
-  }
-  const result = await requestDocument(send, fragment);
-  if (result.kind !== 'document') {
-    showError(result);
-    return;
-  }
-  const response = parseReaderDocumentResponse(result.data);
-  if (response?.type !== 'document') {
-    // 理由はコンソールにだけ出し、中身の文字列は出さない（設計書 13 章）。
-    console.warn(response === null ? 'reader: 応答が検査を通らなかった' : 'reader: 鍵が期限切れか使用済み');
-    showError({ kind: 'unavailable' });
-    return;
-  }
-  if (!showDocument(response.doc)) {
-    console.warn('reader: 本文の HTML が許可リストの検査を通らなかった');
-    showError({ kind: 'unavailable' });
-    return;
-  }
-  // 表示できたときだけ知らせる。落ちたときに viewer を残し、そこから開き直せるようにするため（ADR-0010）。
-  notifyShown(send, fragment);
+  await receiveAndShow({
+    fragment,
+    inFrame: window.top !== window,
+    send: findSendMessage(globalThis),
+    showDocument,
+    showError,
+    warn: (message) => {
+      console.warn(message);
+    },
+  });
 }
 
 void start();
