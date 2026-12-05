@@ -70,8 +70,8 @@ jobs:
       # arXiv への要求を実行のたびに出さないため。中身は run.ts が sha256 で確かめる。
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: .cache/bench-quality
-          key: bench-quality-pdf-${{ hashFiles('bench/quality/benchmarks/*.json') }}
+          path: ~/.cache/paper2html/papers
+          key: papers-pdf-${{ hashFiles('bench/quality/benchmarks/*.json') }}
       - run: npm run bench:quality -- --no-vlm
         env:
           CI: 'true'
@@ -134,9 +134,15 @@ jobs:
       - name: Playwright の Chromium を入れる（入っていれば何もしない）
         run: npx playwright install chromium
       # 速さは、見た目のベンチマーク（53 件の agy を同時に起こす）より先に、機械の空いているうちに測る。
-      - name: 変換の速さのベンチマークを流す
-        id: speed
-        run: npm run bench -- --out outputs/speed
+      # 論文ごとの総合（bench/speed/papers.json の論文）を outputs/speed/papers に、fixtures の個別ケースを outputs/speed/cases に分けて書く。
+      # papers.json のうち取得できない論文（ACM の出版版など）は、作者の Mac の ~/.cache/paper2html/papers/ に置いておく（bench/docs/speed.md）。
+      - name: 変換の速さのベンチマークを流す（論文ごとの総合）
+        run: npm run bench -- --papers --out outputs/speed/papers
+        env:
+          CI: 'true'
+      - name: 変換の速さのベンチマークを流す（個別ケース）
+        if: '!cancelled()'
+        run: npm run bench -- --out outputs/speed/cases
         env:
           CI: 'true'
       # 速さが目標を超えても（前の手順が失敗しても）、見た目のベンチマークと報告とコメントは流す。
@@ -145,7 +151,9 @@ jobs:
         if: '!cancelled()'
         run: |
           args=()
-          if [ -f outputs/speed/speed.json ]; then args=(--speed outputs/speed/speed.json); fi
+          for f in outputs/speed/papers/speed.json outputs/speed/cases/speed.json; do
+            if [ -f "$f" ]; then args+=(--speed "$f"); fi
+          done
           npm run bench:quality -- "${args[@]}"
         env:
           CI: 'true'
@@ -156,8 +164,8 @@ jobs:
           files=(outputs/*_attention/summary.md)
           if [ ${#files[@]} -gt 0 ]; then
             cat "${files[@]}" >> "$GITHUB_STEP_SUMMARY"
-          elif [ -f outputs/speed/speed.md ]; then
-            cat outputs/speed/speed.md >> "$GITHUB_STEP_SUMMARY"
+          elif [ -f outputs/speed/papers/speed.md ]; then
+            cat outputs/speed/papers/speed.md >> "$GITHUB_STEP_SUMMARY"
           else
             echo 'ベンチマークの要約がありません。ログを確かめてください。' >> "$GITHUB_STEP_SUMMARY"
           fi
@@ -203,10 +211,10 @@ jobs:
             if [ ${#files[@]} -gt 0 ]; then
               # summary.md の見出しを、コメントの見出しより 1 段下げる（速さの表は summary.md に入っている）。
               sed -e '1s/^## /### /' "${files[@]}"
-            elif [ -f outputs/speed/speed.md ]; then
+            elif [ -f outputs/speed/papers/speed.md ]; then
               echo '見た目のベンチマークの要約（summary.md）はない。'
               echo
-              cat outputs/speed/speed.md
+              cat outputs/speed/papers/speed.md
             else
               echo '要約（summary.md）はない。'
             fi

@@ -1,9 +1,8 @@
 // npm run bench:quality の入口（ADR-0016、RUBRIC.md）。PDF の取得と検査、出力先の作成、各段（prepare と capture を並列、score、judge、report）の起動と時間、run.json を受け持つ。
-// 使い方：npm run bench:quality -- [--benchmark attention] [--no-vlm] [--judge agy|claude] [--model <名前>] [--concurrency <数>] [--cases id1,id2] [--out outputs] [--speed <speed.json>]
+// 使い方：npm run bench:quality -- [--benchmark attention] [--no-vlm] [--judge agy|claude] [--model <名前>] [--concurrency <数>] [--cases id1,id2] [--out outputs] [--speed <speed.json> ...]
 
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { chromium } from '@playwright/test';
@@ -19,15 +18,13 @@ import {
   runDirName,
   type QualityOptions,
 } from './shared/options.ts';
-import { MAX_PDF_BYTES } from '../speed/options.ts';
+import { ensurePinnedPdf } from '../shared/pinned-pdf.ts';
 import { which } from '../../scripts/tools.ts';
 
 const repoRoot = join(import.meta.dirname, '..', '..');
 const qualityDir = import.meta.dirname;
 const USAGE =
-  '使い方：npm run bench:quality -- [--benchmark attention] [--no-vlm] [--judge agy|claude] [--model <名前>] [--concurrency <数>] [--cases id1,id2] [--out outputs] [--speed <speed.json>]';
-/** PDF の取得を待つ上限。 */
-const DOWNLOAD_TIMEOUT_MS = 120_000;
+  '使い方：npm run bench:quality -- [--benchmark attention] [--no-vlm] [--judge agy|claude] [--model <名前>] [--concurrency <数>] [--cases id1,id2] [--out outputs] [--speed <speed.json> ...]';
 
 /** 今の時刻を、手元のタイムゾーンの ISO 8601（2026-12-04T16:10:00+09:00）で返す。 */
 function localIso(date: Date): string {
@@ -38,62 +35,13 @@ function localIso(date: Date): string {
   return `${local}${sign}${pad(offset / 60)}:${pad(offset % 60)}`;
 }
 
-function sha256(data: Uint8Array): string {
-  return createHash('sha256').update(data).digest('hex');
-}
-
 /**
- * URL から PDF を取得する。上限を超えるものは読み切る前に止め、先頭が %PDF- で sha256 が合うものだけを返す。
- * URL はリポジトリのベンチマークの JSON のもので、parseBenchmark が https に限っている。
+ * 論文の PDF をキャッシュ（~/.cache/paper2html/papers/）に用意し（なければ取得し）、sha256 を確かめてパスと sha256 を返す。
+ * 取得と検査は、変換の速さのベンチマークと共通の bench/shared/pinned-pdf.ts が受け持つ。
  */
-async function download(benchmark: Benchmark): Promise<Uint8Array> {
-  const { url, sha256: expected } = benchmark.source;
-  console.log(`PDF を取得する：${url}`);
-  const res = await fetch(url, { redirect: 'follow', signal: AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS) });
-  if (!res.ok || res.body === null) throw new Error(`PDF を取得できません（HTTP ${String(res.status)}）: ${url}`);
-  const length = Number(res.headers.get('content-length') ?? '0');
-  if (length > MAX_PDF_BYTES) throw new Error(`PDF が上限の 100 MB を超えています: ${url}`);
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  for await (const chunk of res.body) {
-    total += chunk.byteLength;
-    if (total > MAX_PDF_BYTES) throw new Error(`PDF が上限の 100 MB を超えています: ${url}`);
-    chunks.push(chunk);
-  }
-  const data = Buffer.concat(chunks);
-  if (data.subarray(0, 5).toString('latin1') !== '%PDF-') throw new Error(`取得したものが PDF ではありません: ${url}`);
-  const actual = sha256(data);
-  if (actual !== expected) {
-    throw new Error(`取得した PDF の sha256 がベンチマークの値と違います（${actual}、期待は ${expected}）: ${url}`);
-  }
-  return data;
-}
-
-/** .cache/bench-quality/<fileName> に PDF を用意し（なければ取得し）、sha256 を確かめてパスと sha256 を返す。 */
 async function ensurePdf(benchmark: Benchmark): Promise<{ path: string; sha: string }> {
-  const dir = join(repoRoot, '.cache', 'bench-quality');
-  const path = join(dir, benchmark.source.fileName);
-  if (!existsSync(path)) {
-    const data = await download(benchmark);
-    mkdirSync(dir, { recursive: true });
-    // 途中で止まっても壊れたファイルを残さないよう、別の名前に書いてから置き換える。
-    const tmp = `${path}.${String(process.pid)}.tmp`;
-    try {
-      writeFileSync(tmp, data);
-      renameSync(tmp, path);
-    } finally {
-      rmSync(tmp, { force: true });
-    }
-  }
-  const data = readFileSync(path);
-  const sha = sha256(data);
-  if (sha !== benchmark.source.sha256) {
-    throw new Error(
-      `${path} の sha256 がベンチマークの値と違います（${sha}、期待は ${benchmark.source.sha256}）。消してから流し直してください。`,
-    );
-  }
-  if (data.subarray(0, 5).toString('latin1') !== '%PDF-') throw new Error(`${path} が PDF ではありません`);
-  return { path, sha };
+  const path = await ensurePinnedPdf(benchmark.source);
+  return { path, sha: benchmark.source.sha256 };
 }
 
 /** コマンドを起こし、終わるまでの時間を測る。失敗（起こせない、0 以外で終わる）なら ok を false にする。 */
@@ -271,7 +219,7 @@ async function main(options: QualityOptions): Promise<boolean> {
       '--benchmark',
       options.benchmarkPath,
       // 変換の速さの結果を、同じ report.html と summary.md に載せる。
-      ...(options.speed === null ? [] : ['--speed', options.speed]),
+      ...options.speed.flatMap((p) => ['--speed', p]),
     ]);
     timings.report = r.ms;
     ok = r.ok;

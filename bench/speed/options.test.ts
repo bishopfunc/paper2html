@@ -37,7 +37,7 @@ afterEach(() => {
 
 describe('parseArgs', () => {
   it('引数がなければ、手元の PDF なしで既定の回数にする', () => {
-    expect(parseArgs([], dir)).toEqual({ runs: DEFAULT_RUNS, pdfs: [], out: null });
+    expect(parseArgs([], dir)).toEqual({ runs: DEFAULT_RUNS, pdfs: [], out: null, papers: false });
   });
 
   it('相対パスは cwd から解決し、配るパスは渡した順の番号から作り、出力の名前はファイル名にする', () => {
@@ -48,7 +48,13 @@ describe('parseArgs', () => {
         { name: 'local-2.pdf', label: 'late.pdf', path: join(dir, 'late.pdf') },
       ],
       out: null,
+      papers: false,
     });
+  });
+
+  it('--papers は論文だけを測り、手元の PDF のパスとは一緒に渡せない', () => {
+    expect(parseArgs(['--papers'], dir).papers).toBe(true);
+    expect(() => parseArgs(['--papers', 'paper.pdf'], dir)).toThrow('--papers');
   });
 
   it('--out は cwd から解決し、値がなければ拒む', () => {
@@ -105,12 +111,12 @@ describe('parseArgs', () => {
 
 describe('readEnv', () => {
   it('環境変数がなければ、手元の PDF なしで既定の回数にする', () => {
-    expect(readEnv({})).toEqual({ runs: DEFAULT_RUNS, pdfs: [], out: null });
+    expect(readEnv({})).toEqual({ runs: DEFAULT_RUNS, pdfs: [], out: null, papers: false });
   });
 
   it('入口が入れた値を読み直す', () => {
     const pdfs = [{ name: 'local-1.pdf', label: 'paper.pdf', path: join(dir, 'paper.pdf') }];
-    expect(readEnv({ [ENV_RUNS]: '2', [ENV_PDFS]: JSON.stringify(pdfs), [ENV_OUT]: '/o' })).toEqual({ runs: 2, pdfs, out: '/o' });
+    expect(readEnv({ [ENV_RUNS]: '2', [ENV_PDFS]: JSON.stringify(pdfs), [ENV_OUT]: '/o' })).toEqual({ runs: 2, pdfs, out: '/o', papers: false });
   });
 
   it('結果のディレクトリが絶対パスでなければ拒む', () => {
@@ -192,13 +198,14 @@ describe('median', () => {
 });
 
 describe('結果のまとめ', () => {
-  const meta = { date: '2026-12-06T07:00:00+09:00', machine: 'Mac16,12、Apple M5', node: 'v22.20.0', runs: 5 };
+  const meta = { date: '2026-12-06T07:00:00+09:00', machine: 'Mac16,12、Apple M5', node: 'v22.20.0', runs: 5, kind: 'cases' as const };
   const result = (title: string, median: number) => ({
     title,
     chromium: 'Chrome/159',
     runs: 5,
     afterFetch: { median, min: median - 10, max: median + 10, first: median + 50 },
     readerDocument: null,
+    stages: { 'pdf2html:fetch': 50, 'pdf2html:extract': 200 } as Record<string, number>,
     ok: median <= 1000,
   });
 
@@ -216,6 +223,17 @@ describe('結果のまとめ', () => {
 
   it('表のセルの | は崩れないよう逃がす', () => {
     expect(buildSpeedMarkdown(meta, [result('a|b.pdf', 1)])).toContain('a\\|b.pdf');
+  });
+
+  it('論文ごとの表は、総合と段階ごとの中央値を並べ、配るパスの添え字を除く', () => {
+    const md = buildSpeedMarkdown({ ...meta, kind: 'papers' }, [result('Attention Is All You Need（local-2.pdf）', 412.34)]);
+    expect(md).toContain('### 変換の速さ（論文ごとの総合）');
+    expect(md).toContain('| 論文 | 総合 (ms) | 開いてから表示まで | 取得 | 抽出 | 図の描画 | reader に渡す文書まで | 目標 |');
+    expect(md).toContain('| Attention Is All You Need | **412.3** | — | 50.0 | 200.0 | — | — | 以内 |');
+  });
+
+  it('個別ケースの表は、fixtures の PDF ごとに見出しを分ける', () => {
+    expect(buildSpeedMarkdown(meta, [result('basic.pdf', 1)])).toContain('### 変換の速さ（個別ケース：fixtures/pdf/）');
   });
 
   it('結果のファイルの名前に、パスの区切りや空白を入れない', () => {

@@ -40,8 +40,8 @@ export interface QualityOptions {
   benchmarkPath: string;
   /** VLM で採点するか（--no-vlm で false）。 */
   vlm: boolean;
-  /** 報告に載せる変換の速さのベンチマークの結果（npm run bench -- --out の speed.json の絶対パス）。null なら載せない。 */
-  speed: string | null;
+  /** 報告に載せる変換の速さのベンチマークの結果（npm run bench -- --out の speed.json の絶対パス。いくつでも渡せる）。 */
+  speed: string[];
   /** VLM の採点に使う CLI。 */
   judge: Judge;
   model: string;
@@ -88,7 +88,7 @@ export function parseCaseList(text: string): string[] {
 export function parseArgs(args: readonly string[], cwd: string, repoRoot: string): QualityOptions {
   let benchmark = DEFAULT_BENCHMARK;
   let vlm = true;
-  let speed: string | null = null;
+  const speed: string[] = [];
   let judge: Judge = DEFAULT_JUDGE;
   let model: string | null = null;
   let concurrency: number | null = null;
@@ -103,7 +103,7 @@ export function parseArgs(args: readonly string[], cwd: string, repoRoot: string
     } else if (arg === '--no-vlm') {
       vlm = false;
     } else if (arg === '--speed') {
-      speed = resolve(cwd, value(args, i, arg));
+      speed.push(resolve(cwd, value(args, i, arg)));
       i += 1;
     } else if (arg === '--judge') {
       judge = parseJudge(value(args, i, arg));

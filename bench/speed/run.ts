@@ -1,6 +1,7 @@
 // npm run bench の入口（設計書 14 章「速さ」、2 章「速さの基準」）。
 // 機種と日付を出してから、Playwright で bench/speed/convert.bench.ts を流す。
-// 使い方：npm run bench -- [--runs <回数>] [--out <ディレクトリ>] [手元の PDF のパス ...]
+// 使い方：npm run bench -- [--runs <回数>] [--papers] [--out <ディレクトリ>] [手元の PDF のパス ...]
+// --papers を渡すと、fixtures/pdf/ の PDF ではなく、bench/speed/papers.json の論文（sha256 で固定）だけを測る。
 // --out を渡すと、PDF ごとの結果をまとめた speed.json と speed.md をそこに書く（見た目のベンチマークの報告と PR のコメントに載せるため）。
 // 手元の PDF（コミットしない第三者の論文など）は、fixtures/pdf/ の PDF に加えて測る。npm run build は npm run bench が先に流す。
 
@@ -9,7 +10,9 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync
 import { createRequire } from 'node:module';
 import { arch, cpus, platform, release, totalmem } from 'node:os';
 import { join } from 'node:path';
+import { checkPinnedPdf, ensurePinnedPdf } from '../shared/pinned-pdf.ts';
 import {
+  ENV_ONLY_LOCAL,
   ENV_OUT,
   ENV_PDFS,
   ENV_RUNS,
@@ -17,6 +20,7 @@ import {
   buildSpeedMarkdown,
   parseArgs,
   type BenchOptions,
+  type LocalPdf,
   type SpeedMeta,
   type SpeedResult,
 } from './options.ts';
@@ -48,8 +52,30 @@ try {
   options = parseArgs(process.argv.slice(2), process.env['INIT_CWD'] ?? process.cwd());
 } catch (e) {
   console.error(`bench: ${e instanceof Error ? e.message : String(e)}`);
-  console.error('使い方：npm run bench -- [--runs <回数>] [--out <ディレクトリ>] [手元の PDF のパス ...]');
+  console.error('使い方：npm run bench -- [--runs <回数>] [--papers] [--out <ディレクトリ>] [手元の PDF のパス ...]');
   process.exit(2);
+}
+
+/** bench/speed/papers.json の論文を用意し（取得できるものは取得し）、手元の PDF として渡す形にする。 */
+async function paperPdfs(): Promise<LocalPdf[]> {
+  const raw: unknown = JSON.parse(readFileSync(join(import.meta.dirname, 'papers.json'), 'utf8'));
+  const list = (raw as { papers?: unknown }).papers;
+  if (!Array.isArray(list) || list.length === 0 || list.length > 20) throw new Error('papers.json の papers の形が違います');
+  const pdfs: LocalPdf[] = [];
+  for (const [i, item] of (list as Record<string, unknown>[]).entries()) {
+    const title = item['title'];
+    if (typeof title !== 'string' || title === '' || title.length > 200) throw new Error(`papers.json の papers[${String(i)}].title の形が違います`);
+    const pinned = checkPinnedPdf({ fileName: item['fileName'], sha256: item['sha256'], url: item['url'] ?? null }, `papers[${String(i)}]`);
+    pdfs.push({ name: `local-${String(i + 1)}.pdf`, label: title, path: await ensurePinnedPdf(pinned) });
+  }
+  return pdfs;
+}
+
+try {
+  if (options.papers) options = { ...options, pdfs: await paperPdfs() };
+} catch (e) {
+  console.error(`bench: ${e instanceof Error ? e.message : String(e)}`);
+  process.exit(1);
 }
 
 const cpu = cpus();
@@ -84,6 +110,7 @@ const result = spawnSync(process.execPath, [cli, 'test', '-c', join('bench', 'sp
     [ENV_RUNS]: String(options.runs),
     [ENV_PDFS]: JSON.stringify(options.pdfs),
     [ENV_OUT]: options.out ?? '',
+    [ENV_ONLY_LOCAL]: options.papers ? '1' : '',
   },
 });
 
@@ -95,7 +122,7 @@ if (options.out !== null && resultsDir !== null) {
         .map((f) => JSON.parse(readFileSync(join(resultsDir, f), 'utf8')) as SpeedResult)
         .sort((a, b) => a.title.localeCompare(b.title))
     : [];
-  const meta: SpeedMeta = { date, machine, node: process.version, runs: options.runs };
+  const meta: SpeedMeta = { date, machine, node: process.version, runs: options.runs, kind: options.papers ? 'papers' : 'cases' };
   writeFileSync(join(options.out, 'speed.json'), `${JSON.stringify({ meta, results }, null, 2)}\n`);
   writeFileSync(join(options.out, 'speed.md'), buildSpeedMarkdown(meta, results));
   console.log(`speed.json と speed.md を書いた：${options.out}`);

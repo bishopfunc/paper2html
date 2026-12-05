@@ -27,7 +27,7 @@ describe('parseArgs', () => {
       benchmark: 'attention',
       benchmarkPath: join(benchmarksDir, 'attention.json'),
       vlm: true,
-      speed: null,
+      speed: [],
       judge: 'agy',
       model: JUDGE_DEFAULTS.agy.model,
       concurrency: JUDGE_DEFAULTS.agy.concurrency,
@@ -47,7 +47,7 @@ describe('parseArgs', () => {
       benchmark: 'my-paper',
       benchmarkPath: join(benchmarksDir, 'my-paper.json'),
       vlm: false,
-      speed: null,
+      speed: [],
       judge: 'agy',
       model: 'claude-opus-4.5',
       concurrency: 16,
@@ -64,7 +64,7 @@ describe('parseArgs', () => {
   });
 
   it('--speed は cwd から解決し、値がなければ拒む', () => {
-    expect(parseArgs(['--speed', 'outputs/speed/speed.json'], cwd, root).speed).toBe('/work/here/outputs/speed/speed.json');
+    expect(parseArgs(['--speed', 'a.json', '--speed', '/b.json'], cwd, root).speed).toEqual(['/work/here/a.json', '/b.json']);
     expect(() => parseArgs(['--speed'], cwd, root)).toThrow('--speed');
   });
 
