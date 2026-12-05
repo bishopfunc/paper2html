@@ -74,7 +74,9 @@ E2E の表示の崩れの検査は、どの PDF にも当てはまる条件（�
   流す条件の正本は、そのワークフローの `paths` と `if` である。
   - `quality-bench`：GitHub のランナー（ubuntu-latest）で `--no-vlm` で流し、報告を artifact の `quality-bench-report` に残す。
   - `quality-bench-vlm`：PR の作者の Mac のセルフホストのランナーで agy の VLM まで流し、報告を artifact の `quality-bench-report-vlm` に残す。
-    PR には、全体の点とカテゴリごとの点と、この artifact へのリンクをコメントする（同じ PR では同じコメントを書き換える）。
+    同じジョブで、見た目のベンチマークの前に変換の速さのベンチマーク（`npm run bench -- --out`）も流し、その表を同じ報告と PR のコメントに載せる。
+    時間は同じ機械どうしでないと比べられず、GitHub の共有のランナーは実行ごとに速さがぶれるためである。
+    PR には、全体の点とカテゴリごとの点と変換の速さの表と、この artifact へのリンクをコメントする（同じ PR では同じコメントを書き換える）。
     agy の login を GitHub のランナーに持ち出せないためである（ADR-0016）。
     フォークからの PR では動かず、作者の Mac が起きていてランナーが動いている間しか進まない。
     ランナーの用意は [bench/docs/quality.md](../../bench/docs/quality.md)「セルフホストのランナーを用意する」に書く。

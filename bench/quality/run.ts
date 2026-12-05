@@ -1,5 +1,5 @@
 // npm run bench:quality の入口（ADR-0016、RUBRIC.md）。PDF の取得と検査、出力先の作成、各段（prepare と capture を並列、score、judge、report）の起動と時間、run.json を受け持つ。
-// 使い方：npm run bench:quality -- [--benchmark attention] [--no-vlm] [--judge agy|claude] [--model <名前>] [--concurrency <数>] [--cases id1,id2] [--out outputs]
+// 使い方：npm run bench:quality -- [--benchmark attention] [--no-vlm] [--judge agy|claude] [--model <名前>] [--concurrency <数>] [--cases id1,id2] [--out outputs] [--speed <speed.json>]
 
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -25,7 +25,7 @@ import { which } from '../../scripts/tools.ts';
 const repoRoot = join(import.meta.dirname, '..', '..');
 const qualityDir = import.meta.dirname;
 const USAGE =
-  '使い方：npm run bench:quality -- [--benchmark attention] [--no-vlm] [--judge agy|claude] [--model <名前>] [--concurrency <数>] [--cases id1,id2] [--out outputs]';
+  '使い方：npm run bench:quality -- [--benchmark attention] [--no-vlm] [--judge agy|claude] [--model <名前>] [--concurrency <数>] [--cases id1,id2] [--out outputs] [--speed <speed.json>]';
 /** PDF の取得を待つ上限。 */
 const DOWNLOAD_TIMEOUT_MS = 120_000;
 
@@ -270,6 +270,8 @@ async function main(options: QualityOptions): Promise<boolean> {
       out,
       '--benchmark',
       options.benchmarkPath,
+      // 変換の速さの結果を、同じ report.html と summary.md に載せる。
+      ...(options.speed === null ? [] : ['--speed', options.speed]),
     ]);
     timings.report = r.ms;
     ok = r.ok;

@@ -6,10 +6,13 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   DEFAULT_RUNS,
+  ENV_OUT,
   ENV_PDFS,
   ENV_RUNS,
   MAX_PDF_BYTES,
   benchTitle,
+  buildSpeedMarkdown,
+  resultFileName,
   median,
   parseArgs,
   printable,
@@ -34,7 +37,7 @@ afterEach(() => {
 
 describe('parseArgs', () => {
   it('引数がなければ、手元の PDF なしで既定の回数にする', () => {
-    expect(parseArgs([], dir)).toEqual({ runs: DEFAULT_RUNS, pdfs: [] });
+    expect(parseArgs([], dir)).toEqual({ runs: DEFAULT_RUNS, pdfs: [], out: null });
   });
 
   it('相対パスは cwd から解決し、配るパスは渡した順の番号から作り、出力の名前はファイル名にする', () => {
@@ -44,7 +47,14 @@ describe('parseArgs', () => {
         { name: 'local-1.pdf', label: 'paper.pdf', path: join(dir, 'paper.pdf') },
         { name: 'local-2.pdf', label: 'late.pdf', path: join(dir, 'late.pdf') },
       ],
+      out: null,
     });
+  });
+
+  it('--out は cwd から解決し、値がなければ拒む', () => {
+    expect(parseArgs(['--out', 'res'], dir).out).toBe(join(dir, 'res'));
+    expect(() => parseArgs(['--out'], dir)).toThrow('--out');
+    expect(() => parseArgs(['--out', '--runs'], dir)).toThrow('--out');
   });
 
   it('--runs に 1〜50 の整数でない値を渡すと、使い方の誤りとして拒む', () => {
@@ -95,12 +105,16 @@ describe('parseArgs', () => {
 
 describe('readEnv', () => {
   it('環境変数がなければ、手元の PDF なしで既定の回数にする', () => {
-    expect(readEnv({})).toEqual({ runs: DEFAULT_RUNS, pdfs: [] });
+    expect(readEnv({})).toEqual({ runs: DEFAULT_RUNS, pdfs: [], out: null });
   });
 
   it('入口が入れた値を読み直す', () => {
     const pdfs = [{ name: 'local-1.pdf', label: 'paper.pdf', path: join(dir, 'paper.pdf') }];
-    expect(readEnv({ [ENV_RUNS]: '2', [ENV_PDFS]: JSON.stringify(pdfs) })).toEqual({ runs: 2, pdfs });
+    expect(readEnv({ [ENV_RUNS]: '2', [ENV_PDFS]: JSON.stringify(pdfs), [ENV_OUT]: '/o' })).toEqual({ runs: 2, pdfs, out: '/o' });
+  });
+
+  it('結果のディレクトリが絶対パスでなければ拒む', () => {
+    expect(() => readEnv({ [ENV_OUT]: 'rel' })).toThrow(ENV_OUT);
   });
 
   it('配るパスが local-<番号>.pdf の形でない値を拒む', () => {
@@ -174,5 +188,37 @@ describe('median', () => {
 
   it('値がなければ投げる', () => {
     expect(() => median([])).toThrow('値がない');
+  });
+});
+
+describe('結果のまとめ', () => {
+  const meta = { date: '2026-12-06T07:00:00+09:00', machine: 'Mac16,12、Apple M5', node: 'v22.20.0', runs: 5 };
+  const result = (title: string, median: number) => ({
+    title,
+    chromium: 'Chrome/159',
+    runs: 5,
+    afterFetch: { median, min: median - 10, max: median + 10, first: median + 50 },
+    readerDocument: null,
+    ok: median <= 1000,
+  });
+
+  it('PDF ごとの中央値と目標との比較を表にし、超えた件数を書く', () => {
+    const md = buildSpeedMarkdown(meta, [result('basic.pdf', 120.04), result('long.pdf', 1200)]);
+    expect(md).toContain('| basic.pdf | 120.0 | 110.0 | 130.0 | 170.0 | — | 以内 |');
+    expect(md).toContain('| long.pdf | 1200.0 |');
+    expect(md).toContain('**超過**');
+    expect(md).toContain('2 件のうち 1 件が目標を超えた。');
+  });
+
+  it('結果がなければ、bench が途中で止まったと書く', () => {
+    expect(buildSpeedMarkdown(meta, [])).toContain('結果がない');
+  });
+
+  it('表のセルの | は崩れないよう逃がす', () => {
+    expect(buildSpeedMarkdown(meta, [result('a|b.pdf', 1)])).toContain('a\\|b.pdf');
+  });
+
+  it('結果のファイルの名前に、パスの区切りや空白を入れない', () => {
+    expect(resultFileName('../x y（local-1.pdf）')).toBe('.._x_y_local-1.pdf_.json');
   });
 });

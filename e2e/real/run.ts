@@ -16,6 +16,7 @@ try {
   const args = process.argv.slice(2);
   // bench の parseArgs は --runs を受け付けるが、ここでは 1 回ずつしか開かないので、黙って無視せずに断る。
   if (args.includes('--runs')) throw new Error('--runs は npm run bench のオプションです');
+  if (args.includes('--out')) throw new Error('--out は npm run bench のオプションです');
   pdfs = parseArgs(args, process.env['INIT_CWD'] ?? process.cwd()).pdfs;
   if (pdfs.length === 0) throw new Error('確かめる PDF のパスを 1 つ以上渡してください');
 } catch (e) {
