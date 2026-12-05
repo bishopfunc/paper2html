@@ -76,13 +76,9 @@ for (const target of targets) {
     log(`${target.title}（${await chromiumVersion(cdp)}）`);
     await cdp.detach();
 
-    // viewer は変換を終えると reader のタブを自動で開く（ADR-0009）。同じタブで RUNS 回開き直すので、
-    // 開いた reader が次の回の変換と CPU を取り合い、viewer が裏のタブになって時間が変わらないよう、
-    // reader のタブは開かない。viewer のコードにテスト用の分岐を入れず（docs/dev/e2e.md「しくみ」）、ここで包む。
-    await page.addInitScript(() => {
-      if (location.protocol !== 'chrome-extension:') return;
-      Reflect.set(chrome.tabs, 'create', () => Promise.resolve({}));
-    });
+    // viewer は変換を終えると reader のタブを自動で開き（ADR-0009）、reader が表示し終えると viewer のタブを閉じる（ADR-0010）。
+    // e2e/fixtures.ts が拡張のページの reader 宛ての chrome.tabs.create を記録するだけにするので、reader は開かない。
+    // そのため、同じ viewer のタブで RUNS 回開き直せ、開いた reader が次の回の変換と CPU を取り合うこともない。
     const results: Run[] = [];
     for (let i = 0; i < RUNS; i += 1) {
       await page.goto(viewerUrl(target.name));

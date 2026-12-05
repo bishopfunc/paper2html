@@ -2,7 +2,7 @@
 // viewer（拡張のページ）と reader（https://bishopfunc.github.io の静的なページ）の両方が import する。
 // DOM と chrome の API に頼らない（抽出 Worker の型検査 tsconfig.worker.json でも読まれ、reader は拡張の外で動くため）。
 //
-// 渡し方（ADR-0008「渡し方」）：
+// 渡し方（ADR-0008「渡し方」、ADR-0010）：
 // 1. viewer は図と画像にする数式をすべて描き終えてから、鍵（128 ビットの乱数を小文字の 16 進 32 文字にしたもの）を作り、
 //    buildReaderUrl(拡張の ID, 鍵) の URL を新しいタブで開く。
 // 2. reader は parseReaderFragment(location.hash) で拡張の ID と鍵を取り出し、
@@ -14,6 +14,10 @@
 //    鍵を持たない viewer が先に応答すると、鍵を持つ viewer の応答が捨てられるため。
 //    そのため reader は、応答が undefined のとき、sendMessage が拒否されたとき（viewer が開いていない、
 //    応答がないまま閉じた）、parseReaderDocumentResponse が null を返したときも、unavailable と同じに扱う。
+// 4. reader は中身を検査して表示し終えたら、{ type: 'documentShown', key } を 1 回だけ送り、応答は待たない（ADR-0010）。
+//    viewer は、送り手が reader で、document を返した鍵で、返してから DOCUMENT_SHOWN_TTL_MS の内の最初の 1 回だけ、
+//    自分のタブを閉じる。応答は返さない。getDocument に応答した直後に閉じないのは、大きい応答が届き切る前に
+//    送り手を閉じたときの動きを Chrome の文書が保証しておらず、reader の検査で落ちたときにも viewer が消えるため。
 //
 // 数式の渡し方（決定）：KaTeX で描いた HTML ではなく TeX を渡し、reader が同梱の KaTeX で描き直す。
 // KaTeX の出力（span、svg、MathML と style 属性）を許可リストに入れると、検査する範囲が大きく広がるため。
@@ -46,6 +50,8 @@ export const READER_BASE_PATH = '/pdf2html_chrome_extension/reader/';
 export const READER_URL = READER_ORIGIN + READER_BASE_PATH;
 /** 鍵の期限（ミリ秒。ADR-0008 の初期値）。 */
 export const KEY_TTL_MS = 60_000;
+/** document を返してから documentShown を受け付ける期限（ミリ秒。ADR-0010 の初期値）。 */
+export const DOCUMENT_SHOWN_TTL_MS = 60_000;
 
 // --- 上限（設計書 6 章「上限」。1 MB は 1024 × 1024 バイトとする。limits.ts と同じ） ---
 // Chrome は拡張のメッセージを JSON にして渡し、1 通の上限は 64 MiB である（設計書 6 章「上限」の根拠の段落）。
@@ -75,6 +81,15 @@ export interface GetDocumentRequest {
   type: 'getDocument';
   key: string;
 }
+
+/** reader が表示し終えたことを viewer に知らせるメッセージ（ADR-0010）。viewer は応答しない。 */
+export interface DocumentShownMessage {
+  type: 'documentShown';
+  key: string;
+}
+
+/** reader から viewer へのメッセージ。 */
+export type ReaderToViewerMessage = GetDocumentRequest | DocumentShownMessage;
 
 /** 目次の項目（コアの出力と同じ形）。 */
 export type TocEntry = TocOutput;
@@ -149,6 +164,19 @@ export function parseGetDocumentRequest(data: unknown): GetDocumentRequest | nul
   if (own(data, 'type') !== 'getDocument') return null;
   const key = own(data, 'key');
   return isReaderKey(key) ? { type: 'getDocument', key } : null;
+}
+
+/** 表示し終えた知らせを確かめる。形が違えば null。 */
+export function parseDocumentShownMessage(data: unknown): DocumentShownMessage | null {
+  if (!isRecord(data) || !hasOnlyKeys(data, ['type', 'key'])) return null;
+  if (own(data, 'type') !== 'documentShown') return null;
+  const key = own(data, 'key');
+  return isReaderKey(key) ? { type: 'documentShown', key } : null;
+}
+
+/** reader からのメッセージ（getDocument か documentShown）を確かめる。どちらの形でもなければ null。 */
+export function parseReaderToViewerMessage(data: unknown): ReaderToViewerMessage | null {
+  return parseGetDocumentRequest(data) ?? parseDocumentShownMessage(data);
 }
 
 /** base64 を戻したときのバイト数。 */

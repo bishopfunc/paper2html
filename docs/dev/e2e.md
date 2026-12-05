@@ -172,18 +172,27 @@ npm run e2e:real -- ~/Downloads/3505246.pdf   # https://dl.acm.org/doi/pdf/10.11
 
 ## reader
 
-`e2e/reader.spec.ts` は、viewer で変換を終えたときに自動で開く GitHub Pages の reader（ADR-0008、ADR-0009）と、「Web ページとして開く」で開き直した reader を確かめる。
-E2E のどのテストでも、変換を終えると reader のタブが開く（ADR-0009「結果」）。
+`e2e/reader.spec.ts` は、viewer で変換を終えたときに自動で開く GitHub Pages の reader（ADR-0008、ADR-0009）と、「Web ページとして開く」で開き直した reader と、reader が表示し終えたら viewer のタブが閉じること（ADR-0010）を確かめる。
 
 - `npm run e2e` は、`npm run build` のあとに `npm run build:site` で `dist-site/` を作ってから Playwright を流す。
 - `e2e/fixtures.ts` は、`https://bishopfunc.github.io/pdf2html_chrome_extension/reader/` の下の要求に、`dist-site/reader/` のファイルを `route.fulfill` で返す。
   `dist-site/reader/` にないファイルへの要求と、ほかの外への要求は、これまでどおり遮断して記録する。
   ページの URL は本物と同じなので、manifest の `externally_connectable` と reader の CSP（パスに絞った `script-src`）が本物と同じ形で効く。
 - 2026-12-04 に Playwright 1.65.2 の Chromium で、`route.fulfill` で返した reader に `chrome.runtime.sendMessage` があり、viewer から中身を受け取れることを確かめた。
-- 開いた URL のフラグメントの鍵は、reader が読んだらすぐ消すので、テストは viewer の `chrome.tabs.create` を包んで、開こうとした URL と開く場所を記録する。
-  reader は変換を終えるとすぐ自動で開くので、viewer を開く前に `addInitScript` で包む。
-- 包んだ `chrome.tabs.create` はタブを開かず、記録した URL をテストの側で新しいタブに開く。
-  拡張が開いたタブは、`context.route` が付く前に読み込みを始めることがあり、そのときは reader の要求が `dist-site/` に応答されずに外に出る（2026-12-05、Playwright 1.65.2 で、全体の実行で 77 件中 2 件が落ちた）。
+- `e2e/fixtures.ts` は、すべてのテストで、拡張のページの `chrome.tabs.create` のうち url が reader の URL で始まるものを、タブを開かずに記録する（`context.addInitScript`）。
+  ほかの URL（元の PDF、拡張の詳細）は元の関数に渡す。
+  記録は `readerTabRequests` で読む。
+  こうする理由は次の 3 つ。
+  - reader が表示し終えると viewer のタブが閉じる（ADR-0010）ので、reader を開くと viewer の画面を確かめるテストが続けられなくなる。
+  - 開いた URL のフラグメントの鍵は reader が読んだらすぐ消すので、開いた後のタブからは鍵を読めない。
+  - 拡張が開いたタブは、`context.route` が付く前に読み込みを始めることがあり、そのときは reader の要求が `dist-site/` に応答されずに外に出る（2026-12-05、Playwright 1.65.2 で、全体の実行で 77 件中 2 件が落ちた）。
+- reader を確かめるテストは、記録した URL をテストの側で新しいタブに開く。
+  viewer の値（題名、図の幅、目次）と比べるときは、reader を開く前に viewer から読む。
+  bench も同じ記録のしくみで reader を開かないので、同じ viewer のタブで変換を繰り返せる。
+- `getDocument` だけを送る場合と、作っていない鍵の `documentShown` を送る場合は、reader のパスの下の `probe.html` を `page.route` で応答し、そのページから `chrome.runtime.sendMessage` で送る。
+  本物の reader は表示し終えると必ず `documentShown` を送るので、応答しただけでは閉じないことを本物の reader では確かめられないためである。
+  パスが reader の下なので、`externally_connectable` と viewer の送り手の検査は本物の reader と同じに通る。
+- 2026-12-05 に Playwright 1.65.2 の Chromium で、viewer が `chrome.tabs.getCurrent()` と `chrome.tabs.remove` で自分のタブを閉じられることを確かめた。
 - reader の表示の崩れも `expectReadableLayout` と `expectReadableText` で確かめる。
   本文の HTML はコアの出力なので本文の中のテスト用の ID は viewer と同じで、ページの要素のテスト用の ID の接頭辞（`reader-`）だけを引数で渡す。
 - 2026-12-04 に Playwright 1.65.2 の Chromium で、viewer のタブがない（受け手がいない）ときも、拡張の ID が違うときも、`chrome.runtime.lastError` は同じ「Could not establish connection. Receiving end does not exist.」だった。
@@ -216,6 +225,7 @@ E2E は viewer を直接開き、テスト用 PDF だけを使うので、次の
   fixtures の PDF からは上限の近くの大きさの中身を作れないため（設計書 14 章「E2E」）。
   上限の近くの中身を手でどう作るかは、まだ決めていない。
 - ほかの拡張（PLaMo 翻訳）が reader を訳せること（設計書 15 章 U17）。
+- 本物の Chrome で、reader が表示し終えたら viewer のタブが閉じること（`file:///*` の権限を許可して変換した後を含む）と、上限の近くの大きさの中身を渡した後でも閉じること（設計書 15 章 U18）。
 
 ## 新しい画面を足すとき
 

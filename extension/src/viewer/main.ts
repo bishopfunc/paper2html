@@ -1,7 +1,8 @@
 // viewer の入口。PDF を取得し、抽出 Worker で受け渡しの型にし、WASM で変換し、KaTeX で数式を描いて差し込み、
 // 図と画像にする表と数式を画面に近づいたときに描く（設計書 3 章、7 章「ワンクリック変換」「描き方」、9 章、13 章）。
 // 変換を終えたら、変換した論文を GitHub Pages の reader に自動で渡して開く。「Web ページとして開く」で開き直せる（ADR-0008、ADR-0009）。
-// 画面に依らない処理は、各モジュール（fetch-pdf、worker-client、document-view、regions、copy-tex、toc-toggle、
+// reader が表示し終えたと知らせたら、viewer のタブを自分で閉じる（ADR-0010）。
+// 画面に依らない処理は、各モジュール（fetch-pdf、worker-client、document-view、regions、shared/dom/copy-tex、toc-toggle、
 // export-reader、reader-bridge）に分け、単体テストで確かめる。
 
 import 'katex/dist/katex.min.css';
@@ -13,7 +14,7 @@ import init, { convert } from '../../pkg/pdf2html_wasm.js';
 import { parseConvertFailure, type ConvertOutput } from '../shared/convert.ts';
 import type { Extracted } from '../shared/layout.ts';
 import type { PdfjsResources } from '../shared/messages.ts';
-import { createCopyTex } from './copy-tex.ts';
+import { createCopyTex } from '../shared/dom/copy-tex.ts';
 import { buildArticle, buildToc } from './document-view.ts';
 import { errorMessage, type ViewerError } from './errors.ts';
 import { buildReaderDocument } from './export-reader.ts';
@@ -249,6 +250,23 @@ const READER_FAILED = 'Web ページとして開けませんでした。『Web �
 
 let readerBridge: ReaderBridge | null = null;
 
+/**
+ * reader が表示し終えたら、viewer のタブを閉じる（ADR-0010）。chrome.tabs.getCurrent と chrome.tabs.remove は
+ * tabs の権限なしで呼べる。window.close() は、閲覧文脈の履歴によって閉じられるかが変わるので使わない。
+ * 閉じられなくても viewer が残るだけで、論文は reader で読めるので、画面は変えずコンソールにだけ出す。
+ */
+function closeViewerTab(): void {
+  void (async () => {
+    try {
+      const current = await chrome.tabs.getCurrent();
+      if (current?.id === undefined) return;
+      await chrome.tabs.remove(current.id);
+    } catch (e) {
+      console.warn('pdf2html: viewer のタブを閉じられなかった', e instanceof Error ? e.name : typeof e);
+    }
+  })();
+}
+
 /** reader からの要求を受け付ける。初めて reader を開くときに 1 回だけ登録し、それまでは外からのメッセージを受けない。 */
 function getReaderBridge(): ReaderBridge {
   if (readerBridge !== null) return readerBridge;
@@ -261,6 +279,7 @@ function getReaderBridge(): ReaderBridge {
     clearTimeout: (h) => {
       globalThis.clearTimeout(h as ReturnType<typeof globalThis.setTimeout>);
     },
+    onShown: closeViewerTab,
   });
   chrome.runtime.onMessageExternal.addListener(bridge.listener());
   readerBridge = bridge;

@@ -1,7 +1,9 @@
-// 「TeX をコピー」が押されたら、数式の TeX をクリップボードに書き、結果をボタンの文言で短い間だけ知らせる
-// （設計書 7 章「KaTeX での描画とコピー」、9 章「表示の状態」の数式、docs/dev/ui.md「文言」）。
+// 別行数式の「TeX をコピー」のボタンを作り、押されたら数式の TeX をクリップボードに書き、結果をボタンの文言で短い間だけ知らせる
+// （設計書 7 章「KaTeX での描画とコピー」、9 章「表示の状態」の数式と「reader」、docs/dev/ui.md「文言」）。
+// viewer のタブは reader が表示し終えると閉じるので、reader にも同じボタンを置く。そのため shared/dom に置く（ADR-0010）。
 
-import { COPY_TEX_LABEL } from './render-math.ts';
+/** 「TeX をコピー」のボタンの文言（設計書 10 章「用語」）。 */
+export const COPY_TEX_LABEL = 'TeX をコピー';
 
 /** 結果を出しておく時間（ミリ秒）。 */
 export const COPY_FEEDBACK_MS = 1500;
@@ -49,4 +51,23 @@ export function createCopyTex(deps: CopyTexDeps): (tex: string, button: HTMLButt
     }
     show(button, COPIED_LABEL);
   };
+}
+
+/**
+ * 別行数式の後ろに置く「TeX をコピー」のボタンを作る。TeX はボタンの属性に入れず、クリックの処理の中だけで持つ。
+ * @param onCopy 押されたときに呼ぶ関数（createCopyTex で作ったもの）。
+ */
+export function createCopyTexButton(
+  doc: Document,
+  tex: string,
+  onCopy: (tex: string, button: HTMLButtonElement) => void,
+): HTMLButtonElement {
+  const button = doc.createElement('button');
+  button.type = 'button';
+  button.className = 'copy-tex';
+  button.textContent = COPY_TEX_LABEL;
+  button.addEventListener('click', () => {
+    onCopy(tex, button);
+  });
+  return button;
 }

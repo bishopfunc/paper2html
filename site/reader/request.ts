@@ -1,13 +1,14 @@
 // reader が viewer に中身を求め、結果を分け、画面の文言を決める（設計書 6 章「viewer と reader」、13 章の reader の行）。
+// 表示し終えたら viewer に知らせ、viewer のタブを閉じさせる（ADR-0010）。
 // chrome.runtime.sendMessage は呼び出し側から渡し、単体テストで偽物に差し替える。
 
-import type { GetDocumentRequest } from '../../extension/src/shared/reader-messages.ts';
+import type { ReaderToViewerMessage } from '../../extension/src/shared/reader-messages.ts';
 
 /** reader が応答を待つ時間（ミリ秒。設計書 6 章「上限」）。 */
 export const RESPONSE_TIMEOUT_MS = 10_000;
 
 /** chrome.runtime.sendMessage を Promise で包んだもの。chrome.runtime.lastError は拒否にする。 */
-export type SendMessage = (extId: string, message: GetDocumentRequest) => Promise<unknown>;
+export type SendMessage = (extId: string, message: ReaderToViewerMessage) => Promise<unknown>;
 
 /** reader のエラーの状態にする理由（設計書 13 章）。 */
 export type ReaderError = { kind: 'unavailable' } | { kind: 'no-extension' };
@@ -27,7 +28,7 @@ export function findSendMessage(globalObj: object): SendMessage | null {
   if (typeof runtime !== 'object' || runtime === null) return null;
   const send: unknown = Reflect.get(runtime, 'sendMessage');
   if (typeof send !== 'function') return null;
-  return (extId: string, message: GetDocumentRequest) =>
+  return (extId: string, message: ReaderToViewerMessage) =>
     new Promise((resolve, reject) => {
       Reflect.apply(send, runtime, [
         extId,
@@ -45,13 +46,29 @@ export function findSendMessage(globalObj: object): SendMessage | null {
     });
 }
 
-/** 利用者に見せる文言（設計書 13 章。画面では「viewer」の語を使わない）。 */
+/**
+ * 利用者に見せる文言（設計書 13 章。画面では「viewer」の語を使わない）。
+ * 表示できた後は変換したタブが閉じているので、「Web ページとして開く」ではなく、元の PDF のタブのアイコンを案内する（ADR-0010）。
+ */
 export function readerErrorMessage(e: ReaderError): string {
   switch (e.kind) {
     case 'unavailable':
-      return '論文を受け取れませんでした。変換したタブで『Web ページとして開く』をもう一度押してください。';
+      return '論文を受け取れませんでした。PDF のタブで pdf2html のアイコンをもう一度押してください。';
     case 'no-extension':
-      return 'pdf2html の拡張に接続できませんでした。pdf2html を入れた Chrome で、変換したタブの『Web ページとして開く』を押してください。';
+      return 'pdf2html の拡張に接続できませんでした。pdf2html を入れた Chrome で PDF を開き、pdf2html のアイコンを押してください。';
+  }
+}
+
+/**
+ * 表示し終えたことを viewer に 1 回だけ知らせる（設計書 6 章「viewer と reader」の 7、ADR-0010）。
+ * viewer は応答しないので、応答は待たない。viewer がもうない、応答がないまま閉じたなどの拒否と同期の例外は捨てる。
+ * findSendMessage の包みはコールバックで chrome.runtime.lastError を読むので、「Unchecked runtime.lastError」も出ない。
+ */
+export function notifyShown(send: SendMessage, target: { ext: string; key: string }): void {
+  try {
+    send(target.ext, { type: 'documentShown', key: target.key }).catch(() => undefined);
+  } catch {
+    // 知らせが届かなくても viewer が残るだけで、表示は続けられる。
   }
 }
 

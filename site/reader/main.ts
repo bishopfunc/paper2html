@@ -1,10 +1,12 @@
 // reader の入口（ADR-0008、設計書 6 章「viewer と reader」、9 章「reader」、13 章の reader の行）。
 // URL のフラグメントの拡張の ID と鍵で viewer に中身を求め、確かめてから表示する。中身はどのサーバーにも送らない。
+// 表示し終えたら viewer に知らせ、viewer のタブを閉じさせる（ADR-0010）。
 
 import 'katex/dist/katex.min.css';
 import '../../extension/src/viewer/tokens.css';
 import '../../extension/src/viewer/viewer.css';
 import './reader.css';
+import { createCopyTex } from '../../extension/src/shared/dom/copy-tex.ts';
 import { setupTocToggle } from '../../extension/src/shared/dom/toc-toggle.ts';
 import {
   parseReaderDocumentResponse,
@@ -12,7 +14,7 @@ import {
   type ReaderDocument,
 } from '../../extension/src/shared/reader-messages.ts';
 import { attachImages, buildReaderView } from './render.ts';
-import { findSendMessage, readerErrorMessage, requestDocument, type ReaderError } from './request.ts';
+import { findSendMessage, notifyShown, readerErrorMessage, requestDocument, type ReaderError } from './request.ts';
 
 function byId<T extends HTMLElement>(id: string, type: new () => T): T {
   const el = document.getElementById(id);
@@ -41,7 +43,11 @@ function showError(e: ReaderError): void {
 }
 
 function showDocument(readerDoc: ReaderDocument): boolean {
-  const view = buildReaderView(readerDoc, document);
+  // クリップボードに書くのは「TeX をコピー」を押したとき（利用者の操作の中）だけ（ADR-0010）。
+  const copyTex = createCopyTex({ writeText: (text) => navigator.clipboard.writeText(text) });
+  const view = buildReaderView(readerDoc, document, (tex, button) => {
+    void copyTex(tex, button);
+  });
   if (view === null) return false;
   document.documentElement.lang = readerDoc.lang;
   document.title = readerDoc.title === '' ? 'pdf2html' : readerDoc.title;
@@ -98,7 +104,10 @@ async function start(): Promise<void> {
   if (!showDocument(response.doc)) {
     console.warn('reader: 本文の HTML が許可リストの検査を通らなかった');
     showError({ kind: 'unavailable' });
+    return;
   }
+  // 表示できたときだけ知らせる。落ちたときに viewer を残し、そこから開き直せるようにするため（ADR-0010）。
+  notifyShown(send, fragment);
 }
 
 void start();

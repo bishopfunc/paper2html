@@ -20,6 +20,7 @@ import {
 import {
   RESPONSE_TIMEOUT_MS,
   findSendMessage,
+  notifyShown,
   readerErrorMessage,
   requestDocument,
   type SendMessage,
@@ -104,7 +105,7 @@ describe('renderReaderMath', () => {
       document,
     );
     if (fragment === null) throw new Error('検査を通らない html');
-    renderReaderMath(fragment);
+    renderReaderMath(fragment, () => undefined);
     const [inline, failed, display] = fragment.querySelectorAll<HTMLElement>('[data-math]');
     expect(inline?.querySelector('.katex')).not.toBeNull();
     expect(inline?.querySelector('.katex-display')).toBeNull();
@@ -112,6 +113,29 @@ describe('renderReaderMath', () => {
     expect(display?.querySelector('.katex-display')).not.toBeNull();
     expect(inline?.getAttribute('translate')).toBe('no');
     expect(inline?.classList.contains('notranslate')).toBe(true);
+  });
+
+  it('描けた別行数式の後ろにだけ「TeX をコピー」を置き、押すとその数式の TeX を渡す（ADR-0010）', () => {
+    const fragment = checkReaderHtml(
+      '<p><span class="math-inline" data-math="0" data-tex="x^2"></span></p>' +
+        '<div class="math-display" data-math="1" data-tex="\\sum_i i"></div>' +
+        '<div class="math-display" data-math="2" data-tex="\\frac{"></div>',
+      [],
+      document,
+    );
+    if (fragment === null) throw new Error('検査を通らない html');
+    const onCopy = vi.fn<(tex: string, button: HTMLButtonElement) => void>();
+    renderReaderMath(fragment, onCopy);
+    const buttons = [...fragment.querySelectorAll<HTMLButtonElement>('button')];
+    expect(buttons.map((b) => b.textContent)).toEqual(['TeX をコピー']);
+    const button = buttons[0];
+    if (button === undefined) throw new Error('ボタンがない');
+    expect(button.previousElementSibling?.getAttribute('data-math')).toBe('1');
+    expect(button.type).toBe('button');
+    // TeX はボタンの属性に入れない。
+    expect([...button.attributes].map((a) => a.name).sort()).toEqual(['class', 'type']);
+    button.click();
+    expect(onCopy).toHaveBeenCalledWith('\\sum_i i', button);
   });
 
   it('KaTeX の設定は viewer と同じ', () => {
@@ -194,13 +218,13 @@ describe('buildReaderView', () => {
   };
 
   it('検査を通った本文に数式を描き、目次を作る', () => {
-    const view = buildReaderView(base, document);
+    const view = buildReaderView(base, document, () => undefined);
     expect(view?.article.querySelector('.katex')).not.toBeNull();
     expect(view?.toc?.childElementCount).toBe(1);
   });
 
   it('本文が検査を通らなければ null', () => {
-    expect(buildReaderView({ ...base, html: '<p onclick="x">a</p>' }, document)).toBeNull();
+    expect(buildReaderView({ ...base, html: '<p onclick="x">a</p>' }, document, () => undefined)).toBeNull();
   });
 });
 
@@ -245,10 +269,46 @@ describe('requestDocument', () => {
     }
   });
 
+  it('受け取れないときと拡張に接続できないときは、PDF のタブのアイコンを押し直すよう案内する（設計書 13 章、ADR-0010）', () => {
+    expect(readerErrorMessage({ kind: 'unavailable' })).toBe(
+      '論文を受け取れませんでした。PDF のタブで pdf2html のアイコンをもう一度押してください。',
+    );
+    expect(readerErrorMessage({ kind: 'no-extension' })).toBe(
+      'pdf2html の拡張に接続できませんでした。pdf2html を入れた Chrome で PDF を開き、pdf2html のアイコンを押してください。',
+    );
+  });
+
   it('画面の文言に「viewer」の語を使わない（設計書 9 章「reader」）', () => {
     for (const kind of ['unavailable', 'no-extension'] as const) {
       expect(readerErrorMessage({ kind })).not.toMatch(/viewer/i);
     }
+  });
+});
+
+describe('notifyShown（ADR-0010）', () => {
+  const target = { ext: 'a'.repeat(32), key: '0'.repeat(32) };
+
+  it('拡張の ID に documentShown と鍵を 1 回だけ送る', () => {
+    const send = vi.fn<SendMessage>().mockResolvedValue(undefined);
+    notifyShown(send, target);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send).toHaveBeenCalledWith(target.ext, { type: 'documentShown', key: target.key });
+  });
+
+  it('拒否されても、同期の例外が出ても、投げずに終わる', async () => {
+    const rejected = vi.fn<SendMessage>().mockRejectedValue(new Error('The message port closed before a response was received.'));
+    expect(() => {
+      notifyShown(rejected, target);
+    }).not.toThrow();
+    const throwing: SendMessage = () => {
+      throw new TypeError('Invalid extension id');
+    };
+    expect(() => {
+      notifyShown(throwing, target);
+    }).not.toThrow();
+    // 拒否が処理されない拒否として残らないことを、マイクロタスクを流してから確かめる。
+    await Promise.resolve();
+    expect(rejected).toHaveBeenCalledTimes(1);
   });
 });
 

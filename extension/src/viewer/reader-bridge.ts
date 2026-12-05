@@ -1,11 +1,13 @@
 // 「Web ページとして開く」で作る使い捨ての鍵を持ち、GitHub Pages の reader からの要求に 1 回だけ中身を返す（ADR-0008「渡し方」）。
+// 中身を返した reader から表示し終えた知らせを受けたら、注入した onShown で viewer のタブを閉じさせる（ADR-0010）。
 // chrome の API は呼び出し側から渡し、鍵の発行、期限、送り手の確かめ方を単体テストで確かめる。
 
 import {
+  DOCUMENT_SHOWN_TTL_MS,
   KEY_TTL_MS,
   READER_BASE_PATH,
   READER_ORIGIN,
-  parseGetDocumentRequest,
+  parseReaderToViewerMessage,
   type GetDocumentResponse,
   type ReaderDocument,
 } from '../shared/reader-messages.ts';
@@ -29,6 +31,8 @@ export interface ReaderBridgeDeps {
   now: () => number;
   setTimeout: (fn: () => void, ms: number) => unknown;
   clearTimeout: (handle: unknown) => void;
+  /** document を返した reader が表示し終えたと知らせたときに呼ぶ（本物は viewer のタブを閉じる。ADR-0010）。 */
+  onShown: () => void;
 }
 
 interface Pending {
@@ -62,6 +66,11 @@ export class ReaderBridge {
   private readonly deps: ReaderBridgeDeps;
   private readonly pending = new Map<string, Pending>();
   private readonly spent: string[] = [];
+  /**
+   * document を返した鍵と、返した時刻。documentShown を 1 回だけ受け付けるために覚える。
+   * 鍵は同時に 1 つだけ持つので、覚えるのも直近の 1 つだけにする。
+   */
+  private delivered: { key: string; at: number } | null = null;
 
   constructor(deps: ReaderBridgeDeps) {
     this.deps = deps;
@@ -93,17 +102,37 @@ export class ReaderBridge {
    * reader からのメッセージに答える。答えるべきでなければ null（応答しない）。
    * 送り手が reader でないか、形が違うか、知らない鍵なら応答しない。
    * viewer のタブが複数あるとき、鍵を持たない viewer が先に応答すると、鍵を持つ viewer の応答が捨てられるため。
+   * documentShown には応答せず、受け付けたときだけ onShown を呼ぶ（ADR-0010）。
    */
   handle(message: unknown, sender: ReaderSender): GetDocumentResponse | null {
     if (!isReaderSender(sender)) return null;
-    const request = parseGetDocumentRequest(message);
+    const request = parseReaderToViewerMessage(message);
     if (request === null) return null;
+    if (request.type === 'documentShown') {
+      this.acceptShown(request.key);
+      return null;
+    }
     const entry = this.pending.get(request.key);
     if (entry === undefined) return this.spent.includes(request.key) ? { type: 'unavailable' } : null;
     // タイマーが遅れても、期限を過ぎた鍵では渡さない。
-    const expired = this.deps.now() > entry.expiresAt;
+    const now = this.deps.now();
+    const expired = now > entry.expiresAt;
     this.expire(request.key);
-    return expired ? { type: 'unavailable' } : { type: 'document', doc: entry.doc };
+    if (expired) return { type: 'unavailable' };
+    this.delivered = { key: request.key, at: now };
+    return { type: 'document', doc: entry.doc };
+  }
+
+  /**
+   * document を返した鍵の知らせで、返してから期限の内の最初の 1 回だけ onShown を呼ぶ。
+   * ほかの鍵（作っていない鍵、返していない鍵、ほかの viewer のタブの鍵）では閉じない。
+   */
+  private acceptShown(key: string): void {
+    const delivered = this.delivered;
+    if (delivered?.key !== key) return;
+    this.delivered = null;
+    if (this.deps.now() - delivered.at > DOCUMENT_SHOWN_TTL_MS) return;
+    this.deps.onShown();
   }
 
   /** chrome.runtime.onMessageExternal に渡す関数。応答は同期で返すので false を返す。 */

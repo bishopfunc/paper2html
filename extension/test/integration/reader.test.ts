@@ -66,7 +66,7 @@ describe('変換の結果 → buildReaderDocument → reader の検査', () => {
       // chrome のメッセージは JSON にして渡すので、同じ形にしてから確かめる。
       const response = parseReaderDocumentResponse(JSON.parse(JSON.stringify({ type: 'document', doc: result.doc })));
       if (response?.type !== 'document') throw new Error('応答が検査を通らない');
-      const view = buildReaderView(response.doc, document);
+      const view = buildReaderView(response.doc, document, () => undefined);
       if (view === null) throw new Error('本文が reader の許可リストを通らない');
       const box = document.createElement('div');
       box.append(view.article);
