@@ -20,6 +20,7 @@ const CMEX: usize = 3;
 const MSBM: usize = 4;
 const TIMES_ITALIC: usize = 5;
 const CMBX: usize = 6;
+const SYMBOL: usize = 7;
 
 /// 1 ページの入力を組み立てる。
 struct B {
@@ -49,6 +50,7 @@ impl B {
                     font("MSBM10", 0, MathClass::Blackboard),
                     font("NimbusRomNo9L-ReguItal", FONT_ITALIC, MathClass::None),
                     font("CMBX10", FONT_BOLD, MathClass::None),
+                    font("StandardSymL", 0, MathClass::Symbol),
                 ],
                 ..Input::default()
             },
@@ -163,6 +165,16 @@ fn 環境は_aligned_だけを入れ子で対にして許す() {
     assert!(!check_tex(b"\\begin{pmatrix} a \\end{pmatrix}"));
     assert!(!check_tex(b"\\begin{aligned} a"));
     assert!(!check_tex(b"\\end{aligned}"));
+}
+
+#[test]
+fn 環境は_cases_も許し_開いた環境と同じ名前で閉じる() {
+    assert!(check_tex(
+        b"f = \\begin{cases} 1 & x > 0 \\\\ 0 & x \\leq 0 \\end{cases}"
+    ));
+    assert!(!check_tex(b"\\begin{cases} a \\end{aligned}"));
+    assert!(!check_tex(b"\\begin{aligned} a \\end{cases}"));
+    assert!(!check_tex(b"\\begin{case} a \\end{case}"));
 }
 
 #[test]
@@ -470,6 +482,23 @@ fn 背の高い区切りの内側に複数の行があれば行列として失�
 }
 
 #[test]
+fn 対のない_cmex_の左の波括弧の右の_2_行を_cases_にし列の間に揃えを入れる() {
+    let mut b = B::new();
+    // f = の右に、cmex10 の 0x28（最も大きい `{` の左）と、2 行 2 列の中身を置く。
+    b.g("f", CMMI, 800, 1075, 100);
+    b.g("=", CMR, 880, 1075, 100);
+    b.g("(", CMEX, 1000, 960, 100);
+    b.g("a", CMMI, 1080, 1000, 100);
+    b.g("b", CMMI, 1300, 1000, 100);
+    b.g("c", CMMI, 1080, 1150, 100);
+    b.g("d", CMMI, 1300, 1150, 100);
+    assert_eq!(
+        b.assemble(true).as_deref(),
+        Ok("f = \\begin{cases} a & b \\\\ c & d \\end{cases}")
+    );
+}
+
+#[test]
 fn 縦に積んだ_cmex_の部品は失敗にする() {
     let mut b = B::new();
     b.g("0", CMEX, 1000, 900, 100);
@@ -491,6 +520,71 @@ fn 別行数式の複数の行を_aligned_にし_最初の関係の記号の前�
         b.assemble(true).as_deref(),
         Ok("\\begin{aligned} x & = 1 \\\\ {}[ & = 2 \\end{aligned}")
     );
+}
+
+#[test]
+fn 関係の記号の真上に中央をそろえた小さい字形を_overset_にする() {
+    let mut b = B::new();
+    b.g("a", CMMI, 900, 1000, 100);
+    b.g("=", CMR, 1080, 1000, 100);
+    // d と e と f（7 pt）の続きの横の中央が、`=` の横の中央と 0.7 pt ずれる。
+    b.g("d", CMR, 1075, 960, 70);
+    b.g("e", CMR, 1095, 960, 70);
+    b.g("f", CMR, 1115, 960, 70);
+    b.g("b", CMMI, 1250, 1000, 100);
+    assert_eq!(
+        b.assemble(true).as_deref(),
+        Ok("a \\overset{\\text{def}}{=} b")
+    );
+}
+
+#[test]
+fn 関係の記号の右上に寄った小さい字形は_overset_にせず上付きにする() {
+    let mut b = B::new();
+    b.g("a", CMMI, 900, 1000, 100);
+    b.g("=", CMR, 1080, 1000, 100);
+    b.g("2", CMR, 1135, 960, 70);
+    assert_eq!(b.assemble(true).as_deref(), Ok("a=^{2}"));
+}
+
+#[test]
+fn 本文の_0_65_倍以下の基準では同じ大きさのずれた字形も添字にする() {
+    let mut b = B::new();
+    // 6 pt の x の右上に、同じ 6 pt の 2 を 1.5 pt 上げて置く。後ろの y は基準と同じベースライン。
+    b.g("x", CMMI, 1000, 1000, 60);
+    b.g("2", CMR, 1032, 985, 60);
+    b.g("y", CMMI, 1070, 1000, 60);
+    assert_eq!(b.assemble(false).as_deref(), Ok("x^{2}y"));
+}
+
+#[test]
+fn 本文の_0_65_倍より大きい基準では同じ大きさの字形を添字にしない() {
+    let mut b = B::new();
+    b.g("x", CMMI, 1000, 1000, 70);
+    b.g("2", CMR, 1037, 985, 70);
+    assert_eq!(b.assemble(false).as_deref(), Ok("x2"));
+}
+
+#[test]
+fn 記号のフォントの大きな演算子は基準のベースラインに使わず真下の添字を付ける() {
+    let mut b = B::new();
+    // mathptm の別行数式の ∑：StandardSymL の字形を本文の 1.44 倍にしたもの。ベースラインは本文より 1.4 pt 下。
+    b.g("∑", SYMBOL, 1000, 1014, 144);
+    b.g("i", TIMES_ITALIC, 1020, 1100, 70);
+    b.g("x", CMMI, 1100, 1000, 100);
+    b.g("i", CMMI, 1150, 1015, 70);
+    assert_eq!(b.assemble(true).as_deref(), Ok("\\sum_{i}x_{i}"));
+}
+
+#[test]
+fn argmin_の真下の字形を添字にする() {
+    let mut b = B::new();
+    for (k, c) in "argmin".chars().enumerate() {
+        b.g(&c.to_string(), CMR, 1000 + k as i32 * 50, 1000, 100);
+    }
+    b.g("u", CMMI, 1135, 1100, 70);
+    b.g("F", CMMI, 1320, 1000, 100);
+    assert_eq!(b.assemble(true).as_deref(), Ok("\\argmin_{u}F"));
 }
 
 #[test]
@@ -907,7 +1001,7 @@ fn 左に寄った数式の行は別行数式にしない() {
 
 /// 子が自分より前の箱だけを指す、無作為な箱の木。
 fn arbitrary_tree() -> impl Strategy<Value = Tree> {
-    let node = (0u8..12, any::<u8>(), any::<u16>(), ".{0,6}", any::<u64>());
+    let node = (0u8..14, any::<u8>(), any::<u16>(), ".{0,6}", any::<u64>());
     prop::collection::vec(node, 1..40).prop_map(|specs| {
         let mut nodes: Vec<Node> = Vec::new();
         for (k, (kind, byte, cmd, text, pick)) in specs.into_iter().enumerate() {
@@ -934,6 +1028,8 @@ fn arbitrary_tree() -> impl Strategy<Value = Tree> {
                     8 => Node::LeftRight(tex::Delim::Brace, child(1), tex::Delim::Angle),
                     9 => Node::Escaped(byte),
                     10 => Node::Aligned(vec![child(1), child(2)]),
+                    11 => Node::Cases(vec![child(1), child(2)]),
+                    12 => Node::Overset(child(1), child(2)),
                     _ => Node::AlignMark,
                 }
             };

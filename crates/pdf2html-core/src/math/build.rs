@@ -159,11 +159,11 @@ fn tree_depth(tree: &Tree) -> usize {
         };
         max = max.max(here);
         match node {
-            Node::Row(children) | Node::Aligned(children) => {
+            Node::Row(children) | Node::Aligned(children) | Node::Cases(children) => {
                 stack.extend(children.iter().map(|&c| (c, here)));
             }
             Node::Group(_, c) | Node::LeftRight(_, c, _) => stack.push((*c, here)),
-            Node::Frac(a, c) | Node::Root(a, c) => {
+            Node::Frac(a, c) | Node::Root(a, c) | Node::Overset(a, c) => {
                 stack.push((*a, here));
                 stack.push((*c, here));
             }
@@ -328,6 +328,9 @@ impl<'a> Builder<'a> {
             return Ok(());
         }
         if job.top && self.display {
+            if self.take_cases(&items, job.target, job.depth)? {
+                return Ok(());
+            }
             let rows = self.split_rows(&items);
             if rows.len() > 1 {
                 // 背の高い区切りと、ベースラインの違う 2 本以上の行があれば、行列か cases とみなす（「TeX の組み立て」の 2）。
@@ -354,6 +357,89 @@ impl<'a> Builder<'a> {
             }
         }
         self.process_row(items, job.target, job.depth, job.align)
+    }
+
+    /// 2 の但し書き（cases）：対になる右の区切りのない CMEX の左の `\{` の右の要素が、ベースラインの違う 2 本以上の行に
+    /// 分かれるなら、`\begin{cases}` にする。各行は、本文のフォントサイズの 0.8 倍以上の横の隙間で 2 つの列に分ける。
+    /// `\{` より左の要素は、cases の前に置く。cases にしたら真を返す。
+    fn take_cases(
+        &mut self,
+        items: &[Item],
+        target: usize,
+        depth: usize,
+    ) -> Result<bool, MathError> {
+        let brace = items.iter().position(|it| {
+            matches!(self.sym(it), Some(Sym::Delim(Delim::Brace, true, _)))
+                && self
+                    .glyph_of(it)
+                    .is_some_and(|g| g.kind == FontKind::LargeSymbol)
+        });
+        let Some(bi) = brace else { return Ok(false) };
+        let Some(open) = items.get(bi).copied() else {
+            return Ok(false);
+        };
+        let closed = items.iter().any(|it| {
+            matches!(self.sym(it), Some(Sym::Delim(_, false, _))) && it.rect.x > open.rect.x
+        });
+        if closed {
+            return Ok(false);
+        }
+        let mut head: Vec<Item> = Vec::new();
+        let mut inside: Vec<Item> = Vec::new();
+        for (j, it) in items.iter().enumerate() {
+            if j == bi {
+                continue;
+            }
+            if it.center_x() > open.rect.right() {
+                inside.push(*it);
+            } else {
+                head.push(*it);
+            }
+        }
+        // 区切りの中の区切りは、行ごとの対を確かめていないので扱わない（失敗にする）。
+        if inside
+            .iter()
+            .any(|it| matches!(self.sym(it), Some(Sym::Delim(..))))
+        {
+            return Err(MathError::Unsupported);
+        }
+        let rows = self.split_rows(&inside);
+        if rows.len() < 2 {
+            return Ok(false);
+        }
+        let gap = thresholds::CASES_COLUMN_GAP.of(self.body);
+        let mut row_ids = Vec::with_capacity(rows.len());
+        for mut row in rows {
+            row.sort_by_key(|it| (it.rect.x, it.rect.y));
+            // 列の境目：それまでの右端の最大から、次の要素の左端までが 0.8 倍以上離れた最初の位置。
+            let mut split = row.len();
+            let mut right: Option<Coord> = None;
+            for (k, it) in row.iter().enumerate() {
+                if let Some(r) = right
+                    && i64::from(it.rect.x) - i64::from(r) >= gap
+                {
+                    split = k;
+                    break;
+                }
+                right = Some(right.map_or(it.rect.right(), |r| r.max(it.rect.right())));
+            }
+            let second: Vec<Item> = row.split_off(split);
+            let first_id = self.child(row, depth);
+            let mut cells = vec![first_id];
+            if !second.is_empty() {
+                cells.push(self.alloc(Node::AlignMark));
+                cells.push(self.child(second, depth));
+            }
+            row_ids.push(self.alloc(Node::Row(cells)));
+        }
+        let cases = self.alloc(Node::Cases(row_ids));
+        let mut children = Vec::with_capacity(2);
+        if !head.is_empty() {
+            children.push(self.child(head, depth));
+        }
+        children.push(cases);
+        self.set(target, Node::Row(children));
+        Ok(true)
     }
 
     /// 3. 根号：根号の字形の右上から始まる Rule の下の字形を中身にする。
@@ -730,6 +816,7 @@ impl<'a> Builder<'a> {
         items.sort_by_key(|it| (it.rect.x, it.rect.y));
         self.take_accents(&mut items, depth)?;
         let (base_y, base_size) = self.reference(&items);
+        self.take_oversets(&mut items, depth, base_y, base_size)?;
         self.take_large_ops(&mut items, depth, base_y, base_size)?;
         items.sort_by_key(|it| (it.rect.x, it.rect.y));
         let entries = self.take_scripts(items, depth, base_y, base_size)?;
@@ -826,6 +913,82 @@ impl<'a> Builder<'a> {
             if !made {
                 break;
             }
+        }
+        Ok(())
+    }
+
+    /// 6 の続き（関係の記号の上の字）：関係の記号（`=` など）の上の、上付きの位置にある小さい字形の続きの、
+    /// 横の中央が関係の記号の横の中央と本文のフォントサイズの 0.1 倍以内でそろえば、`\overset{…}{=}` にする。
+    /// 8 の上付きに回すと、`\overset{def}{=}` の d が `=` の左の字形の上付きに、ef が `=` の上付きに分かれるため
+    /// （Kim18a の式 (5) と `math-limits.tex`、2026-12-05）。
+    fn take_oversets(
+        &mut self,
+        items: &mut Vec<Item>,
+        depth: usize,
+        base_y: Coord,
+        base_size: Coord,
+    ) -> Result<(), MathError> {
+        let near = thresholds::MATH_NEIGHBOR_GAP.of(self.body);
+        let tol = thresholds::ACCENT_ALIGN.of(self.body);
+        let raise = thresholds::SUPERSCRIPT_RAISE.of(base_size);
+        let mut k = 0;
+        while k < items.len() {
+            let Some(rel) = items.get(k).copied() else {
+                break;
+            };
+            let is_rel = self.glyph_of(&rel).is_some_and(|g| {
+                g.kind != FontKind::LargeSymbol
+                    && g.ch.is_some_and(symbols::is_relation)
+                    && !detect::smaller(g.size, base_size)
+            });
+            if !is_rel {
+                k += 1;
+                continue;
+            }
+            let over: Vec<usize> = (0..items.len())
+                .filter(|&j| j != k)
+                .filter(|&j| {
+                    items.get(j).is_some_and(|x| {
+                        let cx = i64::from(x.center_x());
+                        !matches!(x.kind, Kind::Rule)
+                            && detect::smaller(x.size, rel.size)
+                            && i64::from(base_y) - i64::from(x.baseline) >= raise
+                            && cx >= i64::from(rel.rect.x) - near
+                            && cx <= i64::from(rel.rect.right()) + near
+                    })
+                })
+                .collect();
+            let parts: Vec<Item> = over.iter().filter_map(|&j| items.get(j).copied()).collect();
+            let Some(span) = union_all(&parts) else {
+                k += 1;
+                continue;
+            };
+            let centered =
+                (i64::from(detect::mid(span.x, span.right())) - i64::from(rel.center_x())).abs()
+                    <= tol;
+            let covers = span.x <= rel.center_x() && span.right() >= rel.center_x();
+            if !centered || !covers {
+                k += 1;
+                continue;
+            }
+            let over_id = self.child(parts.clone(), depth);
+            let base_id = self.child(vec![rel], depth);
+            let id = self.alloc(Node::Overset(over_id, base_id));
+            let mut all = parts;
+            all.push(rel);
+            let mut boxed = self.boxed(id, &all, Some(rel.baseline), false);
+            boxed.size = rel.size;
+            let mut rest: Vec<Item> = Vec::with_capacity(items.len());
+            for (j, x) in items.iter().enumerate() {
+                if j == k {
+                    rest.push(boxed);
+                } else if !over.contains(&j) {
+                    rest.push(*x);
+                }
+            }
+            rest.sort_by_key(|it| (it.rect.x, it.rect.y));
+            *items = rest;
+            k = 0;
         }
         Ok(())
     }
@@ -1103,7 +1266,9 @@ impl<'a> Builder<'a> {
                 let small = detect::smaller(c.size, base_sz);
                 let close = i64::from(c.rect.x) - i64::from(prev_right) <= near;
                 let offset = self.script_offset(&c, base_ref, base_sz).is_some();
-                if small && close && (offset || !scripts.is_empty()) {
+                // 基準と同じ大きさの添字（下の script_offset の但し書き）は、続きとしては入れず、ずれた字形だけを入れる。
+                // 添字の後ろの、基準と同じベースラインの字形（`\|a-b\|_2^2 + c` の `+`）を添字に取り込まないため。
+                if close && (offset || small && !scripts.is_empty()) {
                     max_right = Some(max_right.map_or(c.rect.right(), |m| m.max(c.rect.right())));
                     scripts.push(c);
                     j += 1;
@@ -1174,9 +1339,18 @@ impl<'a> Builder<'a> {
         }
     }
 
+    /// 基準のフォントサイズが、本文のフォントサイズの 0.65 倍以下か（TeX の scriptscript の大きさ）。
+    fn tiny(&self, size: Coord) -> bool {
+        size > 0 && thresholds::SCRIPT_SCRIPT_SIZE.le(i64::from(size), i64::from(self.body))
+    }
+
     /// 基準に対して上付き（真）か下付き（偽）の位置にあるか。
+    /// 基準のフォントサイズが本文の 0.65 倍以下なら、基準と同じか小さいフォントサイズの字形も添字にする。
+    /// TeX は scriptscript より小さくしないので、指数の中の分数（`e^{-\frac{\|a-b\|_2^2}{2\tau_s^2}}`）の分子と分母では、
+    /// 添字が基準と同じ大きさで組まれるため（Kim18a の式 (6) と `math-limits.tex`、2026-12-05）。
     fn script_offset(&self, it: &Item, base_y: Coord, base_size: Coord) -> Option<bool> {
-        if !detect::smaller(it.size, base_size) {
+        let same_tiny = self.tiny(base_size) && it.size <= base_size;
+        if !detect::smaller(it.size, base_size) && !same_tiny {
             return None;
         }
         let raise = i64::from(base_y) - i64::from(it.baseline);

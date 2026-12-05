@@ -94,13 +94,17 @@ pub(crate) fn line_glyphs<'a>(input: &'a Input, line: &Line) -> Vec<G<'a>> {
     v
 }
 
-/// 字形の列の基準のベースライン：大きな記号を除き、最も大きいフォントサイズの 0.85 倍以上の字形の、
+/// 大きな記号のフォント（CMEX）の字形か、大きな演算子（`∑` など）の字形か。
+/// mathptm で組んだ論文では、別行数式の ∑ が StandardSymL の字形を本文の 1.44 倍に拡大したもので、
+/// フォントは大きな記号にならない（設計書 7 章「TeX の組み立て」の 1、2026-12-05）。
+pub(crate) fn is_large_symbol(g: &G<'_>) -> bool {
+    g.kind == FontKind::LargeSymbol || matches!(symbols::lookup(g.kind, g.text), Sym::LargeOp(_))
+}
+
+/// 字形の列の基準のベースライン：大きな記号と大きな演算子を除き、最も大きいフォントサイズの 0.85 倍以上の字形の、
 /// ベースラインの最頻値（設計書 7 章「TeX の組み立て」の 1）。字形がなければ `None`。
 pub(crate) fn reference_baseline(glyphs: &[G<'_>]) -> Option<(Coord, Coord)> {
-    let candidates: Vec<&G<'_>> = glyphs
-        .iter()
-        .filter(|g| g.kind != FontKind::LargeSymbol)
-        .collect();
+    let candidates: Vec<&G<'_>> = glyphs.iter().filter(|g| !is_large_symbol(g)).collect();
     let pool: Vec<&G<'_>> = if candidates.is_empty() {
         glyphs.iter().collect()
     } else {
@@ -788,6 +792,41 @@ fn centers_within(info: &LineInfo<'_>, x0: Coord, x1: Coord) -> bool {
             .all(|g| g.center_x() >= x0 && g.center_x() <= x1)
 }
 
+/// 行の字形がどれも本文のフォントサイズの 0.85 倍より小さく、横の隙間が本文のフォントサイズの 0.5 倍を超えるところで固まりに分け、どの固まりも、
+/// 外接矩形の横の中央が大きな演算子か演算子の名前の横の範囲（`ops`、左右に `pad` の余裕）に入るか。
+/// 2 つの ∑ の真下の添字は 1 本の行の断片になり、添字は演算子より幅が広いことがあるので、
+/// 字形ごとではなく固まりごとに中央で比べる（Kim18a の式 (1) と `math-limits.tex`、2026-12-05）。
+fn clusters_under(info: &LineInfo<'_>, ops: &[(Coord, Coord)], pad: Coord, body: Coord) -> bool {
+    let gap_max = thresholds::MATH_NEIGHBOR_GAP.of(body);
+    let glyphs: Vec<&G<'_>> = info.glyphs.iter().take(info.body_len()).collect();
+    // 添字は本文より小さいフォントで組まれる。本文の大きさの字形を含む行（別行数式の上下の本文の行）は、
+    // 行の中央がたまたま演算子の下にあってもまとめない（`large.tex` の ∫ の上の本文の行で起きた、2026-12-05）。
+    if glyphs.is_empty() || glyphs.iter().any(|g| !smaller(g.size, body)) {
+        return false;
+    }
+    let inside = |l: Coord, r: Coord| {
+        let c = mid(l, r);
+        ops.iter()
+            .any(|&(x0, x1)| c >= x0.saturating_sub(pad) && c <= x1.saturating_add(pad))
+    };
+    let mut ok = true;
+    let mut start: Option<(Coord, Coord)> = None;
+    for g in &glyphs {
+        start = match start {
+            Some((l, r)) if i64::from(g.x) - i64::from(r) <= gap_max => Some((l, r.max(g.right))),
+            Some((l, r)) => {
+                ok &= inside(l, r);
+                Some((g.x, g.right))
+            }
+            None => Some((g.x, g.right)),
+        };
+    }
+    if let Some((l, r)) = start {
+        ok &= inside(l, r);
+    }
+    ok
+}
+
 /// 1 つの段の行から、別行数式を切り出す（設計書 7 章「別行数式とインライン数式」）。
 /// 段の左右の端（`column`）が `None` なら、行の外接矩形の左右の端を使う。
 pub(crate) fn find_display(
@@ -936,38 +975,57 @@ pub(crate) fn find_display(
                 ops.push((a.x, b.right));
             }
         }
-        // 背の高い左の区切り（CMEX）の右から、対になる右の区切り（なければ行の右端）までの範囲。
+        // 背の高い左の区切り（CMEX）の右から、対になる右の区切り（なければ段の右端）までの範囲。
         // 行列と cases の各行は、区切りの内側に縦に並ぶ別々の行になるため、区切りの行と同じ候補にまとめる。
-        let mut delims: Vec<(Coord, Coord)> = Vec::new();
+        // (内側の左端, 内側の右端, 区切りの左端, 縦の範囲)
+        let mut delims: Vec<(Coord, Coord, Coord, Rect)> = Vec::new();
         for (k, g) in info.glyphs.iter().enumerate().take(info.body_len()) {
             if let Sym::Delim(_, true, _) = symbols::lookup(g.kind, g.text) {
                 if g.kind != FontKind::LargeSymbol {
                     continue;
                 }
-                let right = info
-                    .glyphs
-                    .iter()
-                    .skip(k + 1)
-                    .find(|h| {
-                        h.kind == FontKind::LargeSymbol
-                            && matches!(symbols::lookup(h.kind, h.text), Sym::Delim(_, false, _))
-                    })
-                    .map_or(lb.right(), |h| h.x);
-                delims.push((g.right, right));
+                let partner = info.glyphs.iter().skip(k + 1).find(|h| {
+                    h.kind == FontKind::LargeSymbol
+                        && matches!(symbols::lookup(h.kind, h.text), Sym::Delim(_, false, _))
+                });
+                match partner {
+                    Some(h) => delims.push((g.right, h.x, Coord::MIN, lb)),
+                    None => {
+                        // 対になる右の区切りが同じ行にない（cases の `\{`）。区切りの字形だけの行の断片になり、
+                        // 行の右端では内側の範囲が空になるので、段の右端までを内側にする。
+                        // 縦の範囲は、区切りの上端から、ベースラインの下へフォントサイズの 3 倍まで（cmex10 の最も大きい区切り）とする。
+                        // pdf.js の CMEX の字形の縦の範囲は実際よりずっと小さく、cases の 2 行目まで届かないため
+                        // （確認用の PDF の `math-limits.tex` と Kim18a の式 (5) で実測、2026-12-05）。
+                        let reach = thresholds::DELIM_REACH.of(g.size);
+                        let bottom = i64::from(g.y).saturating_add(reach);
+                        let bottom = Coord::try_from(bottom).unwrap_or(Coord::MAX);
+                        let rect = Rect {
+                            x: g.x,
+                            y: g.top,
+                            w: g.right.saturating_sub(g.x),
+                            h: bottom.saturating_sub(g.top).max(0),
+                        };
+                        delims.push((g.right, col_right, g.x, rect.union(&lb)));
+                    }
+                }
             }
         }
-        for (x0, x1) in delims {
+        for (x0, x1, left_edge, reach) in delims {
             for (mi, other) in infos.iter().enumerate() {
                 if mi == li {
                     continue;
                 }
                 let Some(ob) = other.bbox else { continue };
-                if any_center_within(other, x0, x1) && vertical_gap(&lb, &ob) <= near {
+                // 対のない区切りでは、区切りより左から始まる行（別行数式の後ろの本文の行）を入れない。
+                if any_center_within(other, x0, x1)
+                    && ob.x >= left_edge
+                    && vertical_gap(&reach, &ob) <= near
+                {
                     union(&mut parent, li, mi);
                 }
             }
         }
-        for (x0, x1) in ops {
+        if !ops.is_empty() {
             for (mi, other) in infos.iter().enumerate() {
                 if mi == li {
                     continue;
@@ -975,9 +1033,13 @@ pub(crate) fn find_display(
                 let Some(ob) = other.bbox else { continue };
                 // 縦の隙間は、演算子の字形ではなく演算子のある行の外接矩形から測る。
                 // pdf.js の CMEX の字形の縦の範囲はフォント全体の値で、別行数式の ∑ の実際の高さを表さないため（実測、2026-12-04）。
-                if centers_within(other, x0.saturating_sub(pad), x1.saturating_add(pad))
-                    && vertical_gap(&lb, &ob) <= near
-                {
+                if vertical_gap(&lb, &ob) > near {
+                    continue;
+                }
+                let one = ops.iter().any(|&(x0, x1)| {
+                    centers_within(other, x0.saturating_sub(pad), x1.saturating_add(pad))
+                });
+                if one || clusters_under(other, &ops, pad, body) {
                     union(&mut parent, li, mi);
                 }
             }

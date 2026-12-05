@@ -409,7 +409,7 @@ const DOUBLE_STRUCK: &[(char, u8)] = &[
 /// 演算子の名前（設計書 7 章「TeX の組み立て」の 7）。
 pub const OPERATOR_NAMES: &[&[u8]] = &[
     b"min", b"max", b"lim", b"sup", b"inf", b"arg", b"det", b"exp", b"log", b"ln", b"sin", b"cos",
-    b"tan", b"sinh", b"cosh", b"tanh", b"dim", b"ker",
+    b"tan", b"sinh", b"cosh", b"tanh", b"dim", b"ker", b"argmin", b"argmax",
 ];
 
 /// 演算子の名前か。

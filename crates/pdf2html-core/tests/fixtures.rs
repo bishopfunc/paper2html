@@ -822,7 +822,7 @@ mod tests {
     fn 一ページだけの文書でもページの中央の_1_つの数字はページ番号として除く() {
         let out = run("math-ptm", MATH_PTM);
         assert_eq!(out.authors, b"Alice Example* Bob Example".to_vec());
-        // 別行数式の ∫ の下の添字の `0` は、まだ数式から漏れて段落に残る（mathptmx の別行数式の判定、設計書 15 章 U3）。
+        // 別行数式の ∫ の右の `f` は、まだ数式から漏れて段落に残る（mathptmx の別行数式の判定、設計書 15 章 U3）。
         // ここではページ番号の `1` だけを確かめる。
         let paras = paragraphs(&out);
         assert!(!paras.iter().any(|p| p.trim() == "1"), "{paras:?}");
@@ -849,6 +849,41 @@ mod tests {
             ),
             "{paras:?}"
         );
+    }
+
+    // math-limits.tex は Times と mathptm の 2 段組みで、大きな記号の真下の添字、argmin の真下の添字、`\overset`、cases、
+    // 指数の中の分数の添字を別行数式に置く（設計書 7 章「別行数式とインライン数式」「TeX の組み立て」の 1、2、7、8）。
+    const MATH_LIMITS: &str = include_str!("../../../fixtures/extracted/math-limits.json");
+    const MATH_LIMITS_DISPLAY: &str = include_str!("../../../fixtures/tex/math-limits.display.txt");
+
+    #[test]
+    fn 大きな記号と_argmin_の真下の添字と_cases_の行を別行数式にまとめ段落に残さない() {
+        let out = run("math-limits", MATH_LIMITS);
+        let want: Vec<String> = MATH_LIMITS_DISPLAY
+            .lines()
+            .filter(|l| !l.is_empty() && !l.starts_with('%'))
+            .map(str::to_string)
+            .collect();
+        let got: Vec<String> = math_tex(&out)
+            .into_iter()
+            .filter(|(d, _)| *d)
+            .map(|(_, t)| t)
+            .collect();
+        assert_eq!(got, want);
+        // 添字の断片（`a∈S` など）、argmin の下の `u`、cases の 2 行目、式の番号が段落に残らない。
+        let paras = paragraphs(&out);
+        for p in &paras {
+            let t = p.trim();
+            assert!(
+                !t.contains('∈') && t != "u" && !t.contains("otherwise") && !t.starts_with('('),
+                "{paras:?}"
+            );
+        }
+        // 式の番号は 4 つとも別行数式の番号になる。
+        let html = String::from_utf8(out.html.clone()).unwrap_or_default();
+        for n in 1..=4 {
+            assert!(html.contains(&format!("id=\"eq-{n}\"")), "{html}");
+        }
     }
 
     // acm-notes.tex は acmart の journal 形式（acmtog）の 2 段組みで、段をまたぐ段落の前半に脚注を付け、

@@ -28,4 +28,4 @@ D	a^{2} + b^{2} = c^{2}
 D	\begin{aligned} f(x) & = \sum_{i = 1}^{n}x_{i} \\ {}[0,1] & = g(x) \end{aligned}
 D	e^{\frac{a}{b}}
 D	!Unsupported
-D	!Unsupported
+D	f = \begin{cases} 1 & x > 0 \\ 0 & x \leq 0 \end{cases}
