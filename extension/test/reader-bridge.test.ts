@@ -10,7 +10,15 @@ const READER: ReaderSender = {
   url: 'https://bishopfunc.github.io/paper2html/reader/#ext=x&key=y',
 };
 
-const DOC: ReaderDocument = { title: 't', authors: '', lang: 'en', toc: [], html: '<p>x</p>', images: [] };
+const DOC: ReaderDocument = {
+  title: 't',
+  authors: '',
+  lang: 'en',
+  toc: [],
+  html: '<p>x</p>',
+  sizes: { body: 16, caption: 0.9375, table: 0.875 },
+  images: [],
+};
 
 function setup() {
   let now = 1000;

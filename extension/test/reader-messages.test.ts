@@ -40,6 +40,7 @@ function doc(overrides: Partial<ReaderDocument> = {}): ReaderDocument {
     lang: 'en',
     toc: [{ id: 'sec-1', level: 1, number: '1', text: 'Intro' }],
     html: '<p>text</p>',
+    sizes: { body: 16.6, caption: 0.9, table: 0.8 },
     images: [
       { id: 'img-0', type: 'image/png', data: PNG, width: 300 },
       { id: 'img-1', type: 'image/webp', data: WEBP, width: 12.5 },
@@ -138,6 +139,12 @@ describe('parseReaderDocumentResponse', () => {
     }
     const noWidth = { id: 'img-0', type: 'image/png', data: PNG };
     expect(parseReaderDocumentResponse({ type: 'document', doc: { ...doc(), images: [noWidth] } })).toBeNull();
+  });
+
+  it('字の大きさ（sizes）がないか、範囲の外なら拒む（設計書 9 章「字と図の大きさ」）', () => {
+    const { sizes: _, ...withoutSizes } = doc();
+    expect(parseReaderDocumentResponse({ type: 'document', doc: withoutSizes })).toBeNull();
+    expect(parseReaderDocumentResponse({ type: 'document', doc: doc({ sizes: { body: 30, caption: 0.9, table: 0.8 } }) })).toBeNull();
   });
 
   it('言語の形が違えば拒む', () => {

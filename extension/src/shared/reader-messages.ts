@@ -39,6 +39,7 @@
 import { SECTION_ID } from './html-allowlist.ts';
 import type { TocOutput } from './convert.ts';
 import { MAX_RENDER_PX } from './limits.ts';
+import { parsePaperSizes, type PaperSizes } from './paper-sizes.ts';
 
 /** reader のオリジン。 */
 export const READER_ORIGIN = 'https://bishopfunc.github.io';
@@ -116,6 +117,8 @@ export interface ReaderDocument {
   toc: TocEntry[];
   /** 本文の HTML（上の決まりの形）。reader は許可リストで確かめてから差し込む。 */
   html: string;
+  /** viewer が決めた字の大きさ（設計書 9 章「字と図の大きさ」）。 */
+  sizes: PaperSizes;
   images: ReaderImage[];
 }
 
@@ -229,13 +232,15 @@ function parseImage(v: unknown, seen: Set<string>): ReaderImage | null {
 
 /** 中身を確かめる。形か大きさが違えば null。 */
 export function parseReaderDocument(v: unknown): ReaderDocument | null {
-  if (!isRecord(v) || !hasOnlyKeys(v, ['title', 'authors', 'lang', 'toc', 'html', 'images'])) return null;
+  if (!isRecord(v) || !hasOnlyKeys(v, ['title', 'authors', 'lang', 'toc', 'html', 'sizes', 'images'])) return null;
   const title = own(v, 'title');
   const authors = own(v, 'authors');
   const lang = own(v, 'lang');
   const tocRaw = own(v, 'toc');
   const html = own(v, 'html');
   const imagesRaw = own(v, 'images');
+  const sizes = parsePaperSizes(own(v, 'sizes'));
+  if (sizes === null) return null;
   if (typeof title !== 'string' || typeof authors !== 'string') return null;
   if (typeof lang !== 'string' || !LANG.test(lang)) return null;
   if (typeof html !== 'string' || !Array.isArray(tocRaw) || !Array.isArray(imagesRaw)) return null;
@@ -266,7 +271,7 @@ export function parseReaderDocument(v: unknown): ReaderDocument | null {
     if (total > MAX_READER_TOTAL_BYTES) return null;
     images.push(image);
   }
-  return { title, authors, lang, toc, html, images };
+  return { title, authors, lang, toc, html, sizes, images };
 }
 
 /** viewer の応答を確かめる（reader が使う）。形か大きさが違えば null（unavailable と同じに扱う）。 */

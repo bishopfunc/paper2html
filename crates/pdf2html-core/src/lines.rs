@@ -332,6 +332,25 @@ pub fn body_font_size(input: &Input) -> i32 {
     best
 }
 
+/// 行の基準の字形のフォントサイズを、行の字形の数で重みを付けて数え、最も多いものを返す（設計書 5 章「変換の出力」の `fontSizes`）。
+/// 同じ数なら小さいほう。行がなければ `None`。
+pub fn dominant_line_size(lines: &[&Line]) -> Option<i32> {
+    let mut counts: BTreeMap<i32, u64> = BTreeMap::new();
+    for line in lines {
+        let c = counts.entry(line.size).or_insert(0);
+        *c = c.saturating_add(line.glyphs.len() as u64);
+    }
+    let mut best = None;
+    let mut best_count = 0u64;
+    for (&size, &count) in &counts {
+        if count > best_count {
+            best = Some(size);
+            best_count = count;
+        }
+    }
+    best
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -509,6 +528,38 @@ mod tests {
         let last = input.glyphs.len() - 1;
         input.glyphs[last].size = 20 * PT;
         assert_eq!(body_font_size(&input), 10 * PT);
+    }
+
+    /// 字形の数が n で、基準の字形のフォントサイズが size の行。
+    fn sized_line(size: i32, n: usize) -> Line {
+        Line {
+            glyphs: (0..n).collect(),
+            size,
+            ..Line::default()
+        }
+    }
+
+    #[test]
+    fn 行のフォントサイズは行の数ではなく字形の数で重みを付けて最も多いものにする() {
+        let short_a = sized_line(9 * PT, 3);
+        let short_b = sized_line(9 * PT, 3);
+        let long = sized_line(10 * PT, 10);
+        assert_eq!(
+            dominant_line_size(&[&short_a, &short_b, &long]),
+            Some(10 * PT)
+        );
+    }
+
+    #[test]
+    fn 行のフォントサイズの字形の数が同じなら小さいほうにする() {
+        let small = sized_line(8 * PT, 5);
+        let large = sized_line(10 * PT, 5);
+        assert_eq!(dominant_line_size(&[&large, &small]), Some(8 * PT));
+    }
+
+    #[test]
+    fn 行がなければ行のフォントサイズはない() {
+        assert_eq!(dominant_line_size(&[]), None);
     }
 
     proptest! {

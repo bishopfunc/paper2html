@@ -77,35 +77,36 @@ describe('renderMath', () => {
 });
 
 describe('sizeMathFrame', () => {
-  it('インライン数式の枠は、幅と高さを em で決め、範囲の下端からベースラインまでの高さだけ下げる', () => {
+  it('インライン数式の枠は、幅と高さを本文の字の大きさを基準に決め、範囲の下端からベースラインまでの高さだけ下げる', () => {
     const el = document.createElement('span');
     sizeMathFrame(el, { ...math(0, null, false), width: 2500, height: 1200, depth: 300 });
     expect(el.classList.contains('math-frame')).toBe(true);
-    expect(el.style.width).toBe('2.5em');
-    expect(el.style.height).toBe('1.2em');
-    expect(el.style.verticalAlign).toBe('-0.3em');
+    // キャプションや表の中でも本文の字を基準にするので、em ではなく --paper-font-size を掛ける（設計書 7 章）。
+    expect(el.style.width).toBe('calc(var(--paper-font-size, 1em) * 2.5)');
+    expect(el.style.height).toBe('calc(var(--paper-font-size, 1em) * 1.2)');
+    expect(el.style.verticalAlign).toBe('calc(var(--paper-font-size, 1em) * -0.3)');
   });
 
-  it('別行数式の枠は、幅を em で決め、縦横の比を固定する', () => {
+  it('別行数式の枠は、幅を本文の字の大きさを基準に決め、縦横の比を固定する', () => {
     const el = document.createElement('div');
     sizeMathFrame(el, { ...math(0, null, true), width: 8000, height: 2000 });
-    expect(el.style.width).toBe('8em');
+    expect(el.style.width).toBe('calc(var(--paper-font-size, 1em) * 8)');
     expect(el.style.aspectRatio).toBe('8 / 2');
     expect(el.style.height).toBe('');
   });
 
-  it('幅か高さの片方でも 0 以下なら、範囲の縦横の比で高さ 1em の枠にする', () => {
+  it('幅か高さの片方でも 0 以下なら、範囲の縦横の比で、高さが本文の字の大きさの枠にする', () => {
     const el = document.createElement('span');
     // 範囲は 1280 × 640（2:1）
     sizeMathFrame(el, { ...math(0, null, false), w: 1280, h: 640, width: 3000, height: 0, depth: 0 });
-    expect(el.style.width).toBe('2em');
-    expect(el.style.height).toBe('1em');
+    expect(el.style.width).toBe('calc(var(--paper-font-size, 1em) * 2)');
+    expect(el.style.height).toBe('calc(var(--paper-font-size, 1em) * 1)');
   });
 
   it('TeX のない数式は、描いたときに枠の大きさを決める', () => {
     const f = fragment(HTML);
     renderMath(f, [{ ...math(0, null, false), width: 1000, height: 1000, depth: 0 }, math(1, 'y', true)], () => undefined);
-    expect(f.querySelector<HTMLElement>('[data-math="0"]')?.style.width).toBe('1em');
+    expect(f.querySelector<HTMLElement>('[data-math="0"]')?.style.width).toBe('calc(var(--paper-font-size, 1em) * 1)');
   });
 });
 

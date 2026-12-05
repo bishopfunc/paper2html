@@ -226,6 +226,13 @@ mod tests {
     }
 
     #[test]
+    fn 図も表もない一段組みでは_キャプションと表のフォントサイズを出さない() {
+        let out = run("onecol", ONECOL);
+        assert_eq!(out.font_sizes.caption, None);
+        assert_eq!(out.font_sizes.table, None);
+    }
+
+    #[test]
     fn 一段組みの見出しはソースの節と小節と小小節に一致する() {
         let out = run("onecol", ONECOL);
         assert_eq!(
@@ -743,6 +750,21 @@ mod tests {
     const MATH_CM: &str = include_str!("../../../fixtures/extracted/math-cm.json");
     const MATH_PTM: &str = include_str!("../../../fixtures/extracted/math-ptm.json");
     const LARGE: &str = include_str!("../../../fixtures/extracted/large.json");
+
+    #[test]
+    fn 標準の_article_の表の論文では_キャプションと表のフォントサイズは本文と同じ_10_pt() {
+        // tables.tex は article の既定の 10pt で、\caption と tabular の字は \normalsize のまま（設計書 5 章「変換の出力」の fontSizes）。
+        // cmr10 の大きさは 9.9626 pt なので、1/64 pt で 10 pt の前後 0.1 pt に入ることを確かめる。
+        let out = run("tables", TABLES);
+        let fs = out.font_sizes;
+        assert!(
+            (fs.body - 10 * 64).abs() <= 7,
+            "本文のフォントサイズ: {}",
+            fs.body
+        );
+        assert_eq!(fs.caption, Some(fs.body));
+        assert_eq!(fs.table, Some(fs.body));
+    }
 
     /// 段落の文字列の列。
     fn paragraphs(out: &ConvertOutput) -> Vec<String> {

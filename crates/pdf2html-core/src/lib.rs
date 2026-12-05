@@ -223,9 +223,18 @@ pub fn convert(input: &Input) -> Result<ConvertOutput, ConvertError> {
         figure_block.push(b.push_figure(FigureKind::Figure, IdKind::Figure, region));
     }
     let mut table_block = Vec::with_capacity(table_regions.len());
+    // HTML の表のセルの行。字の大きさ（ConvertOutput の font_sizes）を決めるのに使う。
+    let mut table_lines: Vec<types::Line> = Vec::new();
     for (k, region) in table_regions.iter().enumerate() {
         let block = match tables::build_table(input, region, body_size) {
-            TableContent::Cells { columns, rows } => b.push_table(region, columns, rows),
+            TableContent::Cells { columns, rows } => {
+                for row in &rows {
+                    for cell in &row.cells {
+                        table_lines.extend(cell.group.lines.iter().cloned());
+                    }
+                }
+                b.push_table(region, columns, rows)
+            }
             TableContent::Image => {
                 // 画像にする表の範囲の字形だけを、除いた字形として数える（設計書 5 章「コアの型」）。
                 let n = removed_tables.get(k).copied().unwrap_or(0);
@@ -357,7 +366,15 @@ pub fn convert(input: &Input) -> Result<ConvertOutput, ConvertError> {
     refs::link(&mut doc);
 
     let html = html::render_document(&doc);
-    output::build(&doc, html, body_size)
+    let caption_lines: Vec<&types::Line> =
+        all_regions.iter().flat_map(|r| r.caption.iter()).collect();
+    let table_line_refs: Vec<&types::Line> = table_lines.iter().collect();
+    let font_sizes = output::FontSizes {
+        body: body_size,
+        caption: lines::dominant_line_size(&caption_lines),
+        table: lines::dominant_line_size(&table_line_refs),
+    };
+    output::build(&doc, html, font_sizes)
 }
 
 /// [`convert`] が Document を組み立てる途中の状態。数式を足すたびに `doc.math` と除いた字形の数を一緒に直す。

@@ -8,6 +8,7 @@ import '../../extension/src/viewer/viewer.css';
 import './reader.css';
 import { createCopyTex } from '../../extension/src/shared/dom/copy-tex.ts';
 import { setupTocToggle } from '../../extension/src/shared/dom/toc-toggle.ts';
+import { applyPaperSizes } from '../../extension/src/shared/dom/paper-sizes.ts';
 import { parseReaderFragment, type ReaderDocument } from '../../extension/src/shared/reader-messages.ts';
 import { attachImages, buildReaderView } from './render.ts';
 import { findSendMessage, readerErrorMessage, receiveAndShow, type ReaderError } from './request.ts';
@@ -20,6 +21,7 @@ function byId<T extends HTMLElement>(id: string, type: new () => T): T {
 
 const els = {
   status: byId('reader-status', HTMLParagraphElement),
+  layout: byId('reader-layout', HTMLElement),
   error: byId('reader-error', HTMLElement),
   errorMessage: byId('reader-error-message', HTMLParagraphElement),
   title: byId('reader-title', HTMLParagraphElement),
@@ -52,6 +54,7 @@ function showDocument(readerDoc: ReaderDocument): boolean {
   els.docTitle.textContent = readerDoc.title;
   els.docAuthors.textContent = readerDoc.authors;
   els.docHeader.hidden = readerDoc.title === '' && readerDoc.authors === '';
+  applyPaperSizes(els.layout, readerDoc.sizes);
   els.article.replaceChildren(view.article);
   attachImages(els.article, readerDoc.images, (blob) => URL.createObjectURL(blob));
   if (view.toc !== null) {
