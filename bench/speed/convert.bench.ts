@@ -13,8 +13,10 @@ import { join } from 'node:path';
 import { expect, fixturePdfNames, test } from '../../e2e/fixtures.ts';
 import { TARGET_MS, benchTitle, median, readEnv, resultFileName, type SpeedResult } from './options.ts';
 
-const { runs: RUNS, pdfs: localPdfs, out: OUT } = readEnv(process.env);
-const targets = [...fixturePdfNames().map((name) => ({ name, label: name })), ...localPdfs].map((t) => ({
+const { runs: RUNS, pdfs: localPdfs, out: OUT, papers: ONLY_PAPERS } = readEnv(process.env);
+// --papers のときは、固定した論文（bench/speed/papers.json）だけを測り、fixtures/pdf/ の PDF は測らない。
+const fixtures = ONLY_PAPERS ? [] : fixturePdfNames().map((name) => ({ name, label: name }));
+const targets = [...fixtures, ...localPdfs].map((t) => ({
   name: t.name,
   title: benchTitle(t),
 }));
@@ -123,6 +125,9 @@ for (const target of targets) {
         runs: RUNS,
         afterFetch: { median: center, min: Math.min(...afterFetch), max: Math.max(...afterFetch), first: afterFetch[0] ?? Number.NaN },
         readerDocument: readerDocument.length === 0 ? null : median(readerDocument),
+        stages: Object.fromEntries(
+          names.map((name) => [name, median(results.flatMap((r) => (r.measures[name] === undefined ? [] : [r.measures[name]])))]),
+        ),
         ok: center <= TARGET_MS,
       };
       const dir = join(OUT, 'results');

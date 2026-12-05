@@ -143,7 +143,9 @@ E2E の表示の崩れの検査は、どの PDF にも当てはまる条件（�
   `npm run fixtures` で PDF を作り直したら、このスクリプトも流し、`PDF2HTML_UPDATE_MATH_FIXTURES=1 cargo test -p pdf2html-core fixture` で組み立てた TeX と一致率を書き直す。
 - 第三者の論文の PDF：著作物なのでコミットしない。
   手で確かめるときだけ手元に置く（下の「実在の論文で確かめる」）。
-  例外として、見た目のベンチマークは arXiv の 1706.03762v7 を URL と sha256 で固定し、手元でも CI でも `.cache/bench-quality/` に自動で取得する（上の「見た目のベンチマーク」、ADR-0016）。
+  例外として、ベンチマークに使う論文は sha256 で固定し、リポジトリの外の `~/.cache/paper2html/papers/` に置く（`bench/shared/pinned-pdf.ts`）。
+  arXiv の 1706.03762v7 は URL から自動で取得する（上の「見た目のベンチマーク」、ADR-0016）。
+  変換の速さに使う StrokeStyles（ACM TOG 2022）は出版社の PDF なので取得せず、手元の PDF を置く（[bench/docs/speed.md](../../bench/docs/speed.md)「論文ごとの総合」）。
 - 細工したデータ：コミットせず、テストの中で作る。
 - 個人情報、社外秘の文言、実在のメールアドレスを入れない（メールアドレスは `example.com` を使う）。
 

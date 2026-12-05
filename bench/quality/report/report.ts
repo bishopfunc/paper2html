@@ -1,5 +1,5 @@
 // 見た目のベンチマークの報告。ケースごとのルールの点と VLM の点から総合の点と評価を求め、results.csv と report.html を書く（ADR-0016、RUBRIC.md「総合の点と評価」）。
-// 使い方：node bench/quality/report/report.ts --out <出力先> --benchmark <benchmarks/*.json のパス> [--speed <speed.json のパス>]
+// 使い方：node bench/quality/report/report.ts --out <出力先> --benchmark <benchmarks/*.json のパス> [--speed <speed.json のパス> ...]
 // --speed を渡すと、変換の速さのベンチマーク（npm run bench -- --out）の結果も同じ report.html と summary.md に載せる。
 
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
@@ -15,7 +15,7 @@ import {
   type Vlm,
 } from '../shared/case-types.ts';
 import { printable } from '../shared/options.ts';
-import { TARGET_MS, buildSpeedMarkdown, parseSpeedData, type SpeedData } from '../../speed/options.ts';
+import { buildSpeedMarkdown, parseSpeedData, type SpeedData } from '../../speed/options.ts';
 
 export type Grade = 'A' | 'B' | 'C' | 'D';
 
@@ -347,29 +347,36 @@ export interface ReportInput {
   benchmark: Benchmark;
   run: RunInfo | null;
   rows: CaseRow[];
-  /** 変換の速さのベンチマークの結果（--speed）。なければ節を出さない。 */
-  speed?: SpeedData | null;
+  /** 変換の速さのベンチマークの結果（--speed、いくつでも）。なければ節を出さない。 */
+  speed?: readonly SpeedData[];
 }
 
-/** 変換の速さの節。1 秒の目標と比べるのは pdf2html:after-fetch の中央値だけ（設計書 14 章「速さ」）。 */
+/**
+ * 変換の速さの節。speed.json の種類（論文ごとの総合か、fixtures の個別ケースか）ごとに 1 つずつ出す。
+ * 表の中身は summary.md と同じ（buildSpeedMarkdown）にし、Markdown の表を HTML の表に直して載せる。
+ */
 function speedSection(speed: SpeedData): string {
-  const f = (v: number): string => v.toFixed(1);
-  const over = speed.results.filter((r) => !r.ok).length;
-  const rows = speed.results
-    .map(
-      (r) =>
-        `<tr><td>${escapeHtml(r.title)}</td><td>${f(r.afterFetch.median)}</td><td>${f(r.afterFetch.min)}</td><td>${f(r.afterFetch.max)}</td><td>${f(r.afterFetch.first)}</td><td>${r.readerDocument === null ? '—' : f(r.readerDocument)}</td><td class="${r.ok ? 'grade-text-A' : 'grade-text-D'}">${r.ok ? '以内' : '超過'}</td></tr>`,
-    )
-    .join('');
-  return `<h2 id="speed">変換の速さ</h2>
-<p>${escapeHtml(speed.meta.date)}、${escapeHtml(speed.meta.machine)}、Node ${escapeHtml(speed.meta.node)}。各 PDF を ${String(speed.meta.runs)} 回開き、取得を終えてから本文と数式を表示し終えるまで（pdf2html:after-fetch）の中央値を ${String(TARGET_MS)} ms と比べた。${speed.results.length === 0 ? '結果がない。' : over === 0 ? `${String(speed.results.length)} 件すべてが目標以内。` : `${String(speed.results.length)} 件のうち ${String(over)} 件が目標を超えた。`}</p>
+  const md = buildSpeedMarkdown(speed.meta, speed.results).trimEnd().split('\n');
+  const heading = (md[0] ?? '').replace(/^### /, '');
+  const paragraphs = md.slice(1).filter((l) => l !== '' && !l.startsWith('|'));
+  const table = md.filter((l) => l.startsWith('|'));
+  const cells = (line: string): string[] =>
+    line
+      .slice(1, -1)
+      .split(/(?<!\\)\|/)
+      .map((c) => c.trim().replaceAll('\\|', '|').replace(/^\*\*(.*)\*\*$/, '$1'));
+  const head = table[0] === undefined ? [] : cells(table[0]);
+  const body = table.slice(2).map(cells);
+  const id = speed.meta.kind === 'papers' ? 'speed' : 'speed-cases';
+  return `<h2 id="${id}">${escapeHtml(heading)}</h2>
+${paragraphs.map((p) => `<p>${escapeHtml(p)}</p>`).join('\n')}
 <table>
-<thead><tr><th>PDF</th><th>中央値 (ms)</th><th>最小</th><th>最大</th><th>1 回目</th><th>reader に渡す文書まで (ms)</th><th>目標</th></tr></thead>
-<tbody>${rows}</tbody>
+<thead><tr>${head.map((h) => `<th>${escapeHtml(h)}</th>`).join('')}</tr></thead>
+<tbody>${body.map((r) => `<tr>${r.map((c) => `<td class="${c === '超過' ? 'grade-text-D' : c === '以内' ? 'grade-text-A' : ''}">${escapeHtml(c)}</td>`).join('')}</tr>`).join('')}</tbody>
 </table>`;
 }
 
-export function buildHtml({ out, benchmark, run, rows, speed = null }: ReportInput): string {
+export function buildHtml({ out, benchmark, run, rows, speed = [] }: ReportInput): string {
   const means = categoryMeans(rows.map((r) => ({ category: r.c.category, finalScore: r.finalScore })));
   const overall = overallScore(means);
   const t = run?.timingsMs;
@@ -436,7 +443,7 @@ export function buildHtml({ out, benchmark, run, rows, speed = null }: ReportInp
 <thead><tr><th>ID</th><th>カテゴリ</th><th>ルール</th><th>VLM</th><th>総合</th><th>評価</th></tr></thead>
 <tbody>${caseIndex}</tbody>
 </table>
-${speed === null ? '' : speedSection(speed)}
+${speed.map(speedSection).join('\n')}
 <div class="controls">
   <label><input type="checkbox" id="toggle-marks" checked> 違う部分の印を表示</label>
   <span class="legend"><span class="mark-missing">もう片方にない語</span><span class="mark-changed">違う語</span><span class="mark-pixel">画素の差</span></span>
@@ -466,7 +473,7 @@ export function buildSummaryMd(
   benchmark: Benchmark,
   run: RunInfo | null,
   rows: readonly CaseRow[],
-  speed: SpeedData | null = null,
+  speed: readonly SpeedData[] = [],
 ): string {
   const means = categoryMeans(rows.map((r) => ({ category: r.c.category, finalScore: r.finalScore })));
   const overall = overallScore(means);
@@ -493,17 +500,33 @@ export function buildSummaryMd(
       lines.push(`- \`${r.c.id}\`（${mdCell(r.c.subcategory)}）：${fmt(r.finalScore)}（${r.grade}）`);
     }
   }
-  if (speed !== null) lines.push('', buildSpeedMarkdown(speed.meta, speed.results).trimEnd());
+  // 論文ごとの総合は表をそのまま載せ、fixtures の個別ケースは件数の 1 行だけにする（表は report.html にある）。
+  for (const sp of speed) {
+    if (sp.meta.kind === 'papers') {
+      lines.push('', buildSpeedMarkdown(sp.meta, sp.results).trimEnd());
+    } else {
+      const over = sp.results.filter((r) => !r.ok);
+      lines.push(
+        '',
+        `変換の速さ（個別ケース：fixtures/pdf/ の ${String(sp.results.length)} 件）：` +
+          (over.length === 0 ? 'すべて目標以内。' : `目標を超えたもの ${over.map((r) => mdCell(r.title)).join('、')}。`) +
+          '表は report.html にある。',
+      );
+    }
+  }
   return `${lines.join('\n')}\n`;
 }
 
 export function report(
   out: string,
   benchmarkPath: string,
-  speedPath: string | null = null,
+  speedPaths: readonly string[] = [],
 ): { rows: CaseRow[]; overall: number | null } {
   const benchmark = parseBenchmark(JSON.parse(readFileSync(benchmarkPath, 'utf8')));
-  const speed = speedPath === null ? null : parseSpeedData(JSON.parse(readFileSync(speedPath, 'utf8')));
+  // 論文ごとの総合を先に、個別ケースを後に並べる。
+  const speed = speedPaths
+    .map((p) => parseSpeedData(JSON.parse(readFileSync(p, 'utf8'))))
+    .sort((a, b) => (a.meta.kind === b.meta.kind ? 0 : a.meta.kind === 'papers' ? -1 : 1));
   const run = readJson<RunInfo>(join(out, 'run.json'));
   // 流したケース（cases/<id> があるもの）だけを、ベンチマークの順に並べる。
   const cases = benchmark.cases.filter((c) => existsSync(caseDir(out, c.id)));
@@ -518,10 +541,10 @@ export function report(
   return { rows, overall: overallScore(means) };
 }
 
-function parseReportArgs(args: readonly string[], cwd: string): { out: string; benchmark: string; speed: string | null } {
+function parseReportArgs(args: readonly string[], cwd: string): { out: string; benchmark: string; speed: string[] } {
   let out: string | null = null;
   let benchmark: string | null = null;
-  let speed: string | null = null;
+  const speed: string[] = [];
   for (let i = 0; i < args.length; i += 1) {
     const arg = args[i] ?? '';
     const v = args[i + 1];
@@ -530,7 +553,7 @@ function parseReportArgs(args: readonly string[], cwd: string): { out: string; b
     }
     if (arg === '--out') out = resolve(cwd, v ?? '');
     else if (arg === '--benchmark') benchmark = resolve(cwd, v ?? '');
-    else if (arg === '--speed') speed = resolve(cwd, v ?? '');
+    else if (arg === '--speed') speed.push(resolve(cwd, v ?? ''));
     else throw new Error(`知らない引数です: ${printable(arg)}`);
     i += 1;
   }

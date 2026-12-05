@@ -43,9 +43,10 @@ npm run bench:quality -- --judge claude --model opus --concurrency 4  # claude -
   既定の同時 64 では 53 ケースを一度に呼ぶので約 22 GB になる。
   メモリーの少ない機械では `--concurrency` を下げる。
 - Playwright の Chromium を入れておく（`npm run setup`）。
-- 初回は、ベンチマークの JSON の URL から論文の PDF を `.cache/bench-quality/<fileName>` に取得する。
+- 初回は、ベンチマークの JSON の URL から論文の PDF を `~/.cache/paper2html/papers/<fileName>` に取得する（環境変数 `PDF2HTML_PAPERS_DIR` で場所を変えられる）。
   2 回目からは取得せず、どちらの場合も sha256 が JSON の値と合わなければ止まる。
-  PDF は第三者の著作物なので、コミットしない（`.cache/` は `.gitignore` に入れてある）。
+  PDF は第三者の著作物なので、リポジトリの外に置き、コミットしない。
+  変換の速さのベンチマークの `--papers` も、同じ場所を使う（[speed.md](speed.md)）。
 
 ### 時間
 
@@ -71,7 +72,8 @@ CI（`.github/workflows/quality-bench.yml`）は 2 つのジョブで流す（�
 - `quality-bench-vlm`：PR の作者（手動の実行では実行した人）の Mac のセルフホストのランナー（下の「セルフホストのランナーを用意する」）で agy の VLM まで流し、artifact の `quality-bench-report-vlm` に残す。
   手動の実行と、このリポジトリのブランチからの PR だけで動き、作者の Mac が起きていてランナーが動いている間しか進まない。
   作者がランナーを登録していなければ、ジョブは待ち続け、GitHub が 24 時間で取り消す。
-  手順は、変換の速さのベンチマーク（`npm run bench -- --out outputs/speed`）、見た目のベンチマーク（`--speed outputs/speed/speed.json`）の順に流す。
+  手順は、変換の速さのベンチマークの論文ごとの総合（`npm run bench -- --papers --out outputs/speed/papers`）と個別ケース（`npm run bench -- --out outputs/speed/cases`）、見た目のベンチマーク（2 つの `speed.json` を `--speed` で渡す）の順に流す。
+  PR のコメントには論文ごとの総合の表と、個別ケースの件数の 1 行を載せ、個別ケースの表は `report.html` に載せる。
   速さは、53 件の agy を同時に起こす前の、機械の空いているうちに測る。
   速さが目標を超えてジョブが失敗しても、見た目のベンチマークと報告とコメントは流す。
   PR では、`github-actions` が全体の点とカテゴリごとの点と変換の速さの表（`summary.md`）と、`quality-bench-report-vlm` へのリンクを PR にコメントする。
@@ -194,8 +196,9 @@ agy の login を GitHub のランナーに持ち出せないので、各開発�
 ジョブは Mac の利用者の権限で動く。
 ランナーのサービスは login のシェルの設定を読まないので、ワークフローが `/opt/homebrew/bin`、`~/.local/bin`、`~/.cargo/bin` を PATH に足す。
 ツールをほかの場所に入れたときは、ワークフローのその手順を直す。
-actions/checkout は `.gitignore` で除いたファイルも消すので、実行のたびに論文の PDF を取得し直す。
+actions/checkout は `.gitignore` で除いたファイルも消すので、論文の PDF はリポジトリの外の `~/.cache/paper2html/papers/` に置き、実行のたびには取得し直さない。
 
 2026-12-06 に、利用者の MacBook Air（Apple Silicon）に登録したランナーで `quality-bench-vlm` のジョブを流し、agy が 53 件すべてを採点して、artifact の `quality-bench-report-vlm` が残ることを確かめた。
 このときの全体は 61.0 秒（VLM の段 34.1 秒）で、手元で流したとき（34.2 秒）より長かった。
-VLM の段が長かったことと、実行のたびに PDF を取得し直すことが効いているとみているが、内訳は確かめていない。
+このときは PDF をリポジトリの中に置いていて、実行のたびに取得し直していた。
+VLM の段が長かったことと、PDF の取得が効いているとみているが、内訳は確かめていない。

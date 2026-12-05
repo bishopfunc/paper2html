@@ -21,7 +21,7 @@
 | `proofs/` | h5i（Lean 4）の証明。今は Phase 0 の試作（h5i の設定、書き直したクレート、写した Lean と証明）だけを置く（ADR-0006（提案）） |
 | `store/` | Chrome Web Store 用の説明文、スクリーンショット、プライバシーポリシー（ADR-0003） |
 | `bench/` | ベンチマーク。`speed/` は変換時間（設計書 14 章「速さ」）、`quality/` は見た目（設計書 14 章「見た目」、ADR-0016）で、文書は `docs/` にまとめる（[bench/docs/README.md](bench/docs/README.md)） |
-| `outputs/` | 見た目のベンチマークの報告（`<日時>_<benchmark>/`）。コミットしない。取得した論文の PDF は `.cache/bench-quality/` に置き、これもコミットしない |
+| `outputs/` | 見た目のベンチマークの報告（`<日時>_<benchmark>/`）。コミットしない。ベンチマークに使う論文の PDF は、リポジトリの外の `~/.cache/paper2html/papers/` に置き、これもコミットしない |
 | `scripts/` | 開発のスクリプト（ツールチェーンの確かめ、wasm-pack の導入、fixtures の作り直し、zip の作成）。Node で TypeScript のまま動かす |
 | [docs/features.md](docs/features.md) | 機能一覧。今ある機能と一言の説明 |
 | [docs/glossary.md](docs/glossary.md) | 用語集。開発の用語の意味 |

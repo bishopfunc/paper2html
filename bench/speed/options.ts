@@ -19,6 +19,8 @@ export const ENV_RUNS = 'PDF2HTML_BENCH_RUNS';
 export const ENV_PDFS = 'PDF2HTML_BENCH_PDFS';
 /** 結果を書くディレクトリの絶対パス（--out）。なければ書かない。 */
 export const ENV_OUT = 'PDF2HTML_BENCH_OUT';
+/** 1 なら fixtures/pdf/ の PDF を測らず、渡した PDF（--papers の論文）だけを測る。 */
+export const ENV_ONLY_LOCAL = 'PDF2HTML_BENCH_ONLY_LOCAL';
 
 /** 引数で渡された手元の PDF。name はローカルの HTTP サーバーで配るパス、label は出力に出す名前。 */
 export interface LocalPdf {
@@ -32,6 +34,8 @@ export interface BenchOptions {
   pdfs: LocalPdf[];
   /** 結果（speed.md、speed.json）を書くディレクトリの絶対パス。null なら書かない。 */
   out: string | null;
+  /** fixtures/pdf/ の PDF を測らず、bench/speed/papers.json の論文だけを測る（--papers）。 */
+  papers: boolean;
 }
 
 /** 1 つの PDF の結果。convert.bench.ts が results/ に書き、run.ts が speed.json と speed.md にまとめる。 */
@@ -43,16 +47,19 @@ export interface SpeedResult {
   afterFetch: { median: number; min: number; max: number; first: number };
   /** reader に渡す文書ができるまで（pdf2html:reader-document）の中央値の ms。記録がなければ null。 */
   readerDocument: number | null;
+  /** viewer が記録した pdf2html: の measure ごとの中央値の ms（段階ごとの内訳）。 */
+  stages: Record<string, number>;
   /** 目標（TARGET_MS）以内か。 */
   ok: boolean;
 }
 
-/** speed.md の頭に書く、測った環境。 */
+/** speed.md の頭に書く、測った環境。kind は papers（論文ごとの総合）か cases（fixtures の個別ケース）。 */
 export interface SpeedMeta {
   date: string;
   machine: string;
   node: string;
   runs: number;
+  kind: 'papers' | 'cases';
 }
 
 /** 配るパスの形。ファイル名から作らないので、ファイル名に何が入っていても URL のパスにならない。 */
@@ -112,6 +119,7 @@ function checkPdfFile(path: string): void {
 export function parseArgs(args: readonly string[], cwd: string): BenchOptions {
   let runs = DEFAULT_RUNS;
   let out: string | null = null;
+  let papers = false;
   const paths: string[] = [];
   for (let i = 0; i < args.length; i += 1) {
     const arg = args[i] ?? '';
@@ -120,6 +128,8 @@ export function parseArgs(args: readonly string[], cwd: string): BenchOptions {
       if (value === undefined) throw new Error('--runs の後ろに回数を渡してください');
       runs = parseRuns(value);
       i += 1;
+    } else if (arg === '--papers') {
+      papers = true;
     } else if (arg === '--out') {
       const value = args[i + 1];
       if (value === undefined || value.startsWith('-')) throw new Error('--out の後ろに結果を書くディレクトリを渡してください');
@@ -136,7 +146,8 @@ export function parseArgs(args: readonly string[], cwd: string): BenchOptions {
     checkPdfFile(path);
     return { name: `local-${String(i + 1)}.pdf`, label: printable(basename(path)), path };
   });
-  return { runs, pdfs, out };
+  if (papers && paths.length > 0) throw new Error('--papers と手元の PDF のパスは一緒に渡せません');
+  return { runs, pdfs, out, papers };
 }
 
 /** 入口が環境変数に入れた値を読み、もう一度確かめる。 */
@@ -146,8 +157,9 @@ export function readEnv(env: NodeJS.ProcessEnv): BenchOptions {
   const outText = env[ENV_OUT];
   if (outText !== undefined && outText !== '' && !isAbsolute(outText)) throw new Error(`${ENV_OUT} は絶対パスにしてください`);
   const out = outText === undefined || outText === '' ? null : outText;
+  const papers = env[ENV_ONLY_LOCAL] === '1';
   const pdfsText = env[ENV_PDFS];
-  if (pdfsText === undefined || pdfsText === '') return { runs, pdfs: [], out };
+  if (pdfsText === undefined || pdfsText === '') return { runs, pdfs: [], out, papers };
   let parsed: unknown;
   try {
     parsed = JSON.parse(pdfsText);
@@ -169,7 +181,7 @@ export function readEnv(env: NodeJS.ProcessEnv): BenchOptions {
     checkPdfFile(path);
     return { name, label: printable(label), path };
   });
-  return { runs, pdfs, out };
+  return { runs, pdfs, out, papers };
 }
 
 /**
@@ -201,31 +213,69 @@ function cell(text: string): string {
 }
 
 /**
+ * 論文ごとの表に出す段階（viewer の measure）と見出し。総合（pdf2html:after-fetch）は別の列に出す。
+ * measure ごとに起点が違うので、足しても総合にならない（extension/src/viewer/main.ts）。
+ * - pdf2html:convert は viewer を開いてから表示し終えるまで（取得 + 総合）。
+ * - pdf2html:fetch は viewer を開いてから取得し終えるまで。
+ * - pdf2html:extract と pdf2html:reader-document は、取得し終えてから。
+ * - pdf2html:render-all は、図と画像にする数式を描き始めてから描き終えるまで。
+ */
+export const PAPER_STAGES: readonly (readonly [string, string])[] = [
+  ['pdf2html:convert', '開いてから表示まで'],
+  ['pdf2html:fetch', '取得'],
+  ['pdf2html:extract', '抽出'],
+  ['pdf2html:render-all', '図の描画'],
+  ['pdf2html:reader-document', 'reader に渡す文書まで'],
+];
+
+/** 論文の結果の名前から、配るパスの添え字（「（local-1.pdf）」）を除く。 */
+export function paperTitle(title: string): string {
+  return title.replace(/（local-\d+\.pdf）$/, '');
+}
+
+/**
  * speed.md の中身。PR のコメントと CI のジョブの要約にそのまま入れる。
- * 1 秒の目標と比べるのは pdf2html:after-fetch の中央値だけで、reader に渡す文書までの時間は参考に出す（設計書 14 章「速さ」）。
+ * 1 秒の目標と比べるのは pdf2html:after-fetch（取得のあと表示まで）の中央値だけで、ほかは参考に出す（設計書 14 章「速さ」）。
+ * kind が papers なら論文ごとの総合と段階ごとの内訳を、cases なら fixtures の PDF ごとの中央値、最小、最大、1 回目を表にする。
  */
 export function buildSpeedMarkdown(meta: SpeedMeta, results: readonly SpeedResult[]): string {
-  const f = (v: number): string => v.toFixed(1);
+  const f = (v: number | undefined | null): string => (v === undefined || v === null ? '—' : v.toFixed(1));
   const over = results.filter((r) => !r.ok).length;
   const chromium = [...new Set(results.map((r) => r.chromium))].join('、');
+  const what = meta.kind === 'papers' ? '論文' : 'PDF';
   const lines = [
-    '### 変換の速さ（npm run bench）',
+    meta.kind === 'papers' ? '### 変換の速さ（論文ごとの総合）' : '### 変換の速さ（個別ケース：fixtures/pdf/）',
     '',
     `${cell(meta.date)}、${cell(meta.machine)}、Node ${cell(meta.node)}${chromium === '' ? '' : `、${cell(chromium)}`}`,
-    `各 PDF を ${String(meta.runs)} 回開き、取得を終えてから本文と数式を表示し終えるまで（pdf2html:after-fetch）の中央値を ${String(TARGET_MS)} ms と比べた。`,
+    `各${what}を ${String(meta.runs)} 回開いた中央値。総合は、取得を終えてから本文と数式を表示し終えるまで（pdf2html:after-fetch）で、${String(TARGET_MS)} ms と比べる。`,
     results.length === 0
       ? '結果がない（bench が途中で止まった）。'
       : over === 0
         ? `${String(results.length)} 件すべてが目標以内。`
         : `${String(results.length)} 件のうち ${String(over)} 件が目標を超えた。`,
     '',
-    '| PDF | 中央値 (ms) | 最小 | 最大 | 1 回目 | reader に渡す文書まで (ms) | 目標 |',
-    '|---|---:|---:|---:|---:|---:|:---:|',
-    ...results.map(
-      (r) =>
-        `| ${cell(r.title)} | ${f(r.afterFetch.median)} | ${f(r.afterFetch.min)} | ${f(r.afterFetch.max)} | ${f(r.afterFetch.first)} | ${r.readerDocument === null ? '—' : f(r.readerDocument)} | ${r.ok ? '以内' : '**超過**'} |`,
-    ),
   ];
+  if (meta.kind === 'papers') {
+    lines.push(
+      '段階ごとの値は起点が違い、足しても総合にならない。開いてから表示までと取得は viewer を開いたときから、抽出と reader に渡す文書までは取得し終えたときから、図の描画は描き始めたときから測る。',
+      '',
+      `| 論文 | 総合 (ms) | ${PAPER_STAGES.map(([, label]) => label).join(' | ')} | 目標 |`,
+      `|---|---:|${PAPER_STAGES.map(() => '---:').join('|')}|:---:|`,
+      ...results.map(
+        (r) =>
+          `| ${cell(paperTitle(r.title))} | **${f(r.afterFetch.median)}** | ${PAPER_STAGES.map(([key]) => f(r.stages[key])).join(' | ')} | ${r.ok ? '以内' : '**超過**'} |`,
+      ),
+    );
+  } else {
+    lines.push(
+      '| PDF | 総合 (ms) | 最小 | 最大 | 1 回目 | reader に渡す文書まで (ms) | 目標 |',
+      '|---|---:|---:|---:|---:|---:|:---:|',
+      ...results.map(
+        (r) =>
+          `| ${cell(r.title)} | ${f(r.afterFetch.median)} | ${f(r.afterFetch.min)} | ${f(r.afterFetch.max)} | ${f(r.afterFetch.first)} | ${f(r.readerDocument)} | ${r.ok ? '以内' : '**超過**'} |`,
+      ),
+    );
+  }
   return `${lines.join('\n')}\n`;
 }
 
@@ -246,7 +296,15 @@ export function parseSpeedData(value: unknown): SpeedData {
   const num = (v: unknown, what: string): number => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : fail(what));
   const root = obj(value, '全体');
   const m = obj(root['meta'], 'meta');
-  const meta: SpeedMeta = { date: str(m['date'], 'meta.date'), machine: str(m['machine'], 'meta.machine'), node: str(m['node'], 'meta.node'), runs: num(m['runs'], 'meta.runs') };
+  const kind = m['kind'];
+  if (kind !== 'papers' && kind !== 'cases') fail('meta.kind');
+  const meta: SpeedMeta = {
+    date: str(m['date'], 'meta.date'),
+    machine: str(m['machine'], 'meta.machine'),
+    node: str(m['node'], 'meta.node'),
+    runs: num(m['runs'], 'meta.runs'),
+    kind: kind as 'papers' | 'cases',
+  };
   if (!Array.isArray(root['results']) || root['results'].length > 1000) fail('results');
   const results = (root['results'] as unknown[]).map((item, i): SpeedResult => {
     const r = obj(item, `results[${String(i)}]`);
@@ -264,6 +322,12 @@ export function parseSpeedData(value: unknown): SpeedData {
         first: num(a['first'], 'afterFetch.first'),
       },
       readerDocument: rd === null ? null : num(rd, `results[${String(i)}].readerDocument`),
+      stages: Object.fromEntries(
+        Object.entries(obj(r['stages'], `results[${String(i)}].stages`)).map(([k, v]) => {
+          if (!/^pdf2html:[a-z-]{1,40}$/.test(k)) fail(`results[${String(i)}].stages のキー`);
+          return [k, num(v, `results[${String(i)}].stages.${k}`)];
+        }),
+      ),
       ok: r['ok'] as boolean,
     };
   });

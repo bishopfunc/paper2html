@@ -19,6 +19,7 @@ bench/
     BENCHMARK.md       見た目のベンチマークの評価の方法とケースの説明、基準の点
     RUBRIC.md          見た目のベンチマークの採点の式と基準（正本）
   speed/               速さ（Playwright）
+  shared/              速さと見た目が共通に使うもの（sha256 で固定した論文の PDF をキャッシュに用意する）
   quality/             見た目
     run.ts             入口。下の段を順に起こす
     benchmarks/        ケースの定義（論文の URL と sha256、ケースの範囲とロケーター）
