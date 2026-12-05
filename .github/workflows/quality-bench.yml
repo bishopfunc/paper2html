@@ -140,26 +140,15 @@ jobs:
         env:
           CI: 'true'
       # 速さが目標を超えても（前の手順が失敗しても）、見た目のベンチマークと報告とコメントは流す。
-      - name: 見た目のベンチマークを流す（報告は次の手順で書く）
-        if: '!cancelled()'
-        run: npm run bench:quality -- --no-report
-        env:
-          CI: 'true'
-      # 報告の HTML は、2 つのベンチマークの結果から別の手順で作る（速さの表も同じ report.html と summary.md に載せる）。
-      - name: 報告（report.html、results.csv、summary.md）を書く
+      # 速さの表は、見た目のベンチマークの報告（report.html、summary.md）に --speed で載せる。
+      - name: 見た目のベンチマークを流す
         if: '!cancelled()'
         run: |
-          shopt -s nullglob
-          dirs=(outputs/*_attention)
-          speed=outputs/speed/speed.json
-          if [ ${#dirs[@]} -eq 0 ]; then
-            echo '見た目のベンチマークの出力がないので、報告を書かない。'
-            exit 1
-          fi
-          dir="${dirs[${#dirs[@]}-1]}"
-          args=(--out "$dir" --benchmark bench/quality/benchmarks/attention.json)
-          if [ -f "$speed" ]; then args+=(--speed "$speed"); fi
-          node bench/quality/report/report.ts "${args[@]}"
+          args=()
+          if [ -f outputs/speed/speed.json ]; then args=(--speed outputs/speed/speed.json); fi
+          npm run bench:quality -- "${args[@]}"
+        env:
+          CI: 'true'
       - name: 全体の点とカテゴリごとの点と変換の速さをジョブの要約に書く
         if: always()
         run: |

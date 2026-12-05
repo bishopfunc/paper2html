@@ -24,7 +24,7 @@ npm run bench:quality -- --judge claude --model opus --concurrency 4  # claude -
 | `--model <名前>` | agy なら `gemini-4-hydrogen-low`、claude なら `sonnet` | CLI の `--model` に渡すモデル（英小文字、数字、`.`、`-` だけ） |
 | `--concurrency <数>` | agy なら `64`、claude なら `16` | VLM を同時に呼ぶ数（1〜64）。agy の既定は全ケース（53）を同時に呼ぶ |
 | `--cases <ID,...>` | （全部） | 流すケースの ID。ベンチマークにない ID を渡すと止まる |
-| `--no-report` | （報告を書く） | 最後に報告（`report.html`、`results.csv`、`summary.md`）を書かない。CI は報告を別の手順で、変換の速さの結果と合わせて書く |
+| `--speed <speed.json>` | （載せない） | 変換の速さのベンチマーク（`npm run bench -- --out`）の `speed.json` を渡すと、その表を同じ報告（`report.html`、`summary.md`）に載せる |
 | `--out <ディレクトリ>` | リポジトリの `outputs/` | 報告のディレクトリを作る親のディレクトリ。相対パスは今のディレクトリから解決する |
 
 ### 前提
@@ -71,7 +71,7 @@ CI（`.github/workflows/quality-bench.yml`）は 2 つのジョブで流す（�
 - `quality-bench-vlm`：PR の作者（手動の実行では実行した人）の Mac のセルフホストのランナー（下の「セルフホストのランナーを用意する」）で agy の VLM まで流し、artifact の `quality-bench-report-vlm` に残す。
   手動の実行と、このリポジトリのブランチからの PR だけで動き、作者の Mac が起きていてランナーが動いている間しか進まない。
   作者がランナーを登録していなければ、ジョブは待ち続け、GitHub が 24 時間で取り消す。
-  手順は、変換の速さのベンチマーク（`npm run bench -- --out outputs/speed`）、見た目のベンチマーク（`--no-report`）、報告（`report.ts --speed`）の順に分ける。
+  手順は、変換の速さのベンチマーク（`npm run bench -- --out outputs/speed`）、見た目のベンチマーク（`--speed outputs/speed/speed.json`）の順に流す。
   速さは、53 件の agy を同時に起こす前の、機械の空いているうちに測る。
   速さが目標を超えてジョブが失敗しても、見た目のベンチマークと報告とコメントは流す。
   PR では、`github-actions` が全体の点とカテゴリごとの点と変換の速さの表（`summary.md`）と、`quality-bench-report-vlm` へのリンクを PR にコメントする。

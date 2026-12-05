@@ -40,11 +40,8 @@ export interface QualityOptions {
   benchmarkPath: string;
   /** VLM で採点するか（--no-vlm で false）。 */
   vlm: boolean;
-  /**
-   * 最後に報告（report.html、results.csv、summary.md）を書くか（--no-report で false）。
-   * CI は報告を別の手順で、変換の速さの結果と合わせて書くので、ここでは書かない。
-   */
-  report: boolean;
+  /** 報告に載せる変換の速さのベンチマークの結果（npm run bench -- --out の speed.json の絶対パス）。null なら載せない。 */
+  speed: string | null;
   /** VLM の採点に使う CLI。 */
   judge: Judge;
   model: string;
@@ -91,7 +88,7 @@ export function parseCaseList(text: string): string[] {
 export function parseArgs(args: readonly string[], cwd: string, repoRoot: string): QualityOptions {
   let benchmark = DEFAULT_BENCHMARK;
   let vlm = true;
-  let report = true;
+  let speed: string | null = null;
   let judge: Judge = DEFAULT_JUDGE;
   let model: string | null = null;
   let concurrency: number | null = null;
@@ -105,8 +102,9 @@ export function parseArgs(args: readonly string[], cwd: string, repoRoot: string
       i += 1;
     } else if (arg === '--no-vlm') {
       vlm = false;
-    } else if (arg === '--no-report') {
-      report = false;
+    } else if (arg === '--speed') {
+      speed = resolve(cwd, value(args, i, arg));
+      i += 1;
     } else if (arg === '--judge') {
       judge = parseJudge(value(args, i, arg));
       i += 1;
@@ -136,7 +134,7 @@ export function parseArgs(args: readonly string[], cwd: string, repoRoot: string
     benchmark,
     benchmarkPath: join(benchmarksDir, `${benchmark}.json`),
     vlm,
-    report,
+    speed,
     judge,
     model: model ?? JUDGE_DEFAULTS[judge].model,
     concurrency: concurrency ?? JUDGE_DEFAULTS[judge].concurrency,
