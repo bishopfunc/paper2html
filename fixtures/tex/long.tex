@@ -1,0 +1,147 @@
+% 長い論文と同じくらいの規模の fixture（設計書 6 章「ページごとの抽出の並列」、14 章「速さ」）。
+% bench（bench/）が、ページごとの抽出を複数の Worker で並列にするしきい値と Worker の数を決めるのに使い、
+% E2E と結合テストが、並列の抽出の経路を通すのに使う（ADR-0011）。
+% 2 段組みで 60 ページ前後になるよう、節の本文を \longsection の型から節の番号を変えて 88 節組む。
+% 節ごとにインライン数式 6 個と別行数式 2 個を含め、4 節ごとに図か表を 1 つ置く（ラスター画像、ベクターの図、booktabs の表）。
+% フォントは文書全体で共有し、本物の長い論文に近い形にする（PDF を pdfunite でつなぐと、ページごとにフォントが分かれ、読み込みが重めに出るため）。
+% 同じ型の段落が並ぶので、読み順と見出しの確認には使わない（e2e/ は paper.tex を使う）。
+% ラスター画像（noise-*.png）は scripts/fixtures.ts が組む前に作業用のディレクトリに作る。
+% 文章はこの fixture のために書いたもので、実在の論文から写していない。
+% npm run fixtures で fixtures/pdf/long.pdf を作り直す。
+\pdftrailerid{pdf2html-long}
+\documentclass[twocolumn]{article}
+\usepackage{amsmath}
+\usepackage{amssymb}
+\usepackage{booktabs}
+\usepackage{graphicx}
+\usepackage{tikz}
+\title{A Long Fixture for Measuring Parallel Extraction}
+\author{Dana Example \and Evan Example}
+\date{}
+
+% 1 つの節。#1 は節の番号、#2 は節の題名。
+\newcommand{\longsection}[2]{%
+\section{#2}
+This part of the report looks at stage #1 of a small pipeline that sorts parcels by weight.
+Each parcel passes a scale, a camera and a gate, and the stage number tells which of these devices we change.
+We keep the same notation throughout, so that a value written as $q_{#1}$ always means the queue length after stage #1.
+The arrival rate is $\lambda = #1/4$ parcels per second, and the service rate is $\mu > \lambda$ in every case we study.
+When the queue grows, the gate slows down, and the slowdown is what this part tries to measure.
+A short trial with twenty parcels was enough to see the trend, but the numbers below come from longer runs.
+We report the mean and the spread, and we mark the runs in which the camera missed a label.
+\begin{equation}
+  W_{#1} = \frac{1}{\mu - \lambda} + \frac{#1}{2 \mu}
+\end{equation}
+The first term is the waiting time of a simple queue, and the second term is the extra delay of the gate.
+The gate needs about half a service time to open, which is where the factor of two comes from.
+If the scale reports a weight above the limit, the parcel goes to a side belt and does not enter the queue.
+This happens rarely, in fewer than $#1$ parcels out of a thousand, so we leave it out of the formula.
+
+\subsection{Measurements for stage #1}
+We ran the belt for one hour at each setting and wrote down the queue length every ten seconds.
+The readings form a sequence $r_1, r_2, \ldots, r_n$ with $n = 360$, and we smooth them with a window of five readings.
+The smoothed value follows the formula above closely, except near the start of each run, when the belt is still empty.
+We drop the first two minutes of every run for this reason.
+After that, the difference between the measured and the predicted waiting time stays below ten percent.
+\begin{equation}
+  \bar{r}_{#1} = \frac{1}{n} \sum_{k=1}^{n} r_k \approx \frac{\lambda}{\mu - \lambda}
+\end{equation}
+The camera adds a small delay of its own, which we estimate as $\delta_{#1} \le 0.#1$ seconds per parcel.
+Most of this delay comes from parcels whose labels face away from the lens.
+A second camera on the other side of the belt would remove it, but we did not test that setup.
+The operators also noted that wet labels slow the camera down, which matches the spread we see on rainy days.
+In the next stage we change one more device and repeat the same measurements, so that the two stages can be compared directly.
+}
+
+% ラスター画像の図。#1 は画像の番号（a〜d）、#2 はキャプション。
+\newcommand{\longraster}[2]{%
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\columnwidth]{noise-#1.png}
+  \caption{#2}
+\end{figure}
+}
+
+% ベクターの図。#1 は曲線をずらす量、#2 はキャプション。
+\newcommand{\longvector}[2]{%
+\begin{figure}[t]
+  \centering
+  \begin{tikzpicture}[x=0.65cm, y=0.8cm]
+    \draw[->] (0,0) -- (10.6,0);
+    \node[below=14pt] at (5,0) {minute};
+    \draw[->] (0,0) -- (0,2.8) node[above right] {queue};
+    \foreach \s in {0,...,10} {
+      \fill ({\s}, {1.2 + cos(\s * 30 + #1 * 15)}) circle (1.5pt);
+      \node[below] at ({\s}, 0) {\s};
+    }
+    \draw[domain=0:10, samples=41, smooth] plot (\x, {1.2 + cos(\x * 30 + #1 * 15)});
+  \end{tikzpicture}
+  \caption{#2}
+\end{figure}
+}
+
+% booktabs の表。#1 は表の値をずらす量、#2 はキャプション。
+\newcommand{\longtable}[2]{%
+\begin{table}[t]
+  \centering
+  \caption{#2}
+  \begin{tabular}{lrrr}
+    \toprule
+    Setting & Wait & Queue & Missed \\
+    \midrule
+    Slow & 3.#1 & 12 & 4 \\
+    Medium & 2.#1 & 9 & 3 \\
+    Fast & 1.#1 & 6 & 5 \\
+    Mixed & 2.#1 & 8 & 2 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+}
+
+% 4 つの節と、図か表を 1 つ。#1〜#4 は節の番号、#5 は図か表。
+\newcommand{\longblock}[5]{%
+\longsection{#1}{Stage #1}
+#5
+\longsection{#2}{Stage #2}
+\longsection{#3}{Stage #3}
+\longsection{#4}{Stage #4}
+}
+
+\begin{document}
+\maketitle
+\begin{abstract}
+This document exists only to measure how long the extraction of a long paper takes.
+It has eighty-eight sections with the same structure, about seven hundred formulas, twenty-two figures and tables, and a short list of references, so that its length is close to a long journal paper or a short thesis.
+\end{abstract}
+
+\longblock{1}{2}{3}{4}{\longraster{a}{Queue length at setting 1, shown as a striped raster image.}}
+\longblock{5}{6}{7}{8}{\longvector{2}{Queue length against time for setting 2.}}
+\longblock{9}{10}{11}{12}{\longtable{3}{Waiting time and missed labels for setting 3.}}
+\longblock{13}{14}{15}{16}{\longraster{b}{Queue length at setting 4, shown as a raster image of rings.}}
+\longblock{17}{18}{19}{20}{\longvector{5}{Queue length against time for setting 5.}}
+\longblock{21}{22}{23}{24}{\longtable{6}{Waiting time and missed labels for setting 6.}}
+\longblock{25}{26}{27}{28}{\longraster{c}{Queue length at setting 7, shown as a checkerboard raster image.}}
+\longblock{29}{30}{31}{32}{\longvector{8}{Queue length against time for setting 8.}}
+\longblock{33}{34}{35}{36}{\longtable{9}{Waiting time and missed labels for setting 9.}}
+\longblock{37}{38}{39}{40}{\longraster{d}{Queue length at setting 10, shown as a raster image of a diagonal gradient.}}
+\longblock{41}{42}{43}{44}{\longvector{11}{Queue length against time for setting 11.}}
+\longblock{45}{46}{47}{48}{\longtable{2}{Waiting time and missed labels for setting 12.}}
+\longblock{49}{50}{51}{52}{\longraster{a}{Queue length at setting 13, shown as a striped raster image.}}
+\longblock{53}{54}{55}{56}{\longvector{14}{Queue length against time for setting 14.}}
+\longblock{57}{58}{59}{60}{\longtable{5}{Waiting time and missed labels for setting 15.}}
+\longblock{61}{62}{63}{64}{\longraster{b}{Queue length at setting 16, shown as a raster image of rings.}}
+\longblock{65}{66}{67}{68}{\longvector{17}{Queue length against time for setting 17.}}
+\longblock{69}{70}{71}{72}{\longtable{8}{Waiting time and missed labels for setting 18.}}
+\longblock{73}{74}{75}{76}{\longraster{c}{Queue length at setting 19, shown as a checkerboard raster image.}}
+\longblock{77}{78}{79}{80}{\longvector{20}{Queue length against time for setting 20.}}
+\longblock{81}{82}{83}{84}{\longtable{1}{Waiting time and missed labels for setting 21.}}
+\longblock{85}{86}{87}{88}{\longraster{d}{Queue length at setting 22, shown as a raster image of a diagonal gradient.}}
+
+\begin{thebibliography}{9}
+\bibitem{q1} M. Example. Belts and gates in small warehouses. Notes on Sorting, 1(1):1--6, 2021.
+\bibitem{q2} N. Example. Reading labels on moving parcels. Notes on Sorting, 1(2):7--12, 2021.
+\bibitem{q3} O. Example. Queues that slow their own gates. Notes on Sorting, 2(1):1--9, 2022.
+\bibitem{q4} P. Example. Smoothing counts over short windows. Notes on Sorting, 2(2):10--14, 2022.
+\end{thebibliography}
+
+\end{document}

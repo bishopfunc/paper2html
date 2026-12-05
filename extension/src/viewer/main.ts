@@ -27,7 +27,7 @@ import { ReaderBridge } from './reader-bridge.ts';
 import { buildReaderUrl } from '../shared/reader-messages.ts';
 import { parseSrc } from './src.ts';
 import { setupTocToggle } from './toc-toggle.ts';
-import { canStartRenderHelper, ExtractClient, ExtractError } from './worker-client.ts';
+import { canStartRenderHelper, ExtractClient, ExtractError, maxExtractWorkers } from './worker-client.ts';
 
 function byId<T extends HTMLElement>(id: string, type: new () => T): T {
   const el = document.getElementById(id);
@@ -369,6 +369,11 @@ function setupOpenReader(output: ConvertOutput, renderer: RegionRenderer): void 
 async function convertPdf(src: URL): Promise<void> {
   // PDF の取得と並行して、抽出 Worker の起動とコアの WASM の初期化を始める（設計書 7 章の 8）。
   let renderer: RegionRenderer | null = null;
+  // navigator.deviceMemory は Chromium だけにあり、TypeScript の型にないので、あるときだけ読む。
+  const env = {
+    deviceMemory: (navigator as Navigator & { deviceMemory?: number }).deviceMemory,
+    hardwareConcurrency: navigator.hardwareConcurrency,
+  };
   const client = new ExtractClient({
     createWorker: () => new Worker(new URL('../extract/worker.ts', import.meta.url), { type: 'module' }),
     // 作り直した Worker が開き直せなければ、まだ描いていない図をすべて失敗の文言にする（設計書 6 章）。
@@ -376,11 +381,9 @@ async function convertPdf(src: URL): Promise<void> {
       renderer?.failAll();
     },
     // 描画の補助の Worker を足して、抽出のあとは図を 2 件ずつ描く（ADR-0011）。
-    // navigator.deviceMemory は Chromium だけにあり、TypeScript の型にないので、あるときだけ読む。
-    renderHelper: canStartRenderHelper({
-      deviceMemory: (navigator as Navigator & { deviceMemory?: number }).deviceMemory,
-      hardwareConcurrency: navigator.hardwareConcurrency,
-    }),
+    renderHelper: canStartRenderHelper(env),
+    // 長い PDF では、ページの抽出を複数の Worker に分ける（ADR-0011）。
+    extractWorkers: maxExtractWorkers(env),
   });
   const wasmReady = init();
   // 取得か抽出が先に失敗したときに、WASM の初期化の失敗が処理されない拒否として残らないようにする。
@@ -403,6 +406,8 @@ async function convertPdf(src: URL): Promise<void> {
     const data = await client.extract(bytes, resources(), (done, total) => {
       setProgress('extract', done / total);
     });
+    // 取得を終えてから抽出を終えるまで。bench が出す段階ごとの時間の 1 つ（設計書 14 章「速さ」）。
+    performance.measure('pdf2html:extract', { start: 'pdf2html:fetched', end: performance.now() });
 
     setStatus('HTML を組み立てています');
     setProgress('convert');

@@ -249,11 +249,16 @@ test.describe('reader（Web ページとして開く）', () => {
     });
     await convert(page, viewerUrl, 'large.pdf');
     // 補助を起動するかは機種で決まる（extension/src/viewer/worker-client.ts の canStartRenderHelper）。
-    const helperExpected = await page.evaluate(() => {
+    // ページごとの抽出に使う Worker も、ページの数が分かる前に起動する（maxExtractWorkers。large.pdf はしきい値より短いので、
+    // 抽出だけの Worker は load を送らずに止める）。
+    const expected = await page.evaluate(() => {
       const memory = (navigator as Navigator & { deviceMemory?: number }).deviceMemory;
-      return (memory === undefined || memory > 4) && navigator.hardwareConcurrency >= 3;
+      const cores = navigator.hardwareConcurrency;
+      const helper = (memory === undefined || memory > 4) && cores >= 3;
+      const extract = Math.max(1, Math.min(3, cores - 1, memory !== undefined && memory <= 4 ? 2 : 3));
+      return { helper, all: Math.max(helper ? 2 : 1, extract) };
     });
-    expect(workers).toBe(helperExpected ? 2 : 1);
+    expect(workers).toBe(expected.all);
     const viewerArticle = page.getByTestId('viewer-article');
     await expect(viewerArticle.locator('.is-failed')).toHaveCount(0);
     await expect(viewerArticle.locator('[aria-busy="true"]')).toHaveCount(0);

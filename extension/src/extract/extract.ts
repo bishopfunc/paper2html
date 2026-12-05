@@ -5,7 +5,7 @@
 // pdf.js の実体（PDFDocumentProxy）に頼らず、使う形だけを型にする。抽出を Node の pdfjs-dist（legacy）で
 // テストするとき、同じ関数に legacy の文書を渡せるようにするため。
 
-import type { Extracted } from '../shared/layout.ts';
+import type { Extracted, MathClass } from '../shared/layout.ts';
 import { MAX_OPERATORS_PER_PAGE, MAX_PAGES } from '../shared/limits.ts';
 import { classifyFont, fontName } from './fonts.ts';
 import { mergeBoxes } from './merge.ts';
@@ -87,6 +87,44 @@ function resolvedImageSize(objs: ObjectsLike, objId: string): readonly [number, 
   return typeof w === 'number' && typeof h === 'number' ? [w, h] : null;
 }
 
+/** Font の id を除いた、フォントの情報。抽出 Worker が文書を開いている間、かたまりをまたいで持つ。 */
+type FontMeta = Omit<FontInfo, 'id'> & { name: string; flags: number; mathClass: MathClass };
+
+/**
+ * 1 つの文書を開いている間、かたまり（extractPages の 1 回）をまたいで持つ状態（設計書 5 章「受け渡しの型の作り方」）。
+ * - fonts：pdf.js の内部のフォント名（loadedName）から、フォントの情報へ。フォントは文書で共有される（commonObjs）。
+ * - imageSizes：paintImageXObject で見た画像の画素数（paintImageXObjectRepeat が引く）。
+ * どちらも、同じ文書のインスタンスで処理した前のページの分だけを持つ。
+ */
+export interface ExtractCache {
+  fonts: Map<string, FontMeta>;
+  imageSizes: Map<string, readonly [number, number]>;
+}
+
+export function newExtractCache(): ExtractCache {
+  return { fonts: new Map(), imageSizes: new Map() };
+}
+
+/** commonObjs のフォントから、Font の id を除いた情報を作る。引けなければ名前のないフォントにする。 */
+function fontMeta(commonObjs: ObjectsLike, loadedName: string): FontMeta {
+  const obj = resolved(commonObjs, loadedName);
+  const rawName: unknown = typeof obj === 'object' && obj !== null ? Reflect.get(obj, 'name') : undefined;
+  const name = fontName(typeof rawName === 'string' ? rawName : '');
+  const cls = classifyFont(name);
+  const matrix: unknown = typeof obj === 'object' && obj !== null ? Reflect.get(obj, 'fontMatrix') : undefined;
+  const m0 = Array.isArray(matrix) || ArrayBuffer.isView(matrix) ? (matrix as ArrayLike<unknown>)[0] : undefined;
+  const widthScale = finiteOr(m0, DEFAULT_WIDTH_SCALE);
+  const vertical = typeof obj === 'object' && obj !== null && Reflect.get(obj, 'vertical') === true;
+  return {
+    name,
+    flags: cls.flags,
+    mathClass: cls.mathClass,
+    widthScale: widthScale === 0 ? DEFAULT_WIDTH_SCALE : widthScale,
+    ...fontMetrics(obj),
+    vertical,
+  };
+}
+
 /**
  * 文書の全ページから受け渡しの型を作る。上限を超えたら LimitError を投げる。
  * @param onPage 1 ページを処理し終えるたびに、処理し終えたページの数と文書のページの数で呼ぶ（viewer の進み具合の表示）。
@@ -96,11 +134,34 @@ export async function extractDocument(
   onPage?: (done: number, total: number) => void,
 ): Promise<Extracted> {
   if (doc.numPages > MAX_PAGES) throw new LimitError('pages', MAX_PAGES);
+  return extractPages(doc, 0, doc.numPages, newExtractCache(), onPage);
+}
+
+/**
+ * ページの番号（0 から数える）が start 以上 end 未満のページから、そのかたまりだけで閉じた受け渡しの型を作る
+ * （設計書 6 章「ページごとの抽出の並列」）。上限を超えたら LimitError を投げる。
+ * PageInfo の index は文書の中のページの番号にし、各列の始まりの位置、ImageRef の id、Font の id は、かたまりの中で 0 から数える。
+ * Font は、かたまりの中で初めて使ったときに足す。全ページを 1 つのかたまりにすれば、逐次の抽出と同じ結果になる。
+ * @param cache 同じ文書のインスタンスで前に処理したかたまりと共有する状態。
+ * @param onPage 1 ページを処理し終えるたびに、処理し終えたページの番号（1 から数える）と文書のページの数で呼ぶ。
+ */
+export async function extractPages(
+  doc: DocumentLike,
+  start: number,
+  end: number,
+  cache: ExtractCache,
+  onPage?: (done: number, total: number) => void,
+): Promise<Extracted> {
+  if (doc.numPages > MAX_PAGES) throw new LimitError('pages', MAX_PAGES);
+  if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 || start > end || end > doc.numPages) {
+    // 13 章「pdf.js の解析の失敗」。
+    throw new Error('ページの範囲が範囲外');
+  }
   const builder = new ExtractBuilder();
-  // pdf.js の内部のフォント名（loadedName）から、フォントの情報へ。フォントは文書で共有される（commonObjs）。
+  // loadedName から、このかたまりの Font の id つきの情報へ。
   const fonts = new Map<string, FontInfo>();
-  const imageSizes = new Map<string, readonly [number, number]>();
-  for (let p = 1; p <= doc.numPages; p += 1) {
+  const { imageSizes } = cache;
+  for (let p = start + 1; p <= end; p += 1) {
     const page = await doc.getPage(p);
     try {
       const viewport = page.getViewport({ scale: 1 });
@@ -119,21 +180,14 @@ export async function extractDocument(
       const font = (loadedName: string): FontInfo => {
         const known = fonts.get(loadedName);
         if (known !== undefined) return known;
-        // フォントは getOperatorList の後に commonObjs から引く。引けなければ例外にせず、名前のないフォントにする。
-        const obj = resolved(page.commonObjs, loadedName);
-        const rawName: unknown = typeof obj === 'object' && obj !== null ? Reflect.get(obj, 'name') : undefined;
-        const name = fontName(typeof rawName === 'string' ? rawName : '');
-        const cls = classifyFont(name);
-        const matrix: unknown = typeof obj === 'object' && obj !== null ? Reflect.get(obj, 'fontMatrix') : undefined;
-        const m0 = Array.isArray(matrix) || ArrayBuffer.isView(matrix) ? (matrix as ArrayLike<unknown>)[0] : undefined;
-        const widthScale = finiteOr(m0, DEFAULT_WIDTH_SCALE);
-        const vertical = typeof obj === 'object' && obj !== null && Reflect.get(obj, 'vertical') === true;
-        const info: FontInfo = {
-          id: builder.addFont(name, cls.flags, cls.mathClass),
-          widthScale: widthScale === 0 ? DEFAULT_WIDTH_SCALE : widthScale,
-          ...fontMetrics(obj),
-          vertical,
-        };
+        // フォントは getOperatorList の後に commonObjs から引く。前のかたまりで引いたものは cache から使う。
+        let meta = cache.fonts.get(loadedName);
+        if (meta === undefined) {
+          meta = fontMeta(page.commonObjs, loadedName);
+          cache.fonts.set(loadedName, meta);
+        }
+        const { name, flags, mathClass, ...rest } = meta;
+        const info: FontInfo = { id: builder.addFont(name, flags, mathClass), ...rest };
         fonts.set(loadedName, info);
         return info;
       };

@@ -4,12 +4,23 @@
 import { describe, expect, it } from 'vitest';
 import { ExtractBuilder } from '../src/extract/pack.ts';
 import { MathClass } from '../src/shared/layout.ts';
-import { MAX_CONCURRENT_RENDERS, MAX_PDF_BYTES_FOR_HELPER } from '../src/shared/limits.ts';
+import {
+  EXTRACT_CHUNK_PAGES,
+  EXTRACT_TIMEOUT_MS,
+  MAX_CONCURRENT_RENDERS,
+  MAX_EXTRACT_WORKERS,
+  MAX_PDF_BYTES_FOR_HELPER,
+  PARALLEL_EXTRACT_MIN_PAGES,
+} from '../src/shared/limits.ts';
+import { mergeExtracted } from '../src/shared/merge-extracted.ts';
 import type { PdfjsResources } from '../src/shared/messages.ts';
 import {
   canStartRenderHelper,
   ExtractClient,
   ExtractError,
+  extractWorkersForBytes,
+  extractWorkersForPages,
+  maxExtractWorkers,
   RenderError,
   type RegionRequest,
 } from '../src/viewer/worker-client.ts';
@@ -682,5 +693,258 @@ describe('ExtractClient の描画の補助の Worker（ADR-0011）', () => {
     expect(renderRequests(main).map((r) => r.index)).toEqual([0, 1]);
     main.reply({ type: 'regionRendered', requestId: lastRequestId(main), kind: 'figure', index: 1, blob: webp() });
     await expect(second).resolves.toBeInstanceOf(Blob);
+  });
+});
+
+describe('ページごとの抽出の Worker の数（ADR-0011）', () => {
+  it('機種からは、メインスレッドに 1 コアを残して上限までにし、deviceMemory が 4 GB 以下なら 2 つまでにする', () => {
+    expect(MAX_EXTRACT_WORKERS).toBe(3);
+    expect(maxExtractWorkers({ deviceMemory: 8, hardwareConcurrency: 10 })).toBe(3);
+    expect(maxExtractWorkers({ deviceMemory: undefined, hardwareConcurrency: 3 })).toBe(2);
+    expect(maxExtractWorkers({ deviceMemory: 4, hardwareConcurrency: 10 })).toBe(2);
+    expect(maxExtractWorkers({ deviceMemory: 8, hardwareConcurrency: 2 })).toBe(1);
+    expect(maxExtractWorkers({ deviceMemory: 8, hardwareConcurrency: undefined })).toBe(1);
+  });
+
+  it('PDF が大きいほど、写しを持つ Worker の数を減らす', () => {
+    expect(extractWorkersForBytes(1024 * 1024)).toBeGreaterThanOrEqual(3);
+    expect(extractWorkersForBytes(100 * 1024 * 1024)).toBe(3);
+    expect(extractWorkersForBytes(200 * 1024 * 1024)).toBe(1);
+  });
+
+  it('しきい値より短い文書は Worker 0 だけにし、長い文書は 1 つあたり 8 ページ以上にする', () => {
+    expect(extractWorkersForPages(PARALLEL_EXTRACT_MIN_PAGES - 1, 3)).toBe(1);
+    expect(extractWorkersForPages(PARALLEL_EXTRACT_MIN_PAGES, 3)).toBeGreaterThan(1);
+    expect(extractWorkersForPages(16, 3)).toBe(2);
+    expect(extractWorkersForPages(17, 3)).toBe(3);
+    expect(extractWorkersForPages(57, 2)).toBe(2);
+    expect(extractWorkersForPages(500, 3)).toBe(3);
+  });
+});
+
+/** ページごとの抽出を使う ExtractClient。workers[0] が Worker 0、workers[1] が描画の補助、workers[2] が抽出だけの Worker。 */
+function parallelSetup() {
+  const workers: FakeWorker[] = [];
+  const clock = new FakeClock();
+  const client = new ExtractClient({
+    renderHelper: true,
+    extractWorkers: 3,
+    createWorker: () => {
+      const w = new FakeWorker();
+      workers.push(w);
+      return w as unknown as Worker;
+    },
+    setTimeout: clock.setTimeout,
+    clearTimeout: clock.clearTimeout,
+  });
+  const [main, helper, extra] = workers;
+  if (main === undefined || helper === undefined || extra === undefined) throw new Error('Worker が 3 つ作られていない');
+  return { main, helper, extra, workers, clock, client };
+}
+
+/** ページ start 以上 end 未満の、かたまりの中で閉じた受け渡しの型（ページごとに字形 1 つ）。 */
+function chunk(start: number, end: number) {
+  const b = new ExtractBuilder();
+  const font = b.addFont('CMR10', 0, MathClass.None);
+  for (let p = start; p < end; p += 1) {
+    b.beginPage(p, 64, 64);
+    b.addGlyph({ text: 'a', x: p, y: 0, w: 1, h: 1, depth: 0, fontId: font, size: 1 });
+    b.endPage();
+  }
+  return b.build();
+}
+
+interface PagesRequest {
+  type: 'extractPages';
+  requestId: number;
+  start: number;
+  end: number;
+}
+
+function pagesRequests(worker: FakeWorker): PagesRequest[] {
+  return worker.posted.filter((m) => (m as { type: string }).type === 'extractPages') as PagesRequest[];
+}
+
+/** worker に頼んだ最後のかたまりを、その範囲の受け渡しの型で返す（end は numPages で頭打ちにする）。 */
+function replyPages(worker: FakeWorker, numPages: number) {
+  const last = pagesRequests(worker).at(-1);
+  if (last === undefined) throw new Error('extractPages を送っていない');
+  const data = chunk(last.start, Math.min(last.end, numPages));
+  worker.reply({ type: 'pagesExtracted', requestId: last.requestId, data });
+  return data;
+}
+
+describe('ExtractClient のページごとの抽出（ADR-0011）', () => {
+  // しきい値の初期値を bench で決め直しても通るよう、ページの番号はしきい値からの差で書く。
+  const T = PARALLEL_EXTRACT_MIN_PAGES;
+  it('Worker 0 と描画の補助に load を送り、Worker 0 には loaded を待たずに先頭のページを頼む。抽出だけの Worker にはまだ送らない', () => {
+    const { main, helper, extra, client } = parallelSetup();
+    void client.extract(PDF, RESOURCES);
+    expect(main.posted).toEqual([
+      { type: 'load', pdf: expect.any(ArrayBuffer), resources: RESOURCES },
+      { type: 'extractPages', requestId: expect.any(Number), start: 0, end: PARALLEL_EXTRACT_MIN_PAGES },
+    ]);
+    expect(helper.posted).toEqual([{ type: 'load', pdf: expect.any(ArrayBuffer), resources: RESOURCES }]);
+    expect(extra.posted).toEqual([]);
+  });
+
+  it('しきい値より短い文書は、Worker 0 の 1 つのかたまりをそのまま返し、抽出だけの Worker を止め、進み具合はページごとに伝える', async () => {
+    const { main, extra, client } = parallelSetup();
+    const progress: [number, number][] = [];
+    const promise = client.extract(PDF, RESOURCES, (done, total) => progress.push([done, total]));
+    main.reply({ type: 'loaded', numPages: 10 });
+    expect(10).toBeLessThan(T);
+    expect(extra.terminated).toBe(true);
+    expect(extra.posted).toEqual([]);
+    main.reply({ type: 'progress', done: 1, total: 10 });
+    const data = replyPages(main, 10);
+    await expect(promise).resolves.toBe(data);
+    expect(progress).toEqual([
+      [1, 10],
+      [10, 10],
+    ]);
+  });
+
+  it('長い文書は、残りのページを 4 ページずつ手の空いた Worker に頼み、ページの順につなぐ。終えたら抽出だけの Worker を止める', async () => {
+    const { main, helper, extra, client } = parallelSetup();
+    const numPages = T + 16;
+    const progress: number[] = [];
+    const promise = client.extract(PDF, RESOURCES, (done) => progress.push(done));
+    main.reply({ type: 'loaded', numPages });
+    expect(extra.posted).toEqual([{ type: 'load', pdf: expect.any(ArrayBuffer), resources: RESOURCES }]);
+    helper.reply({ type: 'loaded', numPages });
+    extra.reply({ type: 'loaded', numPages });
+    expect(EXTRACT_CHUNK_PAGES).toBe(4);
+    expect(pagesRequests(helper).map((r) => [r.start, r.end])).toEqual([[T, T + 4]]);
+    expect(pagesRequests(extra).map((r) => [r.start, r.end])).toEqual([[T + 4, T + 8]]);
+    // 返る順はページの順でなくてよい。
+    const parts = new Map<number, ReturnType<typeof chunk>>();
+    parts.set(T + 4, replyPages(extra, numPages));
+    expect(pagesRequests(extra).map((r) => r.start)).toEqual([T + 4, T + 8]);
+    parts.set(T, replyPages(helper, numPages));
+    expect(pagesRequests(helper).map((r) => r.start)).toEqual([T, T + 12]);
+    parts.set(T + 8, replyPages(extra, numPages));
+    parts.set(T + 12, replyPages(helper, numPages));
+    expect(extra.terminated).toBe(false);
+    parts.set(0, replyPages(main, numPages));
+    const result = await promise;
+    const expected = mergeExtracted([0, T, T + 4, T + 8, T + 12].map((s) => parts.get(s) ?? chunk(0, 0)));
+    expect(result).toEqual(expected);
+    expect(extra.terminated).toBe(true);
+    expect(helper.terminated).toBe(false);
+    expect(progress).toEqual([4, 8, 12, 16, numPages]);
+  });
+
+  it('頼んだ範囲と違うかたまりと、ほかの Worker に頼んだ要求の ID の応答は捨てる（セキュリティ）', async () => {
+    const { main, helper, extra, client } = parallelSetup();
+    const promise = client.extract(PDF, RESOURCES);
+    const settled = settledFlag(promise);
+    main.reply({ type: 'loaded', numPages: T + 6 });
+    helper.reply({ type: 'loaded', numPages: T + 6 });
+    extra.reply({ type: 'loaded', numPages: T + 6 });
+    const helperId = pagesRequests(helper)[0]?.requestId;
+    helper.reply({ type: 'pagesExtracted', requestId: helperId, data: chunk(T, T + 3) });
+    extra.reply({ type: 'pagesExtracted', requestId: helperId, data: chunk(T, T + 4) });
+    main.reply({ type: 'pagesExtracted', requestId: pagesRequests(main)[0]?.requestId, data: chunk(0, T - 1) });
+    await Promise.resolve();
+    expect(settled()).toBe(false);
+    replyPages(helper, T + 6);
+    replyPages(extra, T + 6);
+    replyPages(main, T + 6);
+    await expect(promise).resolves.toBeDefined();
+  });
+
+  it('かたまりが失敗したら新しく頼まず、頼んだ分を待ってから、ページの番号のいちばん小さい失敗で全体を失敗にする', async () => {
+    const { main, helper, extra, client } = parallelSetup();
+    const promise = client.extract(PDF, RESOURCES);
+    const settled = settledFlag(promise);
+    main.reply({ type: 'loaded', numPages: T + 16 });
+    helper.reply({ type: 'loaded', numPages: T + 16 });
+    extra.reply({ type: 'loaded', numPages: T + 16 });
+    const extraId = pagesRequests(extra)[0]?.requestId;
+    extra.reply({ type: 'failed', kind: 'limit', limitItem: 'operators', limit: 1_000_000, requestId: extraId });
+    expect(pagesRequests(extra)).toHaveLength(1);
+    const helperId = pagesRequests(helper)[0]?.requestId;
+    helper.reply({ type: 'failed', kind: 'parse', requestId: helperId });
+    expect(pagesRequests(helper)).toHaveLength(1);
+    await Promise.resolve();
+    expect(settled()).toBe(false);
+    replyPages(main, T + 16);
+    await expect(promise).rejects.toMatchObject({ kind: 'parse' });
+    expect(extra.terminated).toBe(true);
+  });
+
+  it('全体の締め切りを過ぎたら、使っている Worker をすべて止めて timeout で失敗する', async () => {
+    const { main, helper, extra, clock, client } = parallelSetup();
+    const promise = client.extract(PDF, RESOURCES);
+    main.reply({ type: 'loaded', numPages: T + 16 });
+    expect(clock.delays()).toEqual([EXTRACT_TIMEOUT_MS]);
+    clock.fireDelay(EXTRACT_TIMEOUT_MS);
+    await expect(promise).rejects.toMatchObject({ kind: 'timeout' });
+    expect([main.terminated, helper.terminated, extra.terminated]).toEqual([true, true, true]);
+  });
+
+  it('Worker 0 が開けなければ、その種類で失敗する', async () => {
+    const { main, client } = parallelSetup();
+    const promise = client.extract(PDF, RESOURCES);
+    main.reply({ type: 'failed', kind: 'password' });
+    await expect(promise).rejects.toMatchObject({ kind: 'password' });
+  });
+
+  it('描画の補助が開けなければ、補助を止めて、残りの Worker で抽出を続ける', async () => {
+    const { main, helper, extra, client } = parallelSetup();
+    const promise = client.extract(PDF, RESOURCES);
+    main.reply({ type: 'loaded', numPages: T + 6 });
+    helper.reply({ type: 'failed', kind: 'parse' });
+    expect(helper.terminated).toBe(true);
+    extra.reply({ type: 'loaded', numPages: T + 6 });
+    replyPages(extra, T + 6);
+    replyPages(extra, T + 6);
+    expect(pagesRequests(extra).map((r) => r.start)).toEqual([T, T + 4]);
+    replyPages(main, T + 6);
+    const result = await promise;
+    expect(result.pages.length / 12).toBe(T + 6);
+  });
+
+  it('かたまりを処理している間に Worker が error を出したら、全体を parse で失敗にする', async () => {
+    const { main, helper, extra, client } = parallelSetup();
+    const promise = client.extract(PDF, RESOURCES);
+    main.reply({ type: 'loaded', numPages: T + 6 });
+    helper.reply({ type: 'loaded', numPages: T + 6 });
+    extra.reply({ type: 'loaded', numPages: T + 6 });
+    extra.dispatchEvent(new Event('error'));
+    await expect(promise).rejects.toMatchObject({ kind: 'parse' });
+    expect(extra.terminated).toBe(true);
+  });
+
+  it('release では、抽出を parse で失敗させ、すべての Worker を止める', async () => {
+    const { main, helper, extra, client } = parallelSetup();
+    const promise = client.extract(PDF, RESOURCES);
+    main.reply({ type: 'loaded', numPages: T + 6 });
+    client.release();
+    await expect(promise).rejects.toMatchObject({ kind: 'parse' });
+    expect([main.terminated, helper.terminated, extra.terminated]).toEqual([true, true, true]);
+  });
+
+  it('抽出を終えたあとで描画の補助が load を処理し終えたら、そこから補助にも描く要求を送る', async () => {
+    const { main, helper, client } = parallelSetup();
+    const promise = client.extract(PDF, RESOURCES);
+    main.reply({ type: 'loaded', numPages: 10 });
+    replyPages(main, 10);
+    await promise;
+    const renders = [0, 1].map((index) => client.renderRegion({ ...REGION, index }));
+    expect(renderRequests(main).map((r) => r.index)).toEqual([0]);
+    expect(renderRequests(helper)).toEqual([]);
+    helper.reply({ type: 'loaded', numPages: 10 });
+    expect(renderRequests(helper).map((r) => r.index)).toEqual([1]);
+    main.reply({ type: 'regionRendered', requestId: lastRequestId(main), kind: 'figure', index: 0, blob: webp() });
+    helper.reply({ type: 'regionRendered', requestId: lastRequestId(helper), kind: 'figure', index: 1, blob: webp() });
+    await expect(Promise.all(renders)).resolves.toHaveLength(2);
+  });
+
+  it('extractWorkers を渡さなければ、これまでどおり Worker 0 に extract を送る', () => {
+    const { worker, client } = setup();
+    void client.extract(PDF, RESOURCES);
+    expect((worker.posted[0] as { type: string }).type).toBe('extract');
   });
 });

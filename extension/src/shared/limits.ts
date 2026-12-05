@@ -58,6 +58,18 @@ export const RENDER_TIMEOUT_MS = 10_000;
 export const MAX_CONCURRENT_RENDERS = 2;
 /** 描画の補助の Worker を起動する PDF のバイト数の上限（50 MB、初期値。ADR-0011）。PDF をもう 1 つ持つため。 */
 export const MAX_PDF_BYTES_FOR_HELPER = 50 * 1024 * 1024;
+/** ページごとの抽出に使う抽出 Worker の数の上限（Worker 0 を含む。初期値。ADR-0011）。 */
+export const MAX_EXTRACT_WORKERS = 3;
+/** ページごとの抽出を複数の Worker に分ける、文書のページの数の下限（初期値。ADR-0011）。これより少なければ Worker 0 だけで抽出する。 */
+export const PARALLEL_EXTRACT_MIN_PAGES = 12;
+/** ページごとの抽出で、Worker 1 つあたりに割り当てるページの数の下限（初期値）。Worker の数を ceil(ページ数 / これ) 以下にする。 */
+export const MIN_PAGES_PER_WORKER = 8;
+/** ページごとの抽出で、1 回の extractPages で頼むページの数（初期値）。 */
+export const EXTRACT_CHUNK_PAGES = 4;
+/** ページごとの抽出で、PDF の写しと Worker の分として見込むメモリーの合計の上限（512 MB、初期値）。 */
+export const PARALLEL_EXTRACT_MEMORY_BYTES = 512 * 1024 * 1024;
+/** ページごとの抽出で、Worker 1 つが PDF の写しのほかに使うと見込むメモリー（64 MB、初期値）。 */
+export const EXTRACT_WORKER_OVERHEAD_BYTES = 64 * 1024 * 1024;
 /** Worker の中で renderTask.cancel() を呼ぶまでの時間（ミリ秒、提案）。 */
 export const WORKER_RENDER_TIMEOUT_MS = 8_000;
 /** `%PDF-` を探す先頭のバイト数。 */
