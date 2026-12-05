@@ -975,10 +975,11 @@ pub(crate) fn find_display(
                 ops.push((a.x, b.right));
             }
         }
-        // 背の高い左の区切り（CMEX）の右から、対になる右の区切り（なければ段の右端）までの範囲。
+        // 背の高い左の区切り（CMEX）の右から、対になる右の区切りまでの範囲。
         // 行列と cases の各行は、区切りの内側に縦に並ぶ別々の行になるため、区切りの行と同じ候補にまとめる。
-        // (内側の左端, 内側の右端, 区切りの左端, 縦の範囲)
-        let mut delims: Vec<(Coord, Coord, Coord, Rect)> = Vec::new();
+        let mut paired: Vec<(Coord, Coord)> = Vec::new();
+        // 対になる右の区切りが同じ行にない左の区切り：(区切りの右端, 区切りの左端, 縦の範囲)
+        let mut unpaired: Vec<(Coord, Coord, Rect)> = Vec::new();
         for (k, g) in info.glyphs.iter().enumerate().take(info.body_len()) {
             if let Sym::Delim(_, true, _) = symbols::lookup(g.kind, g.text) {
                 if g.kind != FontKind::LargeSymbol {
@@ -989,9 +990,11 @@ pub(crate) fn find_display(
                         && matches!(symbols::lookup(h.kind, h.text), Sym::Delim(_, false, _))
                 });
                 match partner {
-                    Some(h) => delims.push((g.right, h.x, Coord::MIN, lb)),
-                    None => {
-                        // 対になる右の区切りが同じ行にない（cases の `\{`）。区切りの字形だけの行の断片になり、
+                    Some(h) => paired.push((g.right, h.x)),
+                    // 本文の行の区切り（行末で分かれたインライン数式の `\bigl\{`）は cases にしない。
+                    // 下の別行数式が本文の行にまとまり、数式の字形の割合を満たさなくなるため（レビューの指摘、2026-12-05）。
+                    None if info.mathish() => {
+                        // cases の `\{`。区切りの字形だけの行の断片になり、
                         // 行の右端では内側の範囲が空になるので、段の右端までを内側にする。
                         // 縦の範囲は、区切りの上端から、ベースラインの下へフォントサイズの 3 倍まで（cmex10 の最も大きい区切り）とする。
                         // pdf.js の CMEX の字形の縦の範囲は実際よりずっと小さく、cases の 2 行目まで届かないため
@@ -1005,24 +1008,48 @@ pub(crate) fn find_display(
                             w: g.right.saturating_sub(g.x),
                             h: bottom.saturating_sub(g.top).max(0),
                         };
-                        delims.push((g.right, col_right, g.x, rect.union(&lb)));
+                        unpaired.push((g.right, g.x, rect.union(&lb)));
                     }
+                    None => {}
                 }
             }
         }
-        for (x0, x1, left_edge, reach) in delims {
+        for (x0, x1) in paired {
             for (mi, other) in infos.iter().enumerate() {
                 if mi == li {
                     continue;
                 }
                 let Some(ob) = other.bbox else { continue };
-                // 対のない区切りでは、区切りより左から始まる行（別行数式の後ろの本文の行）を入れない。
-                if any_center_within(other, x0, x1)
-                    && ob.x >= left_edge
-                    && vertical_gap(&reach, &ob) <= near
-                {
+                if any_center_within(other, x0, x1) && vertical_gap(&lb, &ob) <= near {
                     union(&mut parent, li, mi);
                 }
+            }
+        }
+        for (x0, left_edge, reach) in unpaired {
+            // 区切りより左から始まる行（別行数式の後ろの本文の行）は入れない。
+            let mut rows: Vec<(usize, Rect)> = infos
+                .iter()
+                .enumerate()
+                .filter(|&(mi, _)| mi != li)
+                .filter_map(|(mi, other)| {
+                    let ob = other.bbox?;
+                    (any_center_within(other, x0, col_right)
+                        && ob.x >= left_edge
+                        && vertical_gap(&reach, &ob) <= near)
+                        .then_some((mi, ob))
+                })
+                .collect();
+            // 区切りの行から上から順に、縦の隙間が 1.0 倍以内で連なる行だけを入れる。
+            // 縦の範囲は最も大きい区切りの高さで、cases の下端より下まで届くので、
+            // すぐ下の別の別行数式を cases の行にしないため（レビューの指摘、2026-12-05）。
+            rows.sort_by_key(|&(_, ob)| (ob.y, ob.x));
+            let mut acc = lb;
+            for (mi, ob) in rows {
+                if vertical_gap(&acc, &ob) > near {
+                    break;
+                }
+                acc = acc.union(&ob);
+                union(&mut parent, li, mi);
             }
         }
         if !ops.is_empty() {

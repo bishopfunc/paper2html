@@ -3,5 +3,5 @@
 % extension/test/integration/math-katex.test.ts が KaTeX で描けることを確かめる。
 F(u) = \sum_{a \in S}G_{a}(u_{a}) + \lambda_{t}\sum_{ab \in \mathcal{M}}H_{ab}(u_{a},u_{b})
 \hat{u} = \argmin_{u}F(u)
-H(u_{a},u_{b}) \overset{\text{def}}{=} \begin{cases} 1 - W_{ab} & \text{if}u_{a} = u_{b}, \\ W_{ab} & \text{otherwise}. \end{cases}
+H(u_{a},u_{b}) \overset{\text{def}}{=} \begin{cases} 1 - W_{ab} & \text{if }u_{a} = u_{b}, \\ W_{ab} & \text{otherwise}. \end{cases}
 H_{ab}(u_{a},u_{b}) = e^{-\frac{\parallel a - b\parallel_{2}^{2}}{2\tau_{s}^{2}}}H(u_{a},u_{b}),

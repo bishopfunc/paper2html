@@ -816,8 +816,9 @@ impl<'a> Builder<'a> {
         items.sort_by_key(|it| (it.rect.x, it.rect.y));
         self.take_accents(&mut items, depth)?;
         let (base_y, base_size) = self.reference(&items);
-        self.take_oversets(&mut items, depth, base_y, base_size)?;
+        // 大きな演算子の真上の添字を先に箱にする。`=` の直後の `\sum^{2n}` の `2` を、`=` の上の字に取り込まないため。
         self.take_large_ops(&mut items, depth, base_y, base_size)?;
+        self.take_oversets(&mut items, depth, base_y, base_size)?;
         items.sort_by_key(|it| (it.rect.x, it.rect.y));
         let entries = self.take_scripts(items, depth, base_y, base_size)?;
         let nodes = self.make_nodes(&entries)?;
@@ -917,10 +918,12 @@ impl<'a> Builder<'a> {
         Ok(())
     }
 
-    /// 6 の続き（関係の記号の上の字）：関係の記号（`=` など）の上の、上付きの位置にある小さい字形の続きの、
+    /// 7 の続き（関係の記号の上の字）：関係の記号（`=` など）の上の、上付きの位置にある小さい字形の続きの、
     /// 横の中央が関係の記号の横の中央と本文のフォントサイズの 0.1 倍以内でそろえば、`\overset{…}{=}` にする。
     /// 8 の上付きに回すと、`\overset{def}{=}` の d が `=` の左の字形の上付きに、ef が `=` の上付きに分かれるため
     /// （Kim18a の式 (5) と `math-limits.tex`、2026-12-05）。
+    /// 続きは、関係の記号の横の範囲と重なる字形から始め、同じベースラインで隙間のない字形だけを左右に足す。
+    /// 関係の記号の左右の近くにある字形をすべて集めると、`a^{2} = \sum` の a の上付きを取り込むため（レビューの指摘、2026-12-05）。
     fn take_oversets(
         &mut self,
         items: &mut Vec<Item>,
@@ -945,19 +948,41 @@ impl<'a> Builder<'a> {
                 k += 1;
                 continue;
             }
-            let over: Vec<usize> = (0..items.len())
+            let raised = |x: &Item| {
+                !matches!(x.kind, Kind::Rule)
+                    && detect::smaller(x.size, rel.size)
+                    && i64::from(base_y) - i64::from(x.baseline) >= raise
+            };
+            let mut over: Vec<usize> = (0..items.len())
                 .filter(|&j| j != k)
                 .filter(|&j| {
                     items.get(j).is_some_and(|x| {
-                        let cx = i64::from(x.center_x());
-                        !matches!(x.kind, Kind::Rule)
-                            && detect::smaller(x.size, rel.size)
-                            && i64::from(base_y) - i64::from(x.baseline) >= raise
-                            && cx >= i64::from(rel.rect.x) - near
-                            && cx <= i64::from(rel.rect.right()) + near
+                        raised(x) && x.rect.x < rel.rect.right() && x.rect.right() > rel.rect.x
                     })
                 })
                 .collect();
+            // 同じベースラインで、隙間が単語の間の空白より狭い字形を左右に足す（関係の記号より幅の広い上の字）。
+            let mut grown = !over.is_empty();
+            while grown {
+                grown = false;
+                for (j, x) in items.iter().enumerate() {
+                    if j == k || over.contains(&j) || !raised(x) {
+                        continue;
+                    }
+                    let joins = over.iter().filter_map(|&o| items.get(o)).any(|o| {
+                        let gap = (i64::from(x.rect.x) - i64::from(o.rect.right()))
+                            .max(i64::from(o.rect.x) - i64::from(x.rect.right()));
+                        (i64::from(x.baseline) - i64::from(o.baseline)).abs() <= tol
+                            && gap <= thresholds::SPACE_GAP.of(o.size)
+                            && (i64::from(x.center_x()) - i64::from(rel.center_x())).abs()
+                                <= i64::from(rel.rect.w) / 2 + near
+                    });
+                    if joins {
+                        over.push(j);
+                        grown = true;
+                    }
+                }
+            }
             let parts: Vec<Item> = over.iter().filter_map(|&j| items.get(j).copied()).collect();
             let Some(span) = union_all(&parts) else {
                 k += 1;
@@ -1402,7 +1427,29 @@ impl<'a> Builder<'a> {
                             > thresholds::SPACE_GAP.of(g.size)
                     });
                     let node = if run >= 2 && (gap_before && gap_after || !cmr) {
-                        self.alloc(Node::Text(word))
+                        // 語と隣の普通の字形の間の空白を、`\text{…}` の中に残す。数式のモードでは空白が消え、
+                        // `\text{if } u_a` が「ifu_a」と詰まって描かれるため（`math-limits.tex` の cases、2026-12-05）。
+                        // 関係と演算の記号の隣は、書き出しが数式の空白を入れるので足さない。
+                        let ordinary = |x: Option<&Item>| {
+                            x.is_some_and(|x| {
+                                !matches!(x.kind, Kind::Rule)
+                                    && self.glyph_of(x).is_none_or(|xg| {
+                                        !xg.ch.is_some_and(symbols::is_relation_or_operator)
+                                    })
+                            })
+                        };
+                        let mut text = Vec::with_capacity(word.len() + 2);
+                        if k > 0
+                            && gap_before
+                            && ordinary(k.checked_sub(1).and_then(|p| items.get(p)))
+                        {
+                            text.push(b' ');
+                        }
+                        text.extend_from_slice(&word);
+                        if gap_after && ordinary(items.get(k + run)) {
+                            text.push(b' ');
+                        }
+                        self.alloc(Node::Text(text))
                     } else {
                         let mut chars = Vec::with_capacity(word.len());
                         for &b in &word {
