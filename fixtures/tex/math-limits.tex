@@ -1,0 +1,47 @@
+% 別行数式の真下の添字と飾りを確かめる確認用の論文（Times と mathptm。設計書 7 章「別行数式とインライン数式」、14 章「数式」）。
+% 実在の論文の reader で、大きな記号の真下の添字、argmin の真下の添字、\overset の上の字、cases の 2 行目、
+% 指数の中の分数の添字と上付きが崩れたため置く（2026-12-05）。
+% mathptm は大きな記号を Symbol の字形（StandardSymL）で組むので、∑ の字形のフォントは大きな記号のフォントにならない。
+% \mathcal は cmsy に戻す（崩れた論文と同じく、\mathcal の字を CMSY で組むため）。
+% 期待する別行数式の TeX は fixtures/tex/math-limits.display.txt に書く。
+% npm run fixtures で fixtures/pdf/math-limits.pdf を作り直し、node scripts/extract-fixtures.ts math-limits で JSON を作り直す。
+\pdftrailerid{pdf2html-math-limits}
+\documentclass[twocolumn]{article}
+\usepackage{times}
+\usepackage{mathptm}
+\usepackage{amsmath}
+\DeclareMathAlphabet{\mathcal}{OMS}{cmsy}{m}{n}
+\pagestyle{empty}
+\title{Limits Under Large Operators}
+\author{Alice Example}
+\date{}
+\begin{document}
+\maketitle
+\section{Energy}
+The cost of a labeling is written as a sum over sites and over pairs of neighboring sites in the grid.
+\begin{equation}
+F(u) = \sum_{a \in S} G_a(u_a) + \lambda_t \sum_{ab \in \mathcal{M}} H_{ab}(u_a, u_b)
+\end{equation}
+We look for the labeling $\hat{u}$ with the smallest cost over all the labelings of the grid.
+\begin{equation}
+\hat{u} = \operatorname*{argmin}_{u} F(u)
+\end{equation}
+The pair term compares the two labels of neighboring sites and takes one of two values.
+\begin{equation}
+H(u_a, u_b) \overset{\mathrm{def}}{=}
+\begin{cases}
+1 - W_{ab} & \text{if } u_a = u_b, \\
+W_{ab} & \text{otherwise}.
+\end{cases}
+\end{equation}
+The weight of a pair decays with the distance between the two sites of the pair.
+\begin{equation}
+H_{ab}(u_a, u_b) = e^{-\frac{\|a - b\|_2^2}{2\tau_s^2}} H(u_a, u_b),
+\end{equation}
+where $\tau_s$ sets how fast the weight decays.
+The text after the formulas continues here so that the column ends with ordinary lines of text.
+\section{Notes}
+% 右の段にも本文の行を置く（左の段だけのページでは、段の右端が題名の右端になり、別行数式が中央にそろわないため）。
+\newcommand{\note}[1]{Note #1 is a plain paragraph of text that fills the columns of the page with lines of the usual width, so that both columns have ordinary lines of body text.\par}
+\note{1}\note{2}\note{3}\note{4}\note{5}\note{6}\note{7}\note{8}\note{9}\note{10}\note{11}\note{12}
+\end{document}
