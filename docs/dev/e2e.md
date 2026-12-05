@@ -164,7 +164,7 @@ npm run e2e:real -- ~/Downloads/3505246.pdf   # https://dl.acm.org/doi/pdf/10.11
   ボットの確認を避ける仕組みは作らない。
 - 第三者の論文なので、PDF をリポジトリに置かず、コミットしない（[testing.md](testing.md)「テスト用のデータ」）。
   ローカルの HTTP サーバーは、ファイル名ではなく `local-<番号>.pdf` のパスで配る。
-- 引数の検査（普通のファイル、100 MB 以下、先頭の 1024 バイトに `%PDF-`）は `npm run bench` と同じ `bench/options.ts` を使う。
+- 引数の検査（普通のファイル、100 MB 以下、先頭の 1024 バイトに `%PDF-`）は `npm run bench` と同じ `bench/speed/options.ts` を使う。
 - 報告とスクリーンショットは `playwright-report/real/` と `test-results/real/` に書く（どちらもコミットしない）。
 - 論文の URL、確かめた日付、結果は、PR の本文の「手動でしか確かめられないこと」に書く。
 - CI では流さない。
@@ -215,7 +215,7 @@ E2E は viewer を直接開き、テスト用 PDF だけを使うので、次の
   Playwright の Chromium では確認の画面が出ずに許可されるため。
 - 本物の Chrome で確認の画面の許可を断ったとき、案内の文言と「ローカルのファイルの読み込みを許可」のボタンが出たままになること（設計書 13 章、ADR-0007）。
   Playwright の Chromium では確認の画面が出ないので、断る操作ができないため。
-- CI での、実在の第三者の論文の PDF での変換。
+- CI での、実在の第三者の論文の PDF での変換（見た目のベンチマークが CI で変換する arXiv の 1706.03762v7 は除く。[testing.md](testing.md)「見た目のベンチマーク」、ADR-0016）。
   PDF をコミットできないので、手元で `npm run e2e:real` を流して表示の崩れを確かめ、変換の中身（読み順、数式の TeX）は目で確かめる（[testing.md](testing.md)「実在の論文で確かめる」）。
 - 利用者の PC での変換の時間（`npm run bench` は、開発者の手元の PC か CI の環境で測るだけ）。
 - GitHub Pages に公開した reader（本物の `github.io` の応答、Pages の設定、`deploy-pages` の結果）。

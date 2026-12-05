@@ -2,6 +2,7 @@
 
 変換の時間を、拡張を読み込んだ Chromium の viewer で測る。
 何を測るかは設計書 14 章「速さ」が決める。
+表示が元の PDF とどれだけ同じに見えるかを採点する見た目のベンチマーク（`npm run bench:quality`）は [quality.md](quality.md) に書く。
 
 ```sh
 npm run bench                                   # fixtures/pdf/ の各 PDF を測る
@@ -18,12 +19,12 @@ npm run bench -- ~/papers/Kim18a.pdf            # 手元の PDF も測る（コ�
   1 回ごとに、変換を終えて reader に渡す文書ができるまで待つ。
 - 手元の PDF は、パスが普通のファイルで、100 MB 以下で、先頭の 1024 バイトに `%PDF-` を含むときだけ受け付ける。
   ローカルの HTTP サーバーは、ファイル名ではなく `local-<番号>.pdf` のパスで配る。
-- 結果は、機種と日付とともに PR の本文に書く（[docs/dev/testing.md](../docs/dev/testing.md)「変更の種類ごとに足すテスト」）。
+- 結果は、機種と日付とともに PR の本文に書く（[docs/dev/testing.md](../../docs/dev/testing.md)「変更の種類ごとに足すテスト」）。
 
 | ファイル | 役割 |
 |---|---|
-| [run.ts](run.ts) | `npm run bench` の入口。引数を確かめ、機種と日付を出し、Playwright を起こす |
-| [options.ts](options.ts) | 引数の検査、入口から bench へ渡す環境変数の形、中央値 |
-| [options.test.ts](options.test.ts) | 引数と環境変数の検査の単体テスト（`npm run check` の Vitest が流す） |
-| [convert.bench.ts](convert.bench.ts) | 各 PDF を開いて時間を読み、目標と比べる |
-| [playwright.config.ts](playwright.config.ts) | bench の Playwright の設定（並列にしない） |
+| [speed/run.ts](../speed/run.ts) | `npm run bench` の入口。引数を確かめ、機種と日付を出し、Playwright を起こす |
+| [speed/options.ts](../speed/options.ts) | 引数の検査、入口から bench へ渡す環境変数の形、中央値 |
+| [speed/options.test.ts](../speed/options.test.ts) | 引数と環境変数の検査の単体テスト（`npm run check` の Vitest が流す） |
+| [speed/convert.bench.ts](../speed/convert.bench.ts) | 各 PDF を開いて時間を読み、目標と比べる |
+| [speed/playwright.config.ts](../speed/playwright.config.ts) | bench の Playwright の設定（並列にしない） |

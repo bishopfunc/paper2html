@@ -3,7 +3,7 @@
 // 各 PDF を、ローカルの HTTP サーバーの URL と file:// の URL の両方で開く（file:// は「ローカルのファイルの読み込みを許可」を押してから。ADR-0007）。
 
 import { pathToFileURL } from 'node:url';
-import { benchTitle, readEnv, type LocalPdf } from '../../bench/options.ts';
+import { benchTitle, readEnv, type LocalPdf } from '../../bench/speed/options.ts';
 import type { Page } from '@playwright/test';
 import { expect, test } from '../fixtures.ts';
 import { attachFullPage, expectReadableLayout, expectReadableText, waitForConversion } from '../layout-checks.ts';

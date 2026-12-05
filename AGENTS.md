@@ -20,7 +20,8 @@
 | `fixtures/` | テスト用 PDF を作る LaTeX のソース（`fixtures/tex/`）と、生成した PDF（`fixtures/pdf/`）。第三者の論文の PDF はコミットしない（[testing.md](docs/dev/testing.md)） |
 | `proofs/` | h5i（Lean 4）の証明。今は Phase 0 の試作（h5i の設定、書き直したクレート、写した Lean と証明）だけを置く（ADR-0006（提案）） |
 | `store/` | Chrome Web Store 用の説明文、スクリーンショット、プライバシーポリシー（ADR-0003） |
-| `bench/` | 変換時間を測るスクリプト（設計書 14 章「テスト方針」） |
+| `bench/` | ベンチマーク。`speed/` は変換時間（設計書 14 章「速さ」）、`quality/` は見た目（設計書 14 章「見た目」、ADR-0016）で、文書は `docs/` にまとめる（[bench/docs/README.md](bench/docs/README.md)） |
+| `outputs/` | 見た目のベンチマークの報告（`<日時>_<benchmark>/`）。コミットしない。取得した論文の PDF は `.cache/bench-quality/` に置き、これもコミットしない |
 | `scripts/` | 開発のスクリプト（ツールチェーンの確かめ、wasm-pack の導入、fixtures の作り直し、zip の作成）。Node で TypeScript のまま動かす |
 | [docs/features.md](docs/features.md) | 機能一覧。今ある機能と一言の説明 |
 | [docs/glossary.md](docs/glossary.md) | 用語集。開発の用語の意味 |
@@ -55,6 +56,7 @@ cargo test -p pdf2html-core <name>  # Rust のテストを名前で絞って流�
 npm run e2e                  # E2E（npm run build と npm run build:site の後に Playwright）
 npm run e2e:real -- <PDF のパス>  # 手元の実在の論文の PDF で表示の崩れを確かめる（npm run build と npm run build:site の後に Playwright。CI では流さない）
 npm run bench                # fixtures/pdf/ の各 PDF の変換時間を測り、PDF の取得を終えてから 1 秒を超えたら失敗する（設計書 15 章 U16）
+npm run bench:quality         # 実在の論文の切り抜きと viewer の表示をケースごとに採点し、outputs/ に報告を書く（uv と login 済みの agy が要る。--judge claude なら claude を使う。--no-vlm でルールの点だけ）
 npm run fixtures             # fixtures/tex/ から fixtures/pdf/ を作り直す（pdflatex）
 npm run icons                # extension/public/icons/icon.svg から拡張のアイコンの PNG（16、32、48、128 px）を作り直す（@resvg/resvg-js）
 npm run build                # dist/ に拡張を作る（wasm-pack build、vite build）
@@ -96,6 +98,8 @@ PATH で Homebrew の `rustc` が rustup の代理（`~/.cargo/bin`）より先�
 5. 実装し、`npm run check` を通す。
    画面を変えたら `npm run e2e` も通し、[ui.md](docs/dev/ui.md) のチェックリストを確かめる。
    変換時間に関わる変更なら `npm run bench` を流し、結果を機種と日付とともに PR の本文に書く（[testing.md](docs/dev/testing.md)）。
+   コアか viewer の表示を変えたら `npm run bench:quality` を手元で流し、点の変化を PR の本文に書く。
+   CI は GitHub のランナーでルールの点だけを、PR の作者の Mac のセルフホストのランナーで agy の VLM の点までを流し、報告の HTML を artifact に残す（[testing.md](docs/dev/testing.md)「見た目のベンチマーク」）。
 6. 機能を足す、変える、消したら [docs/features.md](docs/features.md) を直す。
    利用者に見えるものが変われば、利用者向けの文書と README も直す。
 7. 配布物に入るものを変えたら、ビルドして手元に入れ直す。

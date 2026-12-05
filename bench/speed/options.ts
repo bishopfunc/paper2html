@@ -1,4 +1,4 @@
-// npm run bench の引数の検査と、入口（bench/run.ts）から bench（convert.bench.ts）へ渡す値の形（設計書 14 章「速さ」）。
+// npm run bench の引数の検査と、入口（bench/speed/run.ts）から bench（convert.bench.ts）へ渡す値の形（設計書 14 章「速さ」）。
 // 入口は Playwright を別のプロセスで起こすので、値は環境変数で渡し、受け取る側でもう一度確かめる。
 
 import { closeSync, openSync, readSync, statSync } from 'node:fs';
