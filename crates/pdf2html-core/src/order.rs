@@ -20,10 +20,12 @@ use std::collections::{BTreeMap, BTreeSet};
 ///   `columns` の行の字形、`outside`、`furniture` を合わせると、入力の字形の番号 0〜n−1 をちょうど 1 回ずつ含む
 ///   （[`glyph_partition`] と proptest で確かめる）。
 pub fn reading_order(input: &Input, pages: Vec<PageLayout>) -> ReadingOrder {
-    let same_row = thresholds::FRAGMENT_BASELINE_JOIN.of(lines::body_font_size(input));
+    // 本文のフォントサイズは全文書の字形から求めるので、ページごとに求め直さず 1 回だけ求める。
+    let body = lines::body_font_size(input);
+    let same_row = thresholds::FRAGMENT_BASELINE_JOIN.of(body);
     let stacks: Vec<EdgeStacks> = pages
         .iter()
-        .map(|layout| edge_stacks(input, layout, same_row))
+        .map(|layout| edge_stacks(input, layout, same_row, body))
         .collect();
     let furniture = furniture_keys(input, &pages, &stacks, same_row);
     let block = text_block(input, &pages);
@@ -35,9 +37,9 @@ pub fn reading_order(input: &Input, pages: Vec<PageLayout>) -> ReadingOrder {
             &layout,
             stack,
             &furniture,
-            block,
+            margin_limits(input, layout.page, block, body),
             title_top.filter(|_| layout.page == 0),
-            same_row,
+            body,
         );
         order.outside.extend(layout.outside);
         for band in layout.bands {
@@ -100,8 +102,9 @@ fn removed_lines(
     furniture: &BTreeSet<Vec<u8>>,
     block: Option<(Coord, Coord)>,
     title_top: Option<Coord>,
-    same_row: i64,
+    body: Coord,
 ) -> BTreeSet<usize> {
+    let same_row = thresholds::FRAGMENT_BASELINE_JOIN.of(body);
     let outer = outer_baselines(layout);
     let mut removed = BTreeSet::new();
     // 除いた行のうち、上端の重なりで最も内側（下）のベースラインと、下端の重なりで最も内側（上）のベースライン。
@@ -120,12 +123,12 @@ fn removed_lines(
         // 6〜12% の範囲では、下端に置いた数字の表の最後の行のような本文の行がページの最も下の行になるため。
         let remove = match zone {
             Some(key) => {
-                (key.digits_only && (key.near || lone_page_number(input, line)))
+                (key.digits_only && (key.near || lone_page_number(input, line, body)))
                     || furniture.contains(&key.text)
             }
             None => false,
         } || (block.is_some_and(|b| outside_block(line, b))
-            && digits_only(&lines::line_text(input, line)));
+            && single_number(&lines::line_text(input, line)));
         if !remove {
             continue;
         }
@@ -175,11 +178,12 @@ struct EdgeStacks {
 /// フォントサイズ（行の字形の最頻値）が本文より小さく、中心が下端から 20% の範囲にある行とする。
 /// 最も下の行の中心が 12% の範囲になければ、上へは続けない。上端も向きを逆にして同じく求める。
 /// 本文より小さい行に限るのは、段の最後の短い本文の行（`of a line.` など）を重なりに入れないため。
-fn edge_stacks(input: &Input, layout: &PageLayout, same_row: i64) -> EdgeStacks {
+///
+/// `body` は本文のフォントサイズ（[`lines::body_font_size`]）。
+fn edge_stacks(input: &Input, layout: &PageLayout, same_row: i64, body: Coord) -> EdgeStacks {
     let Some(height) = input.pages.get(layout.page).map(|p| p.height) else {
         return EdgeStacks::default();
     };
-    let body = lines::body_font_size(input);
     // (ベースライン, 中心の y, フォントサイズ, 行の番号)
     let mut rows: Vec<(Coord, i64, Coord, usize)> = page_lines(layout)
         .filter_map(|l| {
@@ -300,16 +304,39 @@ fn text_block(input: &Input, pages: &[PageLayout]) -> Option<(Coord, Coord)> {
     block
 }
 
-/// 行が版面の左右の外にあるか（行の右端が版面の左端以下か、行の左端が版面の右端以上）。
+/// 行が `limits`（[`margin_limits`]）の左右の外にあるか（行の右端が左の境以下か、行の左端が右の境以上）。
 fn outside_block(line: &Line, (left, right): (Coord, Coord)) -> bool {
     line.bbox.right() <= left || line.bbox.x >= right
+}
+
+/// 版面の左右の外にある数字だけの行を除くときの、ページごとの左右の境（手順 6）。
+///
+/// 版面（[`text_block`]）の左右を、本文のフォントサイズ（`body`）だけ外へ広げた位置とする。
+/// 右寄せした数字の列が版面の端のすぐ外に少しはみ出しただけで消えないようにするため。
+/// 版面の幅がそのページの横幅の 1/3 に満たないときは、版面を信用せず `None` にする
+/// （文字を含む行が短い列見出しだけの、罫線のない数字の表で、数字の列を消さないため）。
+fn margin_limits(
+    input: &Input,
+    page: usize,
+    block: Option<(Coord, Coord)>,
+    body: Coord,
+) -> Option<(Coord, Coord)> {
+    let (left, right) = block?;
+    let page_width = input.pages.get(page)?.width;
+    let width = i64::from(right) - i64::from(left);
+    if !thresholds::MARGIN_DIGITS_BLOCK_MIN.ge(width, i64::from(page_width)) {
+        return None;
+    }
+    let gap = thresholds::MARGIN_DIGITS_GAP.of(body);
+    let clamp = |v: i64| Coord::try_from(v).unwrap_or(if v < 0 { Coord::MIN } else { Coord::MAX });
+    Some((clamp(i64::from(left) - gap), clamp(i64::from(right) + gap)))
 }
 
 /// 1 ページだけの文書で、行が空白を含まない 1 つの数字で、行の横の中央がページの横の中央から本文のフォントサイズ以内にあるか（手順 6）。
 ///
 /// 1 ページだけの文書では、ほかのページとの繰り返しでページ番号を見分けられないため、ページの中央に置いた 1 つの数字をページ番号とみなす。
 /// 表の行（`2019 128 7`）のように空白で区切った数字の列と、左右に寄せた数字は除かない。
-fn lone_page_number(input: &Input, line: &Line) -> bool {
+fn lone_page_number(input: &Input, line: &Line, body: Coord) -> bool {
     if input.pages.len() != 1 {
         return false;
     }
@@ -321,7 +348,13 @@ fn lone_page_number(input: &Input, line: &Line) -> bool {
         return false;
     }
     let (cx, _) = lines::center(&line.bbox);
-    (i64::from(cx) - i64::from(page.width / 2)).abs() <= i64::from(lines::body_font_size(input))
+    (i64::from(cx) - i64::from(page.width / 2)).abs() <= i64::from(body)
+}
+
+/// 空白を含まない、数字だけの文字列か（版面の左右の外の論文番号のタブ。手順 6）。
+/// 空白で区切った数字の列（見出しのない数字の表の行）は、文字の行より右にあっても本文なので除かない。
+fn single_number(text: &[u8]) -> bool {
+    !text.contains(&b' ') && digits_only(text)
 }
 
 /// 文字（Unicode の字母）を 1 つ以上含む文字列か。数字、空白、記号だけの文字列は含まない。

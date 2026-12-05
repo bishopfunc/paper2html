@@ -201,6 +201,57 @@ fn 版面の左右の外にある数字だけの行はページの途中でも�
 }
 
 #[test]
+fn 文字を含む行が短い列見出しだけのときは版面の外とみなさず数字の列を残す() {
+    // 罫線もキャプションもない数字の表。文字を含む行は列見出しの `N` だけで、版面はその幅に縮む。
+    // 右寄せした `123` と `456` は `N` より右から始まるが、本文の数字なので消さない（Codex のレビュー、PR #25）。
+    let mut d = Doc::new();
+    d.page(400, 400);
+    // 数字は版面の右端（185 pt）から本文のフォントサイズ（10 pt）より離れた 200 pt に置き、隙間の規則では外になるようにする。
+    d.text("N", 180, 150);
+    d.text("123", 200, 170);
+    d.text("456", 200, 190);
+    let input = d.build();
+    let texts = all_texts(&input);
+    assert!(texts.iter().any(|t| t.contains("123")), "{texts:?}");
+    assert!(texts.iter().any(|t| t.contains("456")), "{texts:?}");
+}
+
+#[test]
+fn 文字の行より右にある空白で区切った数字だけの行は残す() {
+    // 文字の行が短い覚え書きの、見出しのない数字の表。表の行は文字のどの行よりも右にあるが、本文なので消さない。
+    let mut d = Doc::new();
+    d.page(400, 400);
+    d.text("the counts per site are listed here", 40, 150);
+    d.text("12 30 45", 260, 170);
+    d.text("7 81 92", 260, 190);
+    let input = d.build();
+    let texts = all_texts(&input);
+    assert!(texts.iter().any(|t| t == "12 30 45"), "{texts:?}");
+    assert!(texts.iter().any(|t| t == "7 81 92"), "{texts:?}");
+}
+
+#[test]
+fn 版面の端のすぐ外にはみ出した数字だけの行は残す() {
+    // 版面は 40 pt から本文の行の右端（31 字 × 5 pt で 195 pt）まで。
+    // 右寄せした数字の列が、版面の右端より本文のフォントサイズ（10 pt）未満の 2 pt だけ外から始まる。
+    let mut d = Doc::new();
+    d.page(400, 400);
+    for r in 0..4 {
+        d.text("body text of the page goes here", 40, 150 + r * 12);
+    }
+    d.styled(
+        "77",
+        197 * crate::types::PT,
+        230 * crate::types::PT,
+        10 * crate::types::PT,
+        test_flow::REGULAR,
+    );
+    let input = d.build();
+    let texts = all_texts(&input);
+    assert!(texts.iter().any(|t| t == "77"), "{texts:?}");
+}
+
+#[test]
 fn 本文のフォントサイズの行が片方の段だけにあってももう片方の段の数字だけの行は残す() {
     // 左の段（50〜280 pt）は 10 pt の本文、右の段（315〜543 pt）は 8 pt の参考文献。
     // 8 pt の字形が最も多く、本文のフォントサイズは 8 pt になる。

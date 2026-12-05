@@ -58,13 +58,25 @@ test.describe('viewer の状態', () => {
     await expect(page.getByTestId('viewer-progress-area')).toBeHidden();
   });
 
-  test('「元の PDF」を押すと、viewer を開いた元の URL を新しいタブで開く', async ({ page, context, viewerUrl, pdfOrigin }) => {
+  test('「元の PDF」を押すと、viewer を開いた元の URL を新しいタブで開く', async ({ page, viewerUrl, pdfOrigin }) => {
+    // 拡張が開いたタブは、負荷が高いと Playwright が URL を読めるまでに時間がかかり、落ちることがあった（2026-12-05）。
+    // そのため chrome.tabs.create を包んで、開こうとした URL を記録して確かめる（e2e/reader.spec.ts の recordOpenedUrl と同じ）。
+    await page.addInitScript(() => {
+      if (location.protocol !== 'chrome-extension:') return;
+      Reflect.set(chrome.tabs, 'create', (props: chrome.tabs.CreateProperties) => {
+        const opened: unknown = Reflect.get(globalThis, 'pdf2htmlOpened');
+        Reflect.set(globalThis, 'pdf2htmlOpened', [...(Array.isArray(opened) ? opened : []), props.url]);
+        return Promise.resolve({});
+      });
+    });
     await page.goto(viewerUrl('basic.pdf'));
     await expect(page.getByTestId('viewer-paragraph').first()).toBeVisible();
 
-    // 変換を終えると reader のタブも自動で開く（ADR-0009）ので、開いたタブのうち元の PDF の URL のものを待つ。
     await page.getByRole('button', { name: '元の PDF', exact: true }).click();
-    await expect.poll(() => context.pages().map((p) => p.url())).toContain(`${pdfOrigin}/basic.pdf`);
+    // 変換を終えると reader の URL も開こうとする（ADR-0009）ので、記録した URL のうち元の PDF のものを待つ。
+    await expect
+      .poll(() => page.evaluate(() => Reflect.get(globalThis, 'pdf2htmlOpened') as unknown))
+      .toContain(`${pdfOrigin}/basic.pdf`);
   });
 
   test('取得にかかった時間を pdf2html:fetch として、取得のあとの時間と分けて記録する', async ({ page, viewerUrl }) => {
