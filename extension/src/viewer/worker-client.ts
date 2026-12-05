@@ -18,7 +18,7 @@ import {
   PARALLEL_EXTRACT_THRESHOLD_PAGES,
   RENDER_TIMEOUT_MS,
 } from '../shared/limits.ts';
-import { mergeExtracted } from '../shared/merge-extracted.ts';
+import { addChunkTotals, mergeExtracted, type ChunkTotals } from '../shared/merge-extracted.ts';
 import {
   parseWorkerResponse,
   type FailureKind,
@@ -159,6 +159,8 @@ interface ParallelExtract {
   chunks: Map<number, Extracted>;
   /** 抽出を終えたページの数。 */
   done: number;
+  /** 受け取ったかたまりの合計の数。受け取るたびに全体の上限と比べる。 */
+  totals: ChunkTotals;
   /** かたまりの失敗（要求の ID のある failed）。1 つでもあれば、新しく頼まず、頼んだ分を待ってから全体を失敗にする。 */
   failures: { start: number; error: ExtractError }[];
 }
@@ -626,6 +628,7 @@ export class ExtractClient {
         retry: [],
         chunks: new Map(),
         done: 0,
+        totals: { pages: 0, glyphs: 0, rules: 0, paths: 0, images: 0 },
         failures: [],
       };
       this.parallel = state;
@@ -710,6 +713,23 @@ export class ExtractClient {
       case 'pagesExtracted':
         if (current.type !== 'pages') return;
         slot.current = null;
+        if (state.failures.length > 0) {
+          // 失敗が決まった後のかたまりはつながないので、持たずに捨て、頼んだ残りを待つ。
+          this.dispatchPages();
+          return;
+        }
+        {
+          // 合計が全体の上限を超えたら、全ページを待たずに新しく頼むのをやめ、受け取ったかたまりを手放す。
+          // かたまりごとには上限の内でも、合計が上限を超える PDF で、結果をため続けてタブのメモリーを使い切らないため
+          // （docs/dev/security.md「上限」、Codex のレビュー、PR #29、2026-12-06）。
+          const over = addChunkTotals(state.totals, message.data);
+          if (over !== null) {
+            state.chunks.clear();
+            state.failures.push({ start: current.range.start, error: new ExtractError('limit', over.item, over.limit) });
+            this.dispatchPages();
+            return;
+          }
+        }
         state.chunks.set(current.range.start, message.data);
         state.done += current.range.end - current.range.start;
         if (state.numPages !== null) state.onProgress?.(state.done, state.numPages);

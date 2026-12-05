@@ -10,6 +10,7 @@ import {
   MAX_CONCURRENT_RENDERS,
   MAX_EXTRACT_WORKERS,
   MAX_PDF_BYTES_FOR_HELPER,
+  MAX_RULES,
   PARALLEL_EXTRACT_THRESHOLD_PAGES,
 } from '../src/shared/limits.ts';
 import { mergeExtracted } from '../src/shared/merge-extracted.ts';
@@ -899,6 +900,43 @@ describe('ExtractClient のページごとの抽出（ADR-0011）', () => {
     await expect(promise).rejects.toMatchObject({ kind: 'parse' });
     expect(extra.terminated).toBe(true);
   });
+
+  it('かたまりごとには上限の内でも、合計が全体の上限を超えたら、全ページを待たずに新しく頼むのをやめて limit で失敗する', async () => {
+    // かたまりの Rule をそれぞれ上限の 6 割にし、2 つ目を受け取った時点で合計が上限を超えるようにする（Codex のレビュー、PR #29）。
+    const heavy = (start: number, end: number) => {
+      const b = new ExtractBuilder();
+      const font = b.addFont('CMR10', 0, MathClass.None);
+      for (let p = start; p < end; p += 1) {
+        b.beginPage(p, 64, 64);
+        b.addGlyph({ text: 'a', x: p, y: 0, w: 1, h: 1, depth: 0, fontId: font, size: 1 });
+        if (p === start) for (let r = 0; r < MAX_RULES * 0.6; r += 1) b.addRule({ x: 0, y: 0, w: 1, h: 1 });
+        b.endPage();
+      }
+      return b.build();
+    };
+    const { main, helper, extra, client } = parallelSetup();
+    const promise = client.extract(PDF, RESOURCES);
+    const settled = settledFlag(promise);
+    const numPages = T + 40;
+    main.reply({ type: 'loaded', numPages });
+    helper.reply({ type: 'loaded', numPages });
+    extra.reply({ type: 'loaded', numPages });
+    const helperReq = pagesRequests(helper)[0];
+    const extraReq = pagesRequests(extra)[0];
+    if (helperReq === undefined || extraReq === undefined) throw new Error('かたまりを頼んでいない');
+    helper.reply({ type: 'pagesExtracted', requestId: helperReq.requestId, data: heavy(helperReq.start, helperReq.end) });
+    // 1 つ目では上限の内なので、補助に次のかたまりを頼む。
+    expect(pagesRequests(helper)).toHaveLength(2);
+    extra.reply({ type: 'pagesExtracted', requestId: extraReq.requestId, data: heavy(extraReq.start, extraReq.end) });
+    // 2 つ目で合計が上限を超えたので、抽出だけの Worker には新しく頼まない。
+    expect(pagesRequests(extra)).toHaveLength(1);
+    await Promise.resolve();
+    // 頼んだ分（Worker 0 と補助の 2 つ目）を待ってから失敗にする。
+    expect(settled()).toBe(false);
+    replyPages(helper, numPages);
+    replyPages(main, numPages);
+    await expect(promise).rejects.toMatchObject({ kind: 'limit', limitItem: 'rules', limit: MAX_RULES });
+  }, 30_000);
 
   it('全体の締め切りを過ぎたら、使っている Worker をすべて止めて timeout で失敗する', async () => {
     const { main, helper, extra, clock, client } = parallelSetup();

@@ -46,6 +46,37 @@ function checkTotals(chunks: readonly Extracted[]): void {
   }
 }
 
+/** かたまりの数え上げ（ページ、字形、Rule、PathBox、画像）。 */
+export interface ChunkTotals {
+  pages: number;
+  glyphs: number;
+  rules: number;
+  paths: number;
+  images: number;
+}
+
+/**
+ * これまでの合計 totals にかたまり c の数を足し、全体の上限を超えたら、その項目の LimitError を返す（超えなければ null）。
+ * viewer がかたまりを受け取るたびに呼び、全ページがそろうのを待たずに止めるために使う
+ * （かたまりを受け取った順に足すので、どの項目を報告するかは逐次の抽出と違いうるが、上限を超えた文書を拒むことは同じ。
+ * Codex のレビュー、PR #29、2026-12-06）。
+ */
+export function addChunkTotals(totals: ChunkTotals, c: Extracted): LimitError | null {
+  for (let at = 0; at < c.pages.length; at += PAGE_FIELDS) {
+    totals.pages += 1;
+    totals.glyphs += c.pages[at + PAGE.GLYPH_COUNT] ?? 0;
+    totals.rules += c.pages[at + PAGE.RULE_COUNT] ?? 0;
+    totals.paths += c.pages[at + PAGE.PATH_COUNT] ?? 0;
+    totals.images += c.pages[at + PAGE.IMAGE_COUNT] ?? 0;
+  }
+  if (totals.pages > MAX_PAGES) return new LimitError('pages', MAX_PAGES);
+  if (totals.glyphs > MAX_GLYPHS) return new LimitError('glyphs', MAX_GLYPHS);
+  if (totals.rules > MAX_RULES) return new LimitError('rules', MAX_RULES);
+  if (totals.paths > MAX_PATHS) return new LimitError('paths', MAX_PATHS);
+  if (totals.images > MAX_IMAGES) return new LimitError('images', MAX_IMAGES);
+  return null;
+}
+
 /** かたまりの i 番目の文字列のバイト列。 */
 function stringAt(c: Extracted, i: number): Uint8Array {
   return c.strings.subarray(c.offsets[i] ?? 0, c.offsets[i + 1] ?? 0);
