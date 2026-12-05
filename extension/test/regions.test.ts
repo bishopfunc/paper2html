@@ -44,6 +44,9 @@ function setup(targets?: RegionTarget[]) {
   const revoked: string[] = [];
   let observer: FakeObserver | null = null;
   let idle = 0;
+  /** displayWidths に渡された対象の番号の列（呼ぶたびに 1 つ）と、そのときに差し込まれていた画像の数。 */
+  const widthCalls: { indexes: string[]; images: number }[] = [];
+  const frames: (() => void)[] = [];
   const renderer = new RegionRenderer(all, {
     render: (request) =>
       new Promise<Blob>((resolve, reject) => {
@@ -61,8 +64,17 @@ function setup(targets?: RegionTarget[]) {
     revokeObjectURL: (url) => {
       revoked.push(url);
     },
-    displayWidth: (t) => (t.kind === 'figure' ? 300 : 40),
+    displayWidths: (list) => {
+      widthCalls.push({
+        indexes: list.map((t) => `${t.kind}:${String(t.index)}`),
+        images: all.filter((t) => t.frame.querySelector('img') !== null).length,
+      });
+      return list.map((t) => (t.kind === 'figure' ? 300 : 40));
+    },
     devicePixelRatio: () => 2,
+    requestFrame: (fn) => {
+      frames.push(fn);
+    },
     onIdle: () => {
       idle += 1;
     },
@@ -78,6 +90,13 @@ function setup(targets?: RegionTarget[]) {
       return observer;
     },
     idle: () => idle,
+    widthCalls,
+    /** 待っている requestFrame の数。 */
+    pendingFrames: (): number => frames.length,
+    /** 待っている requestFrame をすべて呼ぶ（次の描画の前）。 */
+    frame: (): void => {
+      for (const fn of frames.splice(0)) fn();
+    },
   };
 }
 
@@ -123,6 +142,7 @@ describe('RegionRenderer', () => {
     s.observer().enter(figure.frame);
     s.requests[0]?.resolve(webp());
     await flush();
+    s.frame();
     const img = figure.frame.querySelector('img');
     expect(img?.getAttribute('src')).toBe(s.created[0]);
     expect(img?.alt).toBe('Figure 1: caption');
@@ -139,6 +159,7 @@ describe('RegionRenderer', () => {
     expect(s.requests[0]?.request).toMatchObject({ kind: 'math', index: 1, width: 80, height: 40 });
     s.requests[0]?.resolve(webp());
     await flush();
+    s.frame();
     expect(math.frame.querySelector('img')?.alt).toBe('数式');
   });
 
@@ -199,12 +220,14 @@ describe('RegionRenderer', () => {
     s.observer().enter(figure.frame, table.frame, math.frame);
     s.requests[0]?.resolve(webp());
     await flush();
+    s.frame();
     s.renderer.dispose();
     expect(s.revoked).toEqual(s.created);
     // 残りの要求がすべて終わり、描いていない対象がなくなっても onIdle を呼ばない。
     s.requests[1]?.resolve(webp());
     s.requests[2]?.reject(new Error('x'));
     await flush();
+    s.frame();
     expect(table.frame.querySelector('img')).toBeNull();
     expect(s.created).toHaveLength(1);
     expect(s.idle()).toBe(0);
@@ -287,5 +310,81 @@ describe('RegionRenderer', () => {
     const results = await s.renderer.renderAll();
     expect(results.map((r) => r.blob)).toEqual([null, null, null]);
     expect(s.requests).toEqual([]);
+  });
+  it('近づいた枠の表示の幅は、まとめて 1 回で読む', () => {
+    const s = setup();
+    s.renderer.start();
+    const [figure, table, math] = s.targets;
+    if (figure === undefined || table === undefined || math === undefined) throw new Error('対象がない');
+    s.observer().enter(figure.frame, table.frame, math.frame);
+    expect(s.widthCalls.map((c) => c.indexes)).toEqual([['figure:0', 'figure:1', 'math:1']]);
+    expect(s.requests).toHaveLength(3);
+  });
+
+  it('renderAll は、描いていないすべての対象の表示の幅を、どの画像も差し込む前に 1 回で読んでから描き始める', async () => {
+    const s = setup();
+    s.renderer.start();
+    const [figure] = s.targets;
+    if (figure === undefined) throw new Error('図がない');
+    s.observer().enter(figure.frame);
+    s.requests[0]?.resolve(webp());
+    await flush();
+    s.frame();
+    const all = s.renderer.renderAll();
+    // 描き終えた図は読み直さず、残りの 2 つを 1 回で読む。
+    expect(s.widthCalls.map((c) => c.indexes)).toEqual([['figure:0'], ['figure:1', 'math:1']]);
+    expect(s.widthCalls[1]?.images).toBe(1);
+    for (const r of s.requests.slice(1)) r.resolve(webp());
+    await all;
+    expect(s.widthCalls).toHaveLength(2);
+  });
+
+  it('描いた画像は、次の描画の前の 1 回でまとめて差し込む', async () => {
+    const s = setup();
+    s.renderer.start();
+    const [figure, table, math] = s.targets;
+    if (figure === undefined || table === undefined || math === undefined) throw new Error('対象がない');
+    s.observer().enter(figure.frame, table.frame, math.frame);
+    for (const r of s.requests) r.resolve(webp());
+    await flush();
+    // blob を受け取っただけでは差し込まず、requestFrame は 1 回だけ頼む。
+    expect(s.pendingFrames()).toBe(1);
+    expect(s.created).toEqual([]);
+    expect(figure.frame.querySelector('img')).toBeNull();
+    expect(figure.frame.getAttribute('aria-busy')).toBe('true');
+    s.frame();
+    expect(s.created).toHaveLength(3);
+    for (const t of [figure, table, math]) {
+      expect(t.frame.querySelector('img')).not.toBeNull();
+      expect(t.frame.hasAttribute('aria-busy')).toBe(false);
+    }
+  });
+
+  it('差し込みを待っている間に dispose したら、差し込まず、blob の URL も作らない', async () => {
+    const s = setup();
+    s.renderer.start();
+    const figure = s.targets[0];
+    if (figure === undefined) throw new Error('図がない');
+    s.observer().enter(figure.frame);
+    s.requests[0]?.resolve(webp());
+    await flush();
+    s.renderer.dispose();
+    s.frame();
+    expect(figure.frame.querySelector('img')).toBeNull();
+    expect(s.created).toEqual([]);
+  });
+
+  it('renderAll の進み具合は、blob を受け取った時点で数え、差し込みを待たずに単調に増える', async () => {
+    const s = setup();
+    s.renderer.start();
+    const progress: number[] = [];
+    const all = s.renderer.renderAll((done) => progress.push(done));
+    s.requests[1]?.resolve(webp());
+    s.requests[0]?.resolve(webp());
+    s.requests[2]?.resolve(webp());
+    const results = await all;
+    expect(s.pendingFrames()).toBe(1);
+    expect(progress).toEqual([0, 1, 2, 3]);
+    expect(results.every((r) => r.blob !== null)).toBe(true);
   });
 });

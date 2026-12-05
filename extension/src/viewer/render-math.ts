@@ -4,6 +4,9 @@
 
 import katex from 'katex';
 import type { MathOutput } from '../shared/convert.ts';
+import { createCopyTexButton } from '../shared/dom/copy-tex.ts';
+
+export { COPY_TEX_LABEL } from '../shared/dom/copy-tex.ts';
 
 /** KaTeX の設定（ADR-0004、設計書 7 章）。macros は数式ごとに新しいオブジェクトを渡す。 */
 export function katexOptions(display: boolean): katex.KatexOptions {
@@ -18,9 +21,6 @@ export function katexOptions(display: boolean): katex.KatexOptions {
     macros: {},
   };
 }
-
-/** 「TeX をコピー」のボタンの文言（設計書 10 章「用語」）。 */
-export const COPY_TEX_LABEL = 'TeX をコピー';
 
 /** 本文のフォントサイズを 1000 とした整数を em に直す係数（設計書 5 章「変換の出力」の math）。 */
 const EM_PER_UNIT = 1 / 1000;
@@ -81,17 +81,7 @@ export function renderMath(
       failed.push(index);
       continue;
     }
-    if (item.display) {
-      const doc = el.ownerDocument;
-      const button = doc.createElement('button');
-      button.type = 'button';
-      button.className = 'copy-tex';
-      button.textContent = COPY_TEX_LABEL;
-      button.addEventListener('click', () => {
-        onCopy(tex, button);
-      });
-      el.after(button);
-    }
+    if (item.display) el.after(createCopyTexButton(el.ownerDocument, tex, onCopy));
   }
   return { failed };
 }

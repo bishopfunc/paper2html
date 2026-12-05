@@ -1,5 +1,6 @@
 // 抽出 Worker の入口。viewer からのメッセージを確かめ、pdf.js で PDF を開いて受け渡しの型を返し、
 // 頼まれた図の範囲を描く（設計書 3 章、6 章「viewer と抽出 Worker」、7 章「描き方」）。
+// 長い PDF では、load で開いて extractPages で頼まれたページの範囲ずつ返す（6 章「ページごとの抽出の並列」、ADR-0011）。
 //
 // pdf.js の設定は設計書 5 章「pdf.js の設定」に従う。
 // pdfjs-dist 6.5.438 は、Worker の中では自分の Worker を作れず（window.location を参照して例外になる）、
@@ -9,16 +10,17 @@
 // viewer は type のないメッセージとして捨てる（shared/messages.ts の parseWorkerResponse）。
 
 import { getDocument, GlobalWorkerOptions, type PDFDocumentProxy } from 'pdfjs-dist';
-import { MAX_IMAGE_PIXELS } from '../shared/limits.ts';
+import { MAX_IMAGE_PIXELS, MAX_PAGES } from '../shared/limits.ts';
 import {
   parseWorkerRequest,
+  type ExtractPagesRequest,
   type FailedResponse,
   type PdfjsResources,
   type RenderRegionRequest,
   type WorkerResponse,
 } from '../shared/messages.ts';
 import { NoFilterFactory, OffscreenCanvasFactory } from './canvas.ts';
-import { extractDocument } from './extract.ts';
+import { extractDocument, extractPages, newExtractCache, type ExtractCache } from './extract.ts';
 import { LimitError, transferables } from './pack.ts';
 import { renderRegion } from './render.ts';
 
@@ -26,7 +28,9 @@ declare const self: DedicatedWorkerGlobalScope;
 
 /** 開いている文書。open と extract が差し替え、renderRegion はこれを待ってから描く。 */
 let current: Promise<PDFDocumentProxy> | null = null;
-/** renderRegion を 1 つずつ処理するための列（前の描画を待ってから次を描く）。 */
+/** 開いている文書で、かたまりをまたいで持つフォントと画像の画素数（extract.ts の ExtractCache）。文書を開き直したら作り直す。 */
+let cache: ExtractCache = newExtractCache();
+/** renderRegion と extractPages を 1 つずつ処理するための列（前の処理を待ってから次を始める）。 */
 let queue: Promise<void> = Promise.resolve();
 
 function post(message: WorkerResponse, transfer: Transferable[] = []): void {
@@ -53,14 +57,36 @@ function open(pdf: ArrayBuffer, resources: PdfjsResources): Promise<PDFDocumentP
   return task.promise;
 }
 
-function failure(e: unknown): FailedResponse {
+/** 例外を failed にする。requestId は extractPages の失敗のときだけ入れる。 */
+function failure(e: unknown, requestId?: number): FailedResponse {
+  const id = requestId === undefined ? {} : { requestId };
   if (e instanceof LimitError) {
-    return { type: 'failed', kind: 'limit', limitItem: e.item, limit: e.limit };
+    return { type: 'failed', kind: 'limit', limitItem: e.item, limit: e.limit, ...id };
   }
-  if (e instanceof Error && e.name === 'PasswordException') {
+  if (e instanceof Error && e.name === 'PasswordException' && requestId === undefined) {
     return { type: 'failed', kind: 'password' };
   }
-  return { type: 'failed', kind: 'parse' };
+  return { type: 'failed', kind: 'parse', ...id };
+}
+
+/** load で開いた文書の、start 以上 end 未満のページを抽出して返す（設計書 6 章「ページごとの抽出の並列」）。 */
+async function pages(request: ExtractPagesRequest): Promise<void> {
+  try {
+    if (current === null) throw new Error('文書を開いていない');
+    const doc = await current;
+    // end は文書のページの数で頭打ちにする（viewer は、ページの数を知る前に Worker 0 に先頭のページを頼む）。
+    // start がページの数以上なら、extractPages が例外にし、parse の failed を返す。
+    const end = Math.min(request.end, doc.numPages);
+    if (request.start >= end) throw new Error('ページの範囲が範囲外');
+    // 進み具合はページごとに送る。viewer は、全ページを 1 回で頼んだときだけ使う。
+    const data = await extractPages(doc, request.start, end, cache, (done, total) => {
+      post({ type: 'progress', done, total });
+    });
+    post({ type: 'pagesExtracted', requestId: request.requestId, data }, transferables(data));
+  } catch (e) {
+    // 例外の文言には PDF の中身が入りうるので、viewer には種類だけを返す（docs/dev/security.md「秘密情報」）。
+    post(failure(e, request.requestId));
+  }
 }
 
 async function render(request: RenderRegionRequest): Promise<void> {
@@ -103,6 +129,7 @@ self.addEventListener('message', (event: MessageEvent<unknown>) => {
   switch (request.type) {
     case 'extract': {
       current = open(request.pdf, request.resources);
+      cache = newExtractCache();
       current
         .then((doc) =>
           // 進み具合はページごとに送る。open（作り直した Worker の開き直し）では送らない。
@@ -119,8 +146,28 @@ self.addEventListener('message', (event: MessageEvent<unknown>) => {
         });
       break;
     }
+    case 'load': {
+      // ページの数だけを返し、抽出は extractPages で頼まれた範囲ずつ行う（設計書 6 章「ページごとの抽出の並列」）。
+      current = open(request.pdf, request.resources);
+      cache = newExtractCache();
+      current
+        .then((doc) => {
+          if (doc.numPages > MAX_PAGES) throw new LimitError('pages', MAX_PAGES);
+          post({ type: 'loaded', numPages: doc.numPages });
+        })
+        .catch((e: unknown) => {
+          post(failure(e));
+        });
+      break;
+    }
+    case 'extractPages': {
+      // load を処理し終えてから抽出する（pages の中で current を待つ）。
+      queue = queue.then(() => pages(request));
+      break;
+    }
     case 'open': {
       current = open(request.pdf, request.resources);
+      cache = newExtractCache();
       current.catch((e: unknown) => {
         post(failure(e));
       });

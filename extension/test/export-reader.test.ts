@@ -185,7 +185,7 @@ describe('buildReaderDocument と reader の検査（設計書 14 章「reader�
     if (!result.ok) throw new Error(result.reason);
     const response = parseReaderDocumentResponse(JSON.parse(JSON.stringify({ type: 'document', doc: result.doc })));
     if (response?.type !== 'document') throw new Error('応答が検査を通らない');
-    const view = buildReaderView(response.doc, document);
+    const view = buildReaderView(response.doc, document, () => undefined);
     expect(view).not.toBeNull();
     const box = document.createElement('div');
     if (view !== null) box.append(view.article);

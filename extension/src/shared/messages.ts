@@ -6,6 +6,7 @@ import {
   FONT_FIELDS,
   GLYPH_FIELDS,
   IMAGE_FIELDS,
+  PAGE,
   PAGE_FIELDS,
   PATH_FIELDS,
   RULE_FIELDS,
@@ -56,6 +57,21 @@ export interface OpenRequest {
   resources: PdfjsResources;
 }
 
+/** viewer → Worker：PDF を開き、ページの数を返す（ページごとの抽出の並列。設計書 6 章、ADR-0011）。 */
+export interface LoadRequest {
+  type: 'load';
+  pdf: ArrayBuffer;
+  resources: PdfjsResources;
+}
+
+/** viewer → Worker：load で開いた文書の、ページの番号（0 から数える）が start 以上 end 未満のページを抽出する。 */
+export interface ExtractPagesRequest {
+  type: 'extractPages';
+  requestId: number;
+  start: number;
+  end: number;
+}
+
 /** viewer → Worker：ページの一部を描く。 */
 export interface RenderRegionRequest {
   type: 'renderRegion';
@@ -68,11 +84,29 @@ export interface RenderRegionRequest {
   height: number;
 }
 
-export type WorkerRequest = ExtractRequest | OpenRequest | RenderRegionRequest;
+export type WorkerRequest =
+  | ExtractRequest
+  | OpenRequest
+  | LoadRequest
+  | ExtractPagesRequest
+  | RenderRegionRequest;
 
 /** Worker → viewer：抽出の結果。 */
 export interface ExtractedResponse {
   type: 'extracted';
+  data: Extracted;
+}
+
+/** Worker → viewer：load で開いた文書のページの数。 */
+export interface LoadedResponse {
+  type: 'loaded';
+  numPages: number;
+}
+
+/** Worker → viewer：extractPages の結果。そのかたまりだけで閉じた受け渡しの型（設計書 6 章「ページごとの抽出の並列」）。 */
+export interface PagesExtractedResponse {
+  type: 'pagesExtracted';
+  requestId: number;
   data: Extracted;
 }
 
@@ -98,7 +132,7 @@ export type FailureKind = 'parse' | 'password' | 'limit' | 'render';
 export interface FailedResponse {
   type: 'failed';
   kind: FailureKind;
-  /** renderRegion の失敗のときだけ入れる。 */
+  /** renderRegion の失敗では必ず入れ、extractPages の失敗（parse か limit）でも入れる。extract、open、load の失敗では入れない。 */
   requestId?: number;
   /** limit のとき、超えた項目（convert.ts の LIMIT_LABELS のキー）。 */
   limitItem?: string;
@@ -113,7 +147,19 @@ export interface ProgressResponse {
   total: number;
 }
 
-export type WorkerResponse = ExtractedResponse | RegionRenderedResponse | FailedResponse | ProgressResponse;
+export type WorkerResponse =
+  | ExtractedResponse
+  | LoadedResponse
+  | PagesExtractedResponse
+  | RegionRenderedResponse
+  | FailedResponse
+  | ProgressResponse;
+
+/** extractPages で頼んだページの範囲（ページの番号は 0 から数え、start 以上 end 未満）。 */
+export interface PageRange {
+  start: number;
+  end: number;
+}
 
 const FAILURE_KINDS: readonly string[] = ['parse', 'password', 'limit', 'render'];
 const REGION_KINDS: readonly string[] = ['figure', 'math'];
@@ -182,7 +228,8 @@ export function parseWorkerRequest(data: unknown, origin: string): WorkerRequest
   if (!isRecord(data)) return null;
   switch (data['type']) {
     case 'extract':
-    case 'open': {
+    case 'open':
+    case 'load': {
       const pdf = data['pdf'];
       if (!(pdf instanceof ArrayBuffer) || pdf.byteLength === 0 || pdf.byteLength > MAX_PDF_BYTES) {
         return null;
@@ -190,6 +237,11 @@ export function parseWorkerRequest(data: unknown, origin: string): WorkerRequest
       const resources = parseResources(data['resources'], origin);
       if (resources === null) return null;
       return { type: data['type'], pdf, resources };
+    }
+    case 'extractPages': {
+      const { requestId, start, end } = data;
+      if (!isIndex(requestId) || !isIndex(start) || !isIndex(end) || start >= end || end > MAX_PAGES) return null;
+      return { type: 'extractPages', requestId, start, end };
     }
     case 'renderRegion': {
       const { requestId, kind, index, page, width, height } = data;
@@ -251,20 +303,84 @@ export function isExtracted(v: unknown): v is Extracted {
 }
 
 /**
- * viewer が受け取るメッセージを確かめる。許可リストは extracted、regionRendered、failed、progress。
+ * pagesExtracted のかたまりが、頼んだ範囲のページを、かたまりの中で閉じた形で持つか（設計書 6 章「ページごとの抽出の並列」）。
+ * viewer がかたまりをつなぐとき（shared/merge-extracted.ts）に頼る次の前提を確かめる。
+ * - PageInfo の数が範囲のページの数で、index が start から 1 ずつ増える。
+ * - 各列の始まりの位置が、かたまりの中の 0 から隙間なく続き、数の和が列の長さと合う。
+ * - ImageRef の id がかたまりの中の 0 からの通し番号で、Glyph の font_id がかたまりの Font の数より小さい。
+ * - 文字列の区切りが 0 から減らずに続き、最後がバイト列の長さである。
+ */
+export function isExtractedChunk(v: unknown, range: PageRange): v is Extracted {
+  if (!isExtracted(v)) return false;
+  const { pages, glyphs, images, fonts, strings, offsets } = v;
+  const pageCount = pages.length / PAGE_FIELDS;
+  if (pageCount !== range.end - range.start) return false;
+  const columns = [
+    [PAGE.GLYPH_START, PAGE.GLYPH_COUNT, glyphs.length / GLYPH_FIELDS],
+    [PAGE.RULE_START, PAGE.RULE_COUNT, v.rules.length / RULE_FIELDS],
+    [PAGE.PATH_START, PAGE.PATH_COUNT, v.paths.length / PATH_FIELDS],
+    [PAGE.IMAGE_START, PAGE.IMAGE_COUNT, images.length / IMAGE_FIELDS],
+  ] as const;
+  const next = [0, 0, 0, 0];
+  for (let i = 0; i < pageCount; i += 1) {
+    const base = i * PAGE_FIELDS;
+    if (pages[base + PAGE.INDEX] !== range.start + i) return false;
+    for (let c = 0; c < columns.length; c += 1) {
+      const [startField, countField] = columns[c] ?? [0, 0];
+      const at = pages[base + startField] ?? -1;
+      const count = pages[base + countField] ?? -1;
+      if (at !== next[c] || count < 0) return false;
+      next[c] = at + count;
+    }
+  }
+  if (columns.some(([, , total], c) => next[c] !== total)) return false;
+  for (let i = 0; i < images.length / IMAGE_FIELDS; i += 1) {
+    if (images[i * IMAGE_FIELDS] !== i) return false;
+  }
+  const fontCount = fonts.length / FONT_FIELDS;
+  for (let i = 5; i < glyphs.length; i += GLYPH_FIELDS) {
+    const id = glyphs[i] ?? -1;
+    if (id < 0 || id >= fontCount) return false;
+  }
+  if (offsets[0] !== 0 || offsets[offsets.length - 1] !== strings.length) return false;
+  for (let i = 1; i < offsets.length; i += 1) {
+    if ((offsets[i] ?? -1) < (offsets[i - 1] ?? 0)) return false;
+  }
+  return true;
+}
+
+/**
+ * viewer が受け取るメッセージを確かめる。許可リストは extracted、loaded、pagesExtracted、regionRendered、failed、progress。
  * progress は、type、done、total のほかのキーがなく、ページの数が 1 以上 MAX_PAGES 以下で、
  * 処理し終えた数がページの数以下のときだけ受け取る。
- * @param pending 送った renderRegion の要求の ID。regionRendered と、要求の ID のある failed は、この中の ID のときだけ受け取る。
+ * @param pending 送った renderRegion の要求の ID。regionRendered と、render の failed は、この中の ID のときだけ受け取る。
+ * @param pagesPending 送った extractPages の要求の ID と範囲。pagesExtracted と、要求の ID のある parse と limit の failed は、
+ *   この中の ID のときだけ受け取る。
  */
 export function parseWorkerResponse(
   data: unknown,
   pending: ReadonlySet<number>,
+  pagesPending: ReadonlyMap<number, PageRange> = new Map(),
 ): WorkerResponse | null {
   if (!isRecord(data)) return null;
   switch (data['type']) {
     case 'extracted': {
       const extracted = data['data'];
       return isExtracted(extracted) ? { type: 'extracted', data: extracted } : null;
+    }
+    case 'loaded': {
+      const { numPages } = data;
+      // 0 ページの文書は、逐次の抽出と同じく空の受け渡しの型にする（コアが 13 章の失敗にする）。
+      if (!isIndex(numPages) || numPages > MAX_PAGES) return null;
+      return { type: 'loaded', numPages };
+    }
+    case 'pagesExtracted': {
+      const { requestId } = data;
+      if (!isIndex(requestId)) return null;
+      const range = pagesPending.get(requestId);
+      const extracted = data['data'];
+      if (range === undefined || !isExtractedChunk(extracted, range)) return null;
+      return { type: 'pagesExtracted', requestId, data: extracted };
     }
     case 'regionRendered': {
       const { requestId, kind, index, blob } = data;
@@ -286,12 +402,13 @@ export function parseWorkerResponse(
       const { kind, requestId, limitItem, limit } = data;
       if (typeof kind !== 'string' || !FAILURE_KINDS.includes(kind)) return null;
       const out: FailedResponse = { type: 'failed', kind: kind as FailureKind };
-      // 描画の失敗だけが要求の ID を持ち、ほかの失敗（extract と open）は持たない。
+      // 描画の失敗は要求の ID を必ず持つ。extractPages の失敗（parse か limit）は持ち、extract、open、load の失敗は持たない。
       if (kind === 'render') {
         if (!isIndex(requestId) || !pending.has(requestId)) return null;
         out.requestId = requestId;
       } else if (requestId !== undefined) {
-        return null;
+        if (kind === 'password' || !isIndex(requestId) || !pagesPending.has(requestId)) return null;
+        out.requestId = requestId;
       }
       if (kind === 'limit') {
         if (typeof limitItem !== 'string' || !isIndex(limit)) return null;

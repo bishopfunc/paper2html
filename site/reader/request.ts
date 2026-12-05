@@ -1,13 +1,18 @@
 // reader が viewer に中身を求め、結果を分け、画面の文言を決める（設計書 6 章「viewer と reader」、13 章の reader の行）。
+// 表示し終えたら viewer に知らせ、viewer のタブを閉じさせる（ADR-0010）。
 // chrome.runtime.sendMessage は呼び出し側から渡し、単体テストで偽物に差し替える。
 
-import type { GetDocumentRequest } from '../../extension/src/shared/reader-messages.ts';
+import {
+  parseReaderDocumentResponse,
+  type ReaderDocument,
+  type ReaderToViewerMessage,
+} from '../../extension/src/shared/reader-messages.ts';
 
 /** reader が応答を待つ時間（ミリ秒。設計書 6 章「上限」）。 */
 export const RESPONSE_TIMEOUT_MS = 10_000;
 
 /** chrome.runtime.sendMessage を Promise で包んだもの。chrome.runtime.lastError は拒否にする。 */
-export type SendMessage = (extId: string, message: GetDocumentRequest) => Promise<unknown>;
+export type SendMessage = (extId: string, message: ReaderToViewerMessage) => Promise<unknown>;
 
 /** reader のエラーの状態にする理由（設計書 13 章）。 */
 export type ReaderError = { kind: 'unavailable' } | { kind: 'no-extension' };
@@ -27,7 +32,7 @@ export function findSendMessage(globalObj: object): SendMessage | null {
   if (typeof runtime !== 'object' || runtime === null) return null;
   const send: unknown = Reflect.get(runtime, 'sendMessage');
   if (typeof send !== 'function') return null;
-  return (extId: string, message: GetDocumentRequest) =>
+  return (extId: string, message: ReaderToViewerMessage) =>
     new Promise((resolve, reject) => {
       Reflect.apply(send, runtime, [
         extId,
@@ -45,13 +50,29 @@ export function findSendMessage(globalObj: object): SendMessage | null {
     });
 }
 
-/** 利用者に見せる文言（設計書 13 章。画面では「viewer」の語を使わない）。 */
+/**
+ * 利用者に見せる文言（設計書 13 章。画面では「viewer」の語を使わない）。
+ * 表示できた後は変換したタブが閉じているので、「Web ページとして開く」ではなく、元の PDF のタブのアイコンを案内する（ADR-0010）。
+ */
 export function readerErrorMessage(e: ReaderError): string {
   switch (e.kind) {
     case 'unavailable':
-      return '論文を受け取れませんでした。変換したタブで『Web ページとして開く』をもう一度押してください。';
+      return '論文を受け取れませんでした。PDF のタブで pdf2html のアイコンをもう一度押してください。';
     case 'no-extension':
-      return 'pdf2html の拡張に接続できませんでした。pdf2html を入れた Chrome で、変換したタブの『Web ページとして開く』を押してください。';
+      return 'pdf2html の拡張に接続できませんでした。pdf2html を入れた Chrome で PDF を開き、pdf2html のアイコンを押してください。';
+  }
+}
+
+/**
+ * 表示し終えたことを viewer に 1 回だけ知らせる（設計書 6 章「viewer と reader」の 7、ADR-0010）。
+ * viewer は応答しないので、応答は待たない。viewer がもうない、応答がないまま閉じたなどの拒否と同期の例外は捨てる。
+ * findSendMessage の包みはコールバックで chrome.runtime.lastError を読むので、「Unchecked runtime.lastError」も出ない。
+ */
+export function notifyShown(send: SendMessage, target: { ext: string; key: string }): void {
+  try {
+    send(target.ext, { type: 'documentShown', key: target.key }).catch(() => undefined);
+  } catch {
+    // 知らせが届かなくても viewer が残るだけで、表示は続けられる。
   }
 }
 
@@ -88,4 +109,63 @@ export async function requestDocument(
   } finally {
     clearTimeout(timer);
   }
+}
+
+/** receiveAndShow に渡す、ページの状態と画面の操作（単体テストで偽物に差し替える）。 */
+export interface ReceiveDeps {
+  /** URL のフラグメントから読んだ拡張の ID と鍵。読めなければ null。 */
+  fragment: { ext: string; key: string } | null;
+  /** ほかのページの枠（iframe）の中で開かれたか。 */
+  inFrame: boolean;
+  /** findSendMessage の結果。 */
+  send: SendMessage | null;
+  /** 検査を通った中身を表示する。本文の HTML が許可リストの検査を通らなければ、表示せずに false を返す。 */
+  showDocument: (doc: ReaderDocument) => boolean;
+  showError: (e: ReaderError) => void;
+  /** 理由をコンソールにだけ出す。中身の文字列は渡さない（設計書 13 章）。 */
+  warn: (message: string) => void;
+  timeoutMs?: number;
+}
+
+/**
+ * viewer に中身を求め、確かめて表示し、表示できたときだけ documentShown を送る（設計書 6 章「viewer と reader」、ADR-0010）。
+ * 13 章の reader の行のどれになっても documentShown を送らない。
+ * 落ちたときに viewer のタブを残し、そこから開き直せるようにするため。
+ */
+export async function receiveAndShow(deps: ReceiveDeps): Promise<void> {
+  // ほかのページの枠（iframe）の中では、中身を求めない。meta の CSP では frame-ancestors を使えず枠に入れることは
+  // 止められないので、同じオリジン（https://bishopfunc.github.io の別のリポジトリのページ）の親が reader を枠に入れ、
+  // 受け取った中身を読むことを、ここで防ぐ（設計書 12 章「reader の公開」）。
+  if (deps.inFrame) {
+    deps.warn('reader: 枠の中では中身を求めない');
+    deps.showError({ kind: 'unavailable' });
+    return;
+  }
+  const fragment = deps.fragment;
+  if (fragment === null) {
+    deps.showError({ kind: 'unavailable' });
+    return;
+  }
+  const send = deps.send;
+  if (send === null) {
+    deps.showError({ kind: 'no-extension' });
+    return;
+  }
+  const result = await requestDocument(send, fragment, deps.timeoutMs);
+  if (result.kind !== 'document') {
+    deps.showError(result);
+    return;
+  }
+  const response = parseReaderDocumentResponse(result.data);
+  if (response?.type !== 'document') {
+    deps.warn(response === null ? 'reader: 応答が検査を通らなかった' : 'reader: 鍵が期限切れか使用済み');
+    deps.showError({ kind: 'unavailable' });
+    return;
+  }
+  if (!deps.showDocument(response.doc)) {
+    deps.warn('reader: 本文の HTML が許可リストの検査を通らなかった');
+    deps.showError({ kind: 'unavailable' });
+    return;
+  }
+  notifyShown(send, fragment);
 }

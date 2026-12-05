@@ -1,7 +1,8 @@
 // viewer の入口。PDF を取得し、抽出 Worker で受け渡しの型にし、WASM で変換し、KaTeX で数式を描いて差し込み、
 // 図と画像にする表と数式を画面に近づいたときに描く（設計書 3 章、7 章「ワンクリック変換」「描き方」、9 章、13 章）。
 // 変換を終えたら、変換した論文を GitHub Pages の reader に自動で渡して開く。「Web ページとして開く」で開き直せる（ADR-0008、ADR-0009）。
-// 画面に依らない処理は、各モジュール（fetch-pdf、worker-client、document-view、regions、copy-tex、toc-toggle、
+// reader が表示し終えたと知らせたら、viewer のタブを自分で閉じる（ADR-0010）。
+// 画面に依らない処理は、各モジュール（fetch-pdf、worker-client、document-view、regions、shared/dom/copy-tex、toc-toggle、
 // export-reader、reader-bridge）に分け、単体テストで確かめる。
 
 import 'katex/dist/katex.min.css';
@@ -13,7 +14,7 @@ import init, { convert } from '../../pkg/pdf2html_wasm.js';
 import { parseConvertFailure, type ConvertOutput } from '../shared/convert.ts';
 import type { Extracted } from '../shared/layout.ts';
 import type { PdfjsResources } from '../shared/messages.ts';
-import { createCopyTex } from './copy-tex.ts';
+import { createCopyTex } from '../shared/dom/copy-tex.ts';
 import { buildArticle, buildToc } from './document-view.ts';
 import { errorMessage, type ViewerError } from './errors.ts';
 import { buildReaderDocument } from './export-reader.ts';
@@ -26,7 +27,7 @@ import { ReaderBridge } from './reader-bridge.ts';
 import { buildReaderUrl } from '../shared/reader-messages.ts';
 import { parseSrc } from './src.ts';
 import { setupTocToggle } from './toc-toggle.ts';
-import { ExtractClient, ExtractError } from './worker-client.ts';
+import { canStartRenderHelper, ExtractClient, ExtractError, maxExtractWorkers } from './worker-client.ts';
 
 function byId<T extends HTMLElement>(id: string, type: new () => T): T {
   const el = document.getElementById(id);
@@ -209,6 +210,8 @@ function afterFirstPaint(): Promise<void> {
 
 /** 図と画像にする表と数式を、画面に近づいたときに描き始める。描くものがなくなったら Worker を止める。 */
 function startRegions(targets: RegionTarget[], client: ExtractClient): RegionRenderer {
+  // 描く対象が 1 つ以下なら、同時に描くものがないので、描画の補助の Worker を止める（ADR-0011）。
+  if (targets.length < 2) client.stopHelper();
   const renderer = new RegionRenderer(targets, {
     render: (request) => client.renderRegion(request),
     createObserver: createViewportObserver,
@@ -216,11 +219,19 @@ function startRegions(targets: RegionTarget[], client: ExtractClient): RegionRen
     revokeObjectURL: (url) => {
       URL.revokeObjectURL(url);
     },
-    displayWidth: (target) =>
-      target.kind === 'figure'
-        ? figureDisplayWidth(target.rect.w, ui.article.clientWidth)
-        : target.frame.getBoundingClientRect().width,
+    // 幅は、どの画像も差し込む前にまとめて読む。読むたびに layout を待たないため（ADR-0011）。
+    displayWidths: (list) => {
+      const column = ui.article.clientWidth;
+      return list.map((target) =>
+        target.kind === 'figure'
+          ? figureDisplayWidth(target.rect.w, column)
+          : target.frame.getBoundingClientRect().width,
+      );
+    },
     devicePixelRatio: () => window.devicePixelRatio,
+    requestFrame: (fn) => {
+      requestAnimationFrame(fn);
+    },
     onIdle: () => {
       // 描いていない図と画像にする数式がなくなったら、Worker を止めて PDF の写しを手放す（設計書 6 章）。
       client.release();
@@ -249,6 +260,23 @@ const READER_FAILED = 'Web ページとして開けませんでした。『Web �
 
 let readerBridge: ReaderBridge | null = null;
 
+/**
+ * reader が表示し終えたら、viewer のタブを閉じる（ADR-0010）。chrome.tabs.getCurrent と chrome.tabs.remove は
+ * tabs の権限なしで呼べる。window.close() は、閲覧文脈の履歴によって閉じられるかが変わるので使わない。
+ * 閉じられなくても viewer が残るだけで、論文は reader で読めるので、画面は変えずコンソールにだけ出す。
+ */
+function closeViewerTab(): void {
+  void (async () => {
+    try {
+      const current = await chrome.tabs.getCurrent();
+      if (current?.id === undefined) return;
+      await chrome.tabs.remove(current.id);
+    } catch (e) {
+      console.warn('pdf2html: viewer のタブを閉じられなかった', e instanceof Error ? e.name : typeof e);
+    }
+  })();
+}
+
 /** reader からの要求を受け付ける。初めて reader を開くときに 1 回だけ登録し、それまでは外からのメッセージを受けない。 */
 function getReaderBridge(): ReaderBridge {
   if (readerBridge !== null) return readerBridge;
@@ -261,6 +289,7 @@ function getReaderBridge(): ReaderBridge {
     clearTimeout: (h) => {
       globalThis.clearTimeout(h as ReturnType<typeof globalThis.setTimeout>);
     },
+    onShown: closeViewerTab,
   });
   chrome.runtime.onMessageExternal.addListener(bridge.listener());
   readerBridge = bridge;
@@ -287,17 +316,24 @@ async function readerTabPlacement(): Promise<Pick<chrome.tabs.CreateProperties, 
  * 自動で開けなかったときも自動では開き直さず、ボタンの右に文言を出す（タブを開き続けないため。ADR-0009）。
  */
 function setupOpenReader(output: ConvertOutput, renderer: RegionRenderer): void {
+  // bench が読む時間は、自動で開く 1 回目だけ記録する（押して開き直したときの時間を混ぜないため。設計書 14 章「速さ」）。
+  let measured = false;
   const open = (): void => {
     if (ui.openReader.disabled) return;
     ui.openReader.disabled = true;
     setReaderMessage(null);
+    const measure = !measured;
+    measured = true;
     void (async () => {
       try {
+        const renderStart = performance.now();
         const regions = await renderer.renderAll((done, total) => {
           if (total > 0) ui.openReader.textContent = `図を描いています（${String(done)}/${String(total)}）`;
         });
+        if (measure) performance.measure('pdf2html:render-all', { start: renderStart, end: performance.now() });
         ui.openReader.textContent = READER_OPENING_LABEL;
         const result = await buildReaderDocument(output, regions, document);
+        if (measure) performance.measure('pdf2html:reader-document', { start: 'pdf2html:fetched', end: performance.now() });
         if (!result.ok) {
           setReaderMessage(result.reason === 'too-large' ? READER_TOO_LARGE : READER_FAILED);
           return;
@@ -333,12 +369,21 @@ function setupOpenReader(output: ConvertOutput, renderer: RegionRenderer): void 
 async function convertPdf(src: URL): Promise<void> {
   // PDF の取得と並行して、抽出 Worker の起動とコアの WASM の初期化を始める（設計書 7 章の 8）。
   let renderer: RegionRenderer | null = null;
+  // navigator.deviceMemory は Chromium だけにあり、TypeScript の型にないので、あるときだけ読む。
+  const env = {
+    deviceMemory: (navigator as Navigator & { deviceMemory?: number }).deviceMemory,
+    hardwareConcurrency: navigator.hardwareConcurrency,
+  };
   const client = new ExtractClient({
     createWorker: () => new Worker(new URL('../extract/worker.ts', import.meta.url), { type: 'module' }),
     // 作り直した Worker が開き直せなければ、まだ描いていない図をすべて失敗の文言にする（設計書 6 章）。
     onUnavailable: () => {
       renderer?.failAll();
     },
+    // 描画の補助の Worker を足して、抽出のあとは図を 2 件ずつ描く（ADR-0011）。
+    renderHelper: canStartRenderHelper(env),
+    // 長い PDF では、ページの抽出を複数の Worker に分ける（ADR-0011）。
+    extractWorkers: maxExtractWorkers(env),
   });
   const wasmReady = init();
   // 取得か抽出が先に失敗したときに、WASM の初期化の失敗が処理されない拒否として残らないようにする。
@@ -361,6 +406,8 @@ async function convertPdf(src: URL): Promise<void> {
     const data = await client.extract(bytes, resources(), (done, total) => {
       setProgress('extract', done / total);
     });
+    // 取得を終えてから抽出を終えるまで。bench が出す段階ごとの時間の 1 つ（設計書 14 章「速さ」）。
+    performance.measure('pdf2html:extract', { start: 'pdf2html:fetched', end: performance.now() });
 
     setStatus('HTML を組み立てています');
     setProgress('convert');

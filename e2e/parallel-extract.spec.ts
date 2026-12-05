@@ -1,0 +1,109 @@
+// 長い PDF をページごとに複数の抽出 Worker で抽出しても、Worker 0 だけで抽出したときと同じ本文になること
+// （設計書 6 章「ページごとの抽出の並列」、14 章「速さ」、ADR-0011）。
+// 2 つの経路は、navigator.hardwareConcurrency と deviceMemory を見せかけて選ぶ。
+// 10 コアに見せると Worker 0、描画の補助、抽出だけの Worker の 3 つで分け、2 コアに見せると Worker 0 だけで extract を送る。
+// 製品のコードにテスト用の切り替えを足さずに、2 つの経路を同じビルドで比べるためである。
+// 分けたことは、Worker の数ではなく、viewer と抽出 Worker の間のメッセージを記録して確かめる。
+// Worker は、ページの数が分かる前に起動するので、数だけではページを分けずに Worker 0 だけで抽出しても区別できないためである。
+
+import type { Page } from '@playwright/test';
+import { PARALLEL_EXTRACT_THRESHOLD_PAGES } from '../extension/src/shared/limits.ts';
+import { expect, test } from './fixtures.ts';
+import { waitForConversion } from './layout-checks.ts';
+
+/** Worker ごとの、viewer から送ったメッセージと Worker から受け取ったメッセージの type の列（Worker を作った順）。 */
+interface WorkerLog {
+  sent: string[];
+  received: string[];
+}
+
+/**
+ * 機種の値を見せかけ、Worker のコンストラクタを包んで、メッセージの type を作った順の Worker ごとに記録する。
+ * 中身は記録しない（PDF の写しを持たないため）。
+ */
+async function instrument(page: Page, cores: number): Promise<void> {
+  await page.addInitScript((hardwareConcurrency) => {
+    Object.defineProperty(Navigator.prototype, 'hardwareConcurrency', { get: () => hardwareConcurrency });
+    Object.defineProperty(Navigator.prototype, 'deviceMemory', { get: () => 8 });
+    const logs: { sent: string[]; received: string[] }[] = [];
+    Reflect.set(globalThis, 'pdf2htmlWorkerLogs', logs);
+    const typeOf = (data: unknown): string =>
+      typeof data === 'object' && data !== null && typeof Reflect.get(data, 'type') === 'string'
+        ? String(Reflect.get(data, 'type'))
+        : '?';
+    const Original = globalThis.Worker;
+    class RecordingWorker extends Original {
+      private readonly log: { sent: string[]; received: string[] };
+      constructor(url: string | URL, options?: WorkerOptions) {
+        super(url, options);
+        const log = { sent: [] as string[], received: [] as string[] };
+        this.log = log;
+        logs.push(log);
+        this.addEventListener('message', (event: MessageEvent<unknown>) => {
+          log.received.push(typeOf(event.data));
+        });
+      }
+      override postMessage(message: unknown, transfer?: Transferable[] | StructuredSerializeOptions): void {
+        this.log.sent.push(typeOf(message));
+        if (Array.isArray(transfer)) super.postMessage(message, transfer);
+        else super.postMessage(message, transfer);
+      }
+    }
+    globalThis.Worker = RecordingWorker;
+  }, cores);
+}
+
+async function workerLogs(page: Page): Promise<WorkerLog[]> {
+  return page.evaluate(() => Reflect.get(globalThis, 'pdf2htmlWorkerLogs') as WorkerLog[]);
+}
+
+/** 変換を終え、reader に渡す前の図と画像にする数式をすべて描き終えるまで待ち、本文の HTML を返す。 */
+async function convertedHtml(page: Page, url: string): Promise<string> {
+  await page.goto(url);
+  await waitForConversion(page);
+  await expect
+    .poll(() => page.evaluate(() => performance.getEntriesByName('pdf2html:reader-document', 'measure').length), {
+      timeout: 60_000,
+    })
+    .toBe(1);
+  // blob: の URL は変換のたびに変わるので、比べる前に消す。
+  return page.evaluate(() =>
+    (document.querySelector('[data-testid="viewer-article"]')?.innerHTML ?? '').replace(/blob:[^"]*/g, 'blob:'),
+  );
+}
+
+test('long.pdf をページごとに複数の抽出 Worker で抽出しても、Worker 0 だけで抽出したときと同じ本文と図になる', async ({
+  context,
+  page,
+  viewerUrl,
+}) => {
+  test.setTimeout(120_000);
+  // long.pdf は 57 ページで、しきい値より長い。
+  expect(PARALLEL_EXTRACT_THRESHOLD_PAGES).toBeLessThan(57);
+  await instrument(page, 10);
+  const parallel = await convertedHtml(page, viewerUrl('long.pdf'));
+  const logs = await workerLogs(page);
+  // Worker 0、描画の補助、抽出だけの Worker の 3 つ（worker-client.ts の maxExtractWorkers と canStartRenderHelper）。
+  expect(logs).toHaveLength(3);
+  const [main, helper, extra] = logs;
+  // Worker 0 は先頭のしきい値ぶんを、抽出だけの Worker は残りのかたまりを抽出した。
+  expect(main?.sent.slice(0, 2)).toEqual(['load', 'extractPages']);
+  expect(main?.sent).not.toContain('extract');
+  expect(extra?.sent[0]).toBe('load');
+  expect(extra?.sent).toContain('extractPages');
+  expect(extra?.received).toContain('pagesExtracted');
+  // 描画の補助は load で開き、抽出のあとに図を描いた。
+  expect(helper?.sent[0]).toBe('load');
+  expect(helper?.received).toContain('regionRendered');
+  await expect(page.getByTestId('viewer-article').locator('.is-failed')).toHaveCount(0);
+
+  const sequentialPage = await context.newPage();
+  await instrument(sequentialPage, 2);
+  const sequential = await convertedHtml(sequentialPage, viewerUrl('long.pdf'));
+  const sequentialLogs = await workerLogs(sequentialPage);
+  expect(sequentialLogs).toHaveLength(1);
+  expect(sequentialLogs[0]?.sent[0]).toBe('extract');
+  expect(sequentialLogs[0]?.sent).not.toContain('extractPages');
+  expect(parallel.length).toBeGreaterThan(0);
+  expect(parallel).toBe(sequential);
+});

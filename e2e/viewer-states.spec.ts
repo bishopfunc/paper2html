@@ -60,7 +60,7 @@ test.describe('viewer の状態', () => {
 
   test('「元の PDF」を押すと、viewer を開いた元の URL を新しいタブで開く', async ({ page, viewerUrl, pdfOrigin }) => {
     // 拡張が開いたタブは、負荷が高いと Playwright が URL を読めるまでに時間がかかり、落ちることがあった（2026-12-05）。
-    // そのため chrome.tabs.create を包んで、開こうとした URL を記録して確かめる（e2e/reader.spec.ts の recordOpenedUrl と同じ）。
+    // そのため chrome.tabs.create を包んで、開こうとした URL を記録して確かめる（e2e/fixtures.ts の recordReaderTabs が reader の URL を記録するのと同じしくみを、すべての URL に広げる）。
     await page.addInitScript(() => {
       if (location.protocol !== 'chrome-extension:') return;
       Reflect.set(chrome.tabs, 'create', (props: chrome.tabs.CreateProperties) => {

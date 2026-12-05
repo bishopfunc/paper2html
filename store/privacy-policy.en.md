@@ -45,7 +45,8 @@ The extension communicates over the network only in the following two cases.
 
 The extension does not store any data.
 The converted result exists only in the memory of the tab that shows the converted paper, and it disappears when you close that tab.
-The result is also held in the memory of the display page's tab that opens automatically, and it remains there until you close that tab, even after you close the tab that shows the converted paper.
+The result is also held in the memory of the display page's tab that opens automatically.
+Once the display page has shown the paper, the tab that shows the converted paper closes automatically, and the result remains only in the memory of the display page's tab until you close or reload that tab.
 The display page does not store any data either.
 The extension has no settings.
 
@@ -80,7 +81,7 @@ Because the display page opens automatically after every conversion, other exten
 
 #### Clipboard
 
-The extension writes an equation's TeX to the clipboard only when you click the "TeX をコピー" (Copy TeX) button on that equation.
+The extension writes an equation's TeX to the clipboard only when you click the "TeX をコピー" (Copy TeX) button on that equation (available both in the tab that shows the converted paper and on the display page).
 The extension does not read the clipboard.
 
 #### Compliance with the Chrome Web Store User Data Policy

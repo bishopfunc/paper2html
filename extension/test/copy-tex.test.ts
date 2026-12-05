@@ -2,7 +2,7 @@
 // 「TeX をコピー」の結果の知らせ方（設計書 9 章「表示の状態」の数式、docs/dev/ui.md「文言」）。
 
 import { describe, expect, it, vi } from 'vitest';
-import { createCopyTex } from '../src/viewer/copy-tex.ts';
+import { createCopyTex } from '../src/shared/dom/copy-tex.ts';
 
 /** 動いている時計を記録し、テストが fire() で進める時計。 */
 function fakeClock() {

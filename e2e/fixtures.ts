@@ -6,6 +6,9 @@
 //   その場で応答し、外には出さない（ADR-0008、docs/dev/e2e.md「reader」）。
 //   file:// は、配る PDF と同じファイル（fixtures/pdf/ の PDF と、引数で渡した手元の PDF）の URL だけを通す（ADR-0007）。
 // - ページ、抽出 Worker、service worker のエラーとコンソールのエラーを集め、テストのあとで空であることを確かめる。
+// - 拡張のページの chrome.tabs.create のうち reader を開くものは、タブを開かずに記録する（docs/dev/e2e.md「reader」）。
+//   reader が表示し終えると viewer のタブが閉じる（ADR-0010）ので、reader を確かめるテストだけが、
+//   記録した URL を readerTabRequests で読んでテストの側で開く。
 
 import { test as base, chromium, expect, type BrowserContext, type Page, type Worker } from '@playwright/test';
 import { createReadStream, existsSync, readdirSync } from 'node:fs';
@@ -44,6 +47,42 @@ function readerFilePath(url: string): string | null {
   const path = resolve(readerDir, rest === '' ? 'index.html' : rest);
   if (!path.startsWith(readerDir + sep)) return null;
   return READER_CONTENT_TYPES[extname(path)] === undefined || !existsSync(path) ? null : path;
+}
+
+/** 拡張のページが開こうとした reader のタブの指定（chrome.tabs.create の引数）を記録する、ページの globalThis の名前。 */
+const READER_TABS_KEY = 'pdf2htmlReaderTabs';
+
+/**
+ * 拡張のページの chrome.tabs.create を包み、url が READER_URL で始まるものだけを、タブを開かずに記録する。
+ * ほかの URL（元の PDF、拡張の詳細）は元の関数に渡す。
+ * 包む理由は次の 2 つ。
+ * - reader が表示し終えると viewer のタブが閉じる（ADR-0010）ので、reader を開くと viewer の画面を確かめられなくなる。
+ * - 拡張が開いたタブは、context.route が付く前に読み込みを始めることがあり、そのときは reader の要求が dist-site/ に
+ *   応答されずに外に出る（Playwright 1.65.2、2026-12-05 の実測。全体の実行で 77 件中 2 件が落ちた）。
+ * viewer のコードにテスト用の分岐を入れず（docs/dev/e2e.md「しくみ」）、初期化のスクリプトで包む。
+ * 開いた後の reader のタブの URL からは鍵を読めない（reader が読んだらすぐ消す）ので、開く前の引数を記録する。
+ */
+function recordReaderTabs({ readerUrl, key }: { readerUrl: string; key: string }): void {
+  // 初期化のスクリプトは、拡張のページのほか、reader やテストで開いたページでも動くので、拡張のページだけで包む。
+  if (location.protocol !== 'chrome-extension:') return;
+  const tabs: unknown = Reflect.get(Reflect.get(globalThis, 'chrome') ?? {}, 'tabs');
+  if (typeof tabs !== 'object' || tabs === null) return;
+  const create: unknown = Reflect.get(tabs, 'create');
+  if (typeof create !== 'function') return;
+  Reflect.set(tabs, 'create', (props: chrome.tabs.CreateProperties, ...rest: unknown[]): unknown => {
+    if (typeof props.url === 'string' && props.url.startsWith(readerUrl)) {
+      const recorded: unknown = Reflect.get(globalThis, key);
+      Reflect.set(globalThis, key, [...(Array.isArray(recorded) ? recorded : []), props]);
+      return Promise.resolve({});
+    }
+    return Reflect.apply(create, tabs, [props, ...rest]);
+  });
+}
+
+/** 拡張のページ（viewer）が開こうとした reader のタブの指定を、古い順に返す（recordReaderTabs）。 */
+export async function readerTabRequests(page: Page): Promise<chrome.tabs.CreateProperties[]> {
+  const recorded: unknown = await page.evaluate((key) => Reflect.get(globalThis, key) as unknown, READER_TABS_KEY);
+  return Array.isArray(recorded) ? (recorded as chrome.tabs.CreateProperties[]) : [];
 }
 
 /** fixtures/pdf/ の PDF の名前（ファイル名）を、名前の順に返す。 */
@@ -181,6 +220,7 @@ export const test = base.extend<Fixtures, WorkerFixtures>({
       ),
     );
     try {
+      await context.addInitScript(recordReaderTabs, { readerUrl: READER_URL, key: READER_TABS_KEY });
       await context.route('**/*', async (route) => {
         const url = route.request().url();
         if (url.startsWith(`${pdfOrigin}/`) || url.startsWith('chrome-extension://') || localPdfUrls.has(url)) {

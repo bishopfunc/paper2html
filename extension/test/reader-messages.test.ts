@@ -10,9 +10,11 @@ import {
   READER_URL,
   buildReaderUrl,
   isExtensionId,
+  parseDocumentShownMessage,
   parseGetDocumentRequest,
   parseReaderDocumentResponse,
   parseReaderFragment,
+  parseReaderToViewerMessage,
   type ReaderDocument,
 } from '../src/shared/reader-messages.ts';
 
@@ -64,6 +66,28 @@ describe('parseGetDocumentRequest', () => {
   it('プロトタイプにある値をキーとみなさない', () => {
     const proto = { type: 'getDocument', key: KEY };
     expect(parseGetDocumentRequest(Object.create(proto) as unknown)).toBeNull();
+  });
+});
+
+describe('parseDocumentShownMessage と parseReaderToViewerMessage（ADR-0010）', () => {
+  it('type が documentShown で、鍵が小文字の 16 進 32 文字のときだけ通す', () => {
+    expect(parseDocumentShownMessage({ type: 'documentShown', key: KEY })).toEqual({ type: 'documentShown', key: KEY });
+    expect(parseDocumentShownMessage({ type: 'documentShown', key: KEY.toUpperCase() })).toBeNull();
+    expect(parseDocumentShownMessage({ type: 'documentShown', key: KEY.slice(1) })).toBeNull();
+    expect(parseDocumentShownMessage({ type: 'documentShown' })).toBeNull();
+    expect(parseDocumentShownMessage({ type: 'getDocument', key: KEY })).toBeNull();
+  });
+
+  it('ほかのキーがあるか、オブジェクトでなければ null', () => {
+    expect(parseDocumentShownMessage({ type: 'documentShown', key: KEY, extra: 1 })).toBeNull();
+    expect(parseDocumentShownMessage('documentShown')).toBeNull();
+    expect(parseDocumentShownMessage(null)).toBeNull();
+  });
+
+  it('getDocument と documentShown を見分け、どちらでもなければ null', () => {
+    expect(parseReaderToViewerMessage({ type: 'getDocument', key: KEY })).toEqual({ type: 'getDocument', key: KEY });
+    expect(parseReaderToViewerMessage({ type: 'documentShown', key: KEY })).toEqual({ type: 'documentShown', key: KEY });
+    expect(parseReaderToViewerMessage({ type: 'document', key: KEY })).toBeNull();
   });
 });
 

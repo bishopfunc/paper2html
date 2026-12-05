@@ -2,6 +2,7 @@
 // 9 章「reader」、ADR-0008）。DOM の Document を引数で受け取り、chrome の API には触らない（jsdom の単体テストで確かめるため）。
 
 import katex from 'katex';
+import { createCopyTexButton } from '../../extension/src/shared/dom/copy-tex.ts';
 import { checkAllowedHtml, type AllowlistExtension } from '../../extension/src/shared/dom/html-check.ts';
 import { SECTION_ID } from '../../extension/src/shared/html-allowlist.ts';
 import {
@@ -125,11 +126,16 @@ export function readerKatexOptions(display: boolean): katex.KatexOptions {
   };
 }
 
+/** 「TeX をコピー」が押されたときに呼ぶ関数（createCopyTex で作ったもの）。 */
+export type OnCopyTex = (tex: string, button: HTMLButtonElement) => void;
+
 /**
  * data-tex を持つ数式の要素に、KaTeX で数式を描く。描けなければ TeX をそのまま文字として出す。
  * 翻訳の拡張が数式を訳して壊さないよう、数式の要素には translate="no" と notranslate のクラスを付ける。
+ * 描けた別行数式の後ろには、viewer と同じ「TeX をコピー」のボタンを置く（設計書 9 章「reader」、ADR-0010）。
+ * ボタンは検査の後に reader が作る DOM で、受け取った html には入れない。
  */
-export function renderReaderMath(fragment: DocumentFragment): void {
+export function renderReaderMath(fragment: DocumentFragment, onCopy: OnCopyTex): void {
   for (const el of fragment.querySelectorAll<HTMLElement>('[data-math]')) {
     el.translate = false;
     el.classList.add('notranslate');
@@ -141,7 +147,9 @@ export function renderReaderMath(fragment: DocumentFragment): void {
     } catch {
       // KaTeX の版の違いなどで描けなければ、数式を落とさず TeX を文字で出す（設計書 6 章「reader での検査」）。
       el.textContent = tex;
+      continue;
     }
+    if (display) el.after(createCopyTexButton(el.ownerDocument, tex, onCopy));
   }
 }
 
@@ -193,10 +201,10 @@ export interface ReaderView {
  * 中身から本文と目次を組み立てる。html が検査を通らなければ null（13 章「reader が中身を受け取れない」）。
  * 本文はまだ文書に入れていない DocumentFragment で返す。画像は差し込んだ後に attachImages で入れる。
  */
-export function buildReaderView(readerDoc: ReaderDocument, doc: Document): ReaderView | null {
+export function buildReaderView(readerDoc: ReaderDocument, doc: Document, onCopy: OnCopyTex): ReaderView | null {
   const article = checkReaderHtml(readerDoc.html, readerDoc.images, doc);
   if (article === null) return null;
-  renderReaderMath(article);
+  renderReaderMath(article, onCopy);
   const toc = buildReaderToc(readerDoc.toc, article, doc);
   return { article, toc };
 }

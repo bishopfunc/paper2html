@@ -63,6 +63,8 @@ ADR（Architecture Decision Record）には、決めたことと、その理由�
 | [0006](0006-verifiable-core-with-h5i.md) | Rust のコアを Aeneas が扱える書き方にし、h5i で性質を証明する | 提案 |
 | [0007](0007-file-urls-via-optional-permission.md) | file:// の PDF は、optional_host_permissions の file:///* を viewer のボタンで求めてから読む | 承認（ADR-0003 を補う） |
 | [0008](0008-reader-page-on-github-pages.md) | 変換した論文を、GitHub Pages の表示用のページにブラウザの中で渡して開けるようにする | 承認（ADR-0001 を補う。起点を ADR-0009 が置き換える） |
-| [0009](0009-open-reader-automatically.md) | 変換を終えたら、ボタンを押さなくても GitHub Pages の reader を自動で開く | 承認（ADR-0008 の「渡し方」の起点を置き換える） |
+| [0009](0009-open-reader-automatically.md) | 変換を終えたら、ボタンを押さなくても GitHub Pages の reader を自動で開く | 承認（ADR-0008 の「渡し方」の起点を置き換える。viewer のタブを残す決定を ADR-0010 が置き換える） |
+| [0010](0010-close-viewer-after-reader-shows.md) | reader が論文を表示したら、viewer のタブを自分で閉じる | 承認（ADR-0009 の viewer のタブを残す決定を置き換える） |
+| [0011](0011-parallel-workers.md) | 図の描画とページの抽出を、複数の抽出 Worker で並列にする | 承認 |
 
 新しい ADR は [0000-template.md](0000-template.md) を写して作る。

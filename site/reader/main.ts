@@ -1,18 +1,16 @@
 // reader の入口（ADR-0008、設計書 6 章「viewer と reader」、9 章「reader」、13 章の reader の行）。
 // URL のフラグメントの拡張の ID と鍵で viewer に中身を求め、確かめてから表示する。中身はどのサーバーにも送らない。
+// 表示し終えたら viewer に知らせ、viewer のタブを閉じさせる（ADR-0010）。
 
 import 'katex/dist/katex.min.css';
 import '../../extension/src/viewer/tokens.css';
 import '../../extension/src/viewer/viewer.css';
 import './reader.css';
+import { createCopyTex } from '../../extension/src/shared/dom/copy-tex.ts';
 import { setupTocToggle } from '../../extension/src/shared/dom/toc-toggle.ts';
-import {
-  parseReaderDocumentResponse,
-  parseReaderFragment,
-  type ReaderDocument,
-} from '../../extension/src/shared/reader-messages.ts';
+import { parseReaderFragment, type ReaderDocument } from '../../extension/src/shared/reader-messages.ts';
 import { attachImages, buildReaderView } from './render.ts';
-import { findSendMessage, readerErrorMessage, requestDocument, type ReaderError } from './request.ts';
+import { findSendMessage, readerErrorMessage, receiveAndShow, type ReaderError } from './request.ts';
 
 function byId<T extends HTMLElement>(id: string, type: new () => T): T {
   const el = document.getElementById(id);
@@ -41,7 +39,11 @@ function showError(e: ReaderError): void {
 }
 
 function showDocument(readerDoc: ReaderDocument): boolean {
-  const view = buildReaderView(readerDoc, document);
+  // クリップボードに書くのは「TeX をコピー」を押したとき（利用者の操作の中）だけ（ADR-0010）。
+  const copyTex = createCopyTex({ writeText: (text) => navigator.clipboard.writeText(text) });
+  const view = buildReaderView(readerDoc, document, (tex, button) => {
+    void copyTex(tex, button);
+  });
   if (view === null) return false;
   document.documentElement.lang = readerDoc.lang;
   document.title = readerDoc.title === '' ? 'pdf2html' : readerDoc.title;
@@ -66,39 +68,16 @@ async function start(): Promise<void> {
   const fragment = parseReaderFragment(location.hash);
   // 鍵を含む URL が、コピーや履歴から別の場所に渡らないよう、読んだらすぐにフラグメントを消す（設計書 6 章）。
   if (location.hash !== '') history.replaceState(null, '', location.pathname + location.search);
-  // ほかのページの枠（iframe）の中では、中身を求めない。meta の CSP では frame-ancestors を使えず枠に入れることは
-  // 止められないので、同じオリジン（https://bishopfunc.github.io の別のリポジトリのページ）の親が reader を枠に入れ、
-  // 受け取った中身を読むことを、ここで防ぐ（設計書 12 章「reader の公開」）。
-  if (window.top !== window) {
-    console.warn('reader: 枠の中では中身を求めない');
-    showError({ kind: 'unavailable' });
-    return;
-  }
-  if (fragment === null) {
-    showError({ kind: 'unavailable' });
-    return;
-  }
-  const send = findSendMessage(globalThis);
-  if (send === null) {
-    showError({ kind: 'no-extension' });
-    return;
-  }
-  const result = await requestDocument(send, fragment);
-  if (result.kind !== 'document') {
-    showError(result);
-    return;
-  }
-  const response = parseReaderDocumentResponse(result.data);
-  if (response?.type !== 'document') {
-    // 理由はコンソールにだけ出し、中身の文字列は出さない（設計書 13 章）。
-    console.warn(response === null ? 'reader: 応答が検査を通らなかった' : 'reader: 鍵が期限切れか使用済み');
-    showError({ kind: 'unavailable' });
-    return;
-  }
-  if (!showDocument(response.doc)) {
-    console.warn('reader: 本文の HTML が許可リストの検査を通らなかった');
-    showError({ kind: 'unavailable' });
-  }
+  await receiveAndShow({
+    fragment,
+    inFrame: window.top !== window,
+    send: findSendMessage(globalThis),
+    showDocument,
+    showError,
+    warn: (message) => {
+      console.warn(message);
+    },
+  });
 }
 
 void start();

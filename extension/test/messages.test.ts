@@ -3,7 +3,7 @@
 import { describe, expect, it } from 'vitest';
 import { ExtractBuilder } from '../src/extract/pack.ts';
 import { MathClass } from '../src/shared/layout.ts';
-import { parseWorkerRequest, parseWorkerResponse } from '../src/shared/messages.ts';
+import { isExtractedChunk, parseWorkerRequest, parseWorkerResponse } from '../src/shared/messages.ts';
 
 const ORIGIN = 'chrome-extension://abc';
 const RESOURCES = {
@@ -98,7 +98,7 @@ describe('parseWorkerResponse（セキュリティ）', () => {
     }
   });
 
-  it('render の failed は送った要求の ID を持つときだけ受け取り、ほかの failed は要求の ID を持てない', () => {
+  it('render の failed は送った renderRegion の要求の ID を持つときだけ受け取り、ほかの failed は renderRegion の要求の ID を持てない', () => {
     expect(parseWorkerResponse({ type: 'failed', kind: 'render', requestId: 3 }, new Set([3]))).toEqual({
       type: 'failed',
       kind: 'render',
@@ -156,5 +156,115 @@ describe('parseWorkerResponse の progress（セキュリティ）', () => {
 
   it('type、done、total のほかのキーを持つ progress を捨てる', () => {
     expect(parseWorkerResponse({ type: 'progress', done: 1, total: 3, html: '<img>' }, new Set())).toBeNull();
+  });
+});
+
+/** ページの番号 start から pages ページぶんの、かたまりの中で閉じた受け渡しの型（ページごとに字形 1 つと画像 1 つ）。 */
+function chunk(start: number, pages: number) {
+  const b = new ExtractBuilder();
+  const font = b.addFont('CMR10', 0, MathClass.None);
+  for (let p = start; p < start + pages; p += 1) {
+    b.beginPage(p, 38080, 53888);
+    b.addGlyph({ text: 'a', x: 0, y: 0, w: 320, h: 448, depth: 128, fontId: font, size: 640 });
+    b.addImage({ id: b.imageCount(), x: 0, y: 0, w: 64, h: 64, pixelWidth: 10, pixelHeight: 10 });
+    b.endPage();
+  }
+  return b.build();
+}
+
+describe('ページごとの抽出のメッセージ（セキュリティ）', () => {
+  it('load は extract と同じく PDF と同じオリジンの資源の URL を持つときだけ受け取る', () => {
+    const pdf = new ArrayBuffer(8);
+    expect(parseWorkerRequest({ type: 'load', pdf, resources: RESOURCES }, ORIGIN)).toEqual({
+      type: 'load',
+      pdf,
+      resources: RESOURCES,
+    });
+    const resources = { ...RESOURCES, workerSrc: 'https://evil.example/pdf.worker.mjs' };
+    expect(parseWorkerRequest({ type: 'load', pdf, resources }, ORIGIN)).toBeNull();
+    expect(parseWorkerRequest({ type: 'load', pdf: new ArrayBuffer(0), resources: RESOURCES }, ORIGIN)).toBeNull();
+  });
+
+  it('extractPages は整数で 0 ≤ start < end ≤ ページ数の上限のときだけ受け取る', () => {
+    expect(parseWorkerRequest({ type: 'extractPages', requestId: 1, start: 0, end: 4 }, ORIGIN)).toEqual({
+      type: 'extractPages',
+      requestId: 1,
+      start: 0,
+      end: 4,
+    });
+    for (const [start, end] of [
+      [4, 4],
+      [5, 4],
+      [-1, 4],
+      [0.5, 4],
+      [0, 501],
+      [0, '4'],
+    ]) {
+      expect(parseWorkerRequest({ type: 'extractPages', requestId: 1, start, end }, ORIGIN)).toBeNull();
+    }
+    expect(parseWorkerRequest({ type: 'extractPages', requestId: -1, start: 0, end: 1 }, ORIGIN)).toBeNull();
+  });
+
+  it('loaded はページの数が 0 以上でページ数の上限以下のときだけ受け取る', () => {
+    expect(parseWorkerResponse({ type: 'loaded', numPages: 57 }, new Set())).toEqual({ type: 'loaded', numPages: 57 });
+    expect(parseWorkerResponse({ type: 'loaded', numPages: 0 }, new Set())).toEqual({ type: 'loaded', numPages: 0 });
+    for (const numPages of [501, -1, 1.5, '3', undefined]) {
+      expect(parseWorkerResponse({ type: 'loaded', numPages }, new Set())).toBeNull();
+    }
+  });
+
+  it('pagesExtracted は送った extractPages の要求の ID と範囲に合うかたまりだけを受け取る', () => {
+    const pending = new Map([[7, { start: 4, end: 6 }]]);
+    const data = chunk(4, 2);
+    expect(parseWorkerResponse({ type: 'pagesExtracted', requestId: 7, data }, new Set(), pending)).toEqual({
+      type: 'pagesExtracted',
+      requestId: 7,
+      data,
+    });
+    // 要求の ID が違う、renderRegion の要求の ID である、範囲が違う
+    expect(parseWorkerResponse({ type: 'pagesExtracted', requestId: 8, data }, new Set(), pending)).toBeNull();
+    expect(parseWorkerResponse({ type: 'pagesExtracted', requestId: 7, data }, new Set([7]))).toBeNull();
+    expect(
+      parseWorkerResponse({ type: 'pagesExtracted', requestId: 7, data: chunk(4, 3) }, new Set(), pending),
+    ).toBeNull();
+    expect(
+      parseWorkerResponse({ type: 'pagesExtracted', requestId: 7, data: chunk(5, 2) }, new Set(), pending),
+    ).toBeNull();
+  });
+
+  it('始まりの位置、ImageRef の id、Font の id、文字列の区切りがかたまりの中で閉じていないかたまりを捨てる', () => {
+    const range = { start: 0, end: 2 };
+    expect(isExtractedChunk(chunk(0, 2), range)).toBe(true);
+    const shiftedStart = chunk(0, 2);
+    shiftedStart.pages[12 + 4] = 2; // 2 ページ目の GLYPH_START を、全体の通し位置のようにずらす
+    expect(isExtractedChunk(shiftedStart, range)).toBe(false);
+    const imageId = chunk(0, 2);
+    imageId.images[7] = 5; // 2 つ目の ImageRef の id
+    expect(isExtractedChunk(imageId, range)).toBe(false);
+    const fontId = chunk(0, 2);
+    fontId.glyphs[5] = 1; // Font は 1 つだけ
+    expect(isExtractedChunk(fontId, range)).toBe(false);
+    const offsets = chunk(0, 2);
+    offsets.offsets[1] = 100;
+    expect(isExtractedChunk(offsets, range)).toBe(false);
+  });
+
+  it('extractPages の failed（parse と limit）は送った extractPages の要求の ID を持つときだけ受け取り、password は持てない', () => {
+    const pending = new Map([[7, { start: 0, end: 4 }]]);
+    expect(parseWorkerResponse({ type: 'failed', kind: 'parse', requestId: 7 }, new Set(), pending)).toEqual({
+      type: 'failed',
+      kind: 'parse',
+      requestId: 7,
+    });
+    expect(
+      parseWorkerResponse(
+        { type: 'failed', kind: 'limit', limitItem: 'operators', limit: 1_000_000, requestId: 7 },
+        new Set(),
+        pending,
+      ),
+    ).toEqual({ type: 'failed', kind: 'limit', limitItem: 'operators', limit: 1_000_000, requestId: 7 });
+    expect(parseWorkerResponse({ type: 'failed', kind: 'parse', requestId: 8 }, new Set(), pending)).toBeNull();
+    expect(parseWorkerResponse({ type: 'failed', kind: 'password', requestId: 7 }, new Set(), pending)).toBeNull();
+    expect(parseWorkerResponse({ type: 'failed', kind: 'render', requestId: 7 }, new Set(), pending)).toBeNull();
   });
 });

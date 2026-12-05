@@ -21,18 +21,10 @@ import {
   MAX_PATHS,
   MAX_RULES,
 } from '../shared/limits.ts';
+import { LimitError } from '../shared/limit-error.ts';
 
-/** 上限を超えた（抽出 Worker は failed の limit を返す）。 */
-export class LimitError extends Error {
-  readonly item: string;
-  readonly limit: number;
-  constructor(item: string, limit: number) {
-    // 文言に PDF の中身を入れない（docs/dev/security.md「秘密情報」）。
-    super(`上限を超えた: ${item}`);
-    this.item = item;
-    this.limit = limit;
-  }
-}
+// LimitError は viewer も使うので shared/ に置き、抽出 Worker の中の import のためにここから出し直す。
+export { LimitError };
 
 /** 1/64 pt の整数の字形（設計書 5 章「受け渡しの型」の Glyph）。 */
 export interface GlyphUnits {
