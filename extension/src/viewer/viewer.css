@@ -290,18 +290,27 @@ body {
   }
 }
 
-/* 広い画面では、目次を本文の列の左に置き、「目次」のボタンを出さない。 */
+/* 広い画面では、目次を本文の列の左に置き、「目次」のボタンを出さない。
+ * 目次は画面の左端の余白に寄せ、本文の列は画面の中央に置く（設計書 9 章「表示の状態」の目次）。
+ * 左右の列を同じ 1fr にして本文の列を中央に保ち、左の列だけ目次の幅と間隔を下限にする。
+ * 間隔を column-gap でなく左の列の下限に入れるのは、右の空の列の前にも間隔が入って本文の列が狭まるのを避けるため。
+ */
 @media (width >= 64rem) {
   .topbar-toc-toggle {
     display: none;
   }
 
   .layout:has(.toc:not([hidden])) {
-    grid-template-columns: var(--toc-width) minmax(0, var(--column-max));
-    column-gap: var(--space-5);
+    grid-template-columns:
+      minmax(calc(var(--toc-width) + var(--space-5)), 1fr)
+      minmax(0, var(--column-max))
+      minmax(0, 1fr);
+    justify-content: stretch;
   }
 
   .toc {
+    justify-self: start;
+    width: var(--toc-width);
     position: sticky;
     top: calc(var(--topbar-height) + var(--space-4));
     align-self: start;
