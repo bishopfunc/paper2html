@@ -111,16 +111,23 @@ pub(crate) fn reference_baseline(glyphs: &[G<'_>]) -> Option<(Coord, Coord)> {
         candidates
     };
     let max = pool.iter().map(|g| g.size).max()?;
-    let mut counts: Vec<(Coord, usize)> = Vec::new();
+    // (ベースライン, 字形の数, そのベースラインの最も左の字形の x)
+    let mut counts: Vec<(Coord, usize, Coord)> = Vec::new();
     for g in pool.iter().filter(|g| !smaller(g.size, max)) {
-        match counts.iter_mut().find(|(y, _)| *y == g.y) {
-            Some((_, c)) => *c += 1,
-            None => counts.push((g.y, 1)),
+        match counts.iter_mut().find(|(y, _, _)| *y == g.y) {
+            Some((_, c, x)) => {
+                *c += 1;
+                *x = (*x).min(g.x);
+            }
+            None => counts.push((g.y, 1, g.x)),
         }
     }
-    // 同じ数なら上の（y の小さい）ベースラインにする。
-    counts.sort_by_key(|&(y, c)| (core::cmp::Reverse(c), y));
-    counts.first().map(|&(y, _)| (y, max))
+    // 同じ数なら、最も左の字形のあるベースラインにする（TeX では基準の字が添字より先に来る）。
+    // 上のベースラインにすると、指数の中の分数の `\tau_s^2` のように基準と添字が同じ大きさで 1 字ずつのとき、
+    // 上付きを基準に選び、基準の字を下付きにしてしまう（Codex のレビュー、PR #27、2026-12-05）。
+    // それでも同じなら、上の（y の小さい）ベースラインにする。
+    counts.sort_by_key(|&(y, c, x)| (core::cmp::Reverse(c), x, y));
+    counts.first().map(|&(y, _, _)| (y, max))
 }
 
 /// フォントサイズ `size` が、`base` の 0.85 倍より小さいか（設計書 7 章「数式の字形の見分け方」の上付きと下付き）。
