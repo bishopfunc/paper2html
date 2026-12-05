@@ -12,10 +12,11 @@
 | `extension/src/background/` | service worker。アイコンが押されたら、タブの URL を確かめて viewer を開く（ADR-0003） |
 | `extension/src/viewer/` | viewer ページ。PDF を取得し、WASM で変換し、KaTeX で数式を描く（ADR-0002、ADR-0004、ADR-0005） |
 | `extension/src/extract/` | 抽出 Worker。pdf.js で字形、線、画像を取り出して受け渡しの型にし、図を描く（ADR-0002、ADR-0005、ADR-0006（提案）） |
-| `extension/src/shared/` | viewer と抽出 Worker の間のメッセージの型と、TypeScript と WASM の受け渡しの型（下の「コード」） |
+| `extension/src/shared/` | viewer と抽出 Worker、viewer と reader の間のメッセージの型と検査と、TypeScript と WASM の受け渡しの型（下の「コード」、ADR-0008）。`shared/dom/` は viewer と reader が共有する DOM のコード |
 | `extension/public/` | manifest.json と、拡張のアイコン（PNG と元の SVG）（ADR-0003） |
 | `extension/test/` | TypeScript の単体テストと、TypeScript と WASM の結合テスト（Vitest）（[testing.md](docs/dev/testing.md)） |
-| `e2e/` | Playwright の E2E。Chromium に `dist/` を読み込み、ローカルの HTTP サーバーから配ったテスト用 PDF で変換を確かめる（[e2e.md](docs/dev/e2e.md)） |
+| `site/` | GitHub Pages で公開する reader。viewer から受け取った論文を、ほかの拡張の動く https のページで表示する。`extension/src/shared/` の型と検査を使い、`.github/workflows/pages.yml` が公開する（設計書 4 章、ADR-0008） |
+| `e2e/` | Playwright の E2E。Chromium に `dist/` を読み込み、ローカルの HTTP サーバーから配ったテスト用 PDF で変換を確かめる。reader は `dist-site/` から応答して確かめる（[e2e.md](docs/dev/e2e.md)） |
 | `fixtures/` | テスト用 PDF を作る LaTeX のソース（`fixtures/tex/`）と、生成した PDF（`fixtures/pdf/`）。第三者の論文の PDF はコミットしない（[testing.md](docs/dev/testing.md)） |
 | `proofs/` | h5i（Lean 4）の証明。今は Phase 0 の試作（h5i の設定、書き直したクレート、写した Lean と証明）だけを置く（ADR-0006（提案）） |
 | `store/` | Chrome Web Store 用の説明文、スクリーンショット、プライバシーポリシー（ADR-0003） |
@@ -51,11 +52,13 @@ npm run setup                # 依存を入れる（rust-toolchain.toml の Rust
 npm run check                # 型検査と単体テストと結合テスト（cargo fmt --check、cargo clippy -D warnings、cargo test、wasm-pack build、tsc --noEmit、vitest run）。変更のたびに通す
 npx vitest run <file>        # TypeScript のテストを 1 ファイルだけ流す
 cargo test -p pdf2html-core <name>  # Rust のテストを名前で絞って流す
-npm run e2e                  # E2E（npm run build の後に Playwright）
+npm run e2e                  # E2E（npm run build と npm run build:site の後に Playwright）
+npm run e2e:real -- <PDF のパス>  # 手元の実在の論文の PDF で表示の崩れを確かめる（npm run build と npm run build:site の後に Playwright。CI では流さない）
 npm run bench                # fixtures/pdf/ の各 PDF の変換時間を測り、PDF の取得を終えてから 1 秒を超えたら失敗する（設計書 15 章 U16）
 npm run fixtures             # fixtures/tex/ から fixtures/pdf/ を作り直す（pdflatex）
 npm run icons                # extension/public/icons/icon.svg から拡張のアイコンの PNG（16、32、48、128 px）を作り直す（@resvg/resvg-js）
 npm run build                # dist/ に拡張を作る（wasm-pack build、vite build）
+npm run build:site           # dist-site/ に GitHub Pages の reader を作る（vite build -c vite.site.config.ts。WASM は使わない）
 npm run package              # dist/ を Chrome Web Store に上げる zip にする
 ```
 

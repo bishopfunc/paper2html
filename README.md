@@ -25,10 +25,16 @@ npm run build    # dist/ に拡張を作る
 1. 論文の PDF をタブで開く。
 2. ツールバーの pdf2html のアイコンを押す。
    変換した HTML が新しいタブで開く。
+3. 変換を終えると、GitHub Pages の表示用のページが変換した HTML のタブのすぐ右に自動で開き、変換した論文を通常の Web ページとして読める。
+   ほかの拡張（翻訳の拡張など）はこのページで使える（[ADR-0008](docs/adr/0008-reader-page-on-github-pages.md)、[ADR-0009](docs/adr/0009-open-reader-automatically.md)）。
+   表示用のページを閉じたときや再読み込みしたときは、変換した HTML のタブの上部の「Web ページとして開く」を押して開き直す。
 
 ## プライバシー
 
 変換はブラウザの中だけで行い、PDF とその内容をどこにも送らない（[ADR-0001](docs/adr/0001-convert-in-browser-only.md)）。
+変換するたびに、GitHub Pages から表示用のページのファイルを自動で読み込むので、GitHub にはその要求（IP アドレスなど）が届く（[ADR-0009](docs/adr/0009-open-reader-automatically.md)）。
+論文の中身はブラウザの中でそのタブに渡し、GitHub にも送らない。
+渡した中身は、元のタブを閉じても、表示用のページのタブを閉じるまで残る。
 
 ## 開発
 

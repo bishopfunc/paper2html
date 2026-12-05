@@ -12,7 +12,9 @@ PDF を外に送らない方針は [ADR-0001](../adr/0001-convert-in-browser-onl
 |---|---|---|
 | PDF のバイト列 | PDF を公開できる人なら誰でも | pdf.js の解析、コア、HTML の出力（細工されると、拡張のオリジンで任意のスクリプトが動きうる） |
 | viewer.html の `src` クエリの URL | 利用者が開いたタブの URL、アドレスバーに直接打った URL、ブックマーク | viewer による PDF の取得（設計書 6 章の検査を通ったものだけを取得する）。viewer は `web_accessible_resources` に入れないので Web のページからは開けないが、多層の防御として `src` を信用しない |
-| 実行環境の間のメッセージ（今は viewer と抽出 Worker の間だけ。service worker と viewer の間はメッセージを使わない） | viewer に描いた PDF の内容、細工した PDF で誤動作した Worker | メッセージの受け口 |
+| 実行環境の間のメッセージ（拡張の中では viewer と抽出 Worker の間だけ。service worker と viewer の間はメッセージを使わない） | viewer に描いた PDF の内容、細工した PDF で誤動作した Worker | メッセージの受け口 |
+| reader から viewer へのメッセージ（`chrome.runtime.onMessageExternal` で受ける `getDocument`。ADR-0008） | `https://bishopfunc.github.io` に載るページ（アカウント `bishopfunc` の GitHub Pages のすべてのサイトが同じオリジン）、書き換えられた reader | viewer の受け手（設計書 6 章「viewer と reader」。送り手のオリジンとパス、形、鍵、期限を確かめ、知らない鍵には応答しない） |
+| reader が受け取る応答と、reader の URL のフラグメント | フラグメントの拡張の ID で選ばれた拡張（誰でも reader へのリンクを作れるので、pdf2html でない拡張のこともある）、細工したリンク | reader の検査（設計書 6 章「viewer と reader」。許可リストを足した HTML の検査、上限、画像の型と先頭のバイト列） |
 | PDF の中のリンク（注釈） | PDF を作った人 | 取り出さない（設計書 7 章「参考文献と相互参照のリンク」） |
 | PDF に埋め込まれたフォントと画像 | PDF を作った人 | pdf.js のフォントの解析、画像の展開と縮小、数式の字形の判定 |
 
@@ -51,6 +53,7 @@ PDF を外に送らない方針は [ADR-0001](../adr/0001-convert-in-browser-onl
   画像の Blob は、`type` が `image/webp` か `image/png` のときだけ blob の URL にする（設計書 6 章「viewer と抽出 Worker」）。
 - [ ] 時間のかかる処理（取得、抽出、描画）に制限時間があり、超えたら処理を止める（設計書 6 章「上限」。値は提案）。
 - [ ] 拡張の外や別の実行環境からのメッセージを `chrome.runtime.onMessage` などで受けるなら、送り手を確かめる（`sender.id === chrome.runtime.id` と `sender.url`）。
+  Web のページから `chrome.runtime.onMessageExternal` で受けるなら、`sender.origin` と、`sender.url` を `URL` で解析したパスを確かめ、manifest の `externally_connectable` の `matches` は使うパスだけに絞る（設計書 6 章「viewer と reader」、12 章「manifest の権限」）。
 - [ ] 拡張の権限を広げる変更と、セキュリティの設定を緩める変更を、[AGENTS.md](../../AGENTS.md)「やってはいけないこと」の決まりに反して行っていない。
 - [ ] 貼り付けとドロップで受け取る内容を、受け取る形（文字だけなど）に絞る。
 
@@ -73,6 +76,7 @@ PDF を外に送らない方針は [ADR-0001](../adr/0001-convert-in-browser-onl
 - [ ] CI の外部の Action はコミットの SHA で固定し、checkout は認証情報を残さない設定にする。
 - [ ] 秘密の値を扱う CI のジョブで、依存パッケージの install スクリプトを実行しない。
   秘密の値のある環境で、第三者のコードを動かさないため。
+  GitHub Pages に上げる reader をビルドするジョブも、秘密の値はないが、同じく実行しない（ビルドの結果が論文を受け取るため。ADR-0008「公開のビルド」）。
 - [ ] 依存パッケージを足すなら、なぜ要るのかをコミットに書いた。
 
 ## 見直しとセキュリティのテスト

@@ -55,11 +55,14 @@ ADR（Architecture Decision Record）には、決めたことと、その理由�
 
 | # | タイトル | 状態 |
 |---|---|---|
-| [0001](0001-convert-in-browser-only.md) | 変換はブラウザの中だけで行い、PDF を外に送らない | 承認 |
+| [0001](0001-convert-in-browser-only.md) | 変換はブラウザの中だけで行い、PDF を外に送らない | 承認（ADR-0008 が補う） |
 | [0002](0002-pdfjs-extract-rust-layout.md) | PDF の読み込みは pdf.js が、段組みの解析から HTML の組み立てまでは Rust/WASM が受け持つ | 承認 |
-| [0003](0003-toolbar-action-and-minimal-permissions.md) | ツールバーのアイコンを起点にし、Chrome Web Store に出せる最小の権限にする | 承認 |
+| [0003](0003-toolbar-action-and-minimal-permissions.md) | ツールバーのアイコンを起点にし、Chrome Web Store に出せる最小の権限にする | 承認（ADR-0007 が補う） |
 | [0004](0004-math-to-tex-with-katex.md) | 数式は字形の位置とフォントから TeX を組み立て、KaTeX で描く | 承認 |
 | [0005](0005-image-size-optimization.md) | 画像は表示の大きさに合わせて縮め、WebP にして埋め込む | 承認 |
 | [0006](0006-verifiable-core-with-h5i.md) | Rust のコアを Aeneas が扱える書き方にし、h5i で性質を証明する | 提案 |
+| [0007](0007-file-urls-via-optional-permission.md) | file:// の PDF は、optional_host_permissions の file:///* を viewer のボタンで求めてから読む | 承認（ADR-0003 を補う） |
+| [0008](0008-reader-page-on-github-pages.md) | 変換した論文を、GitHub Pages の表示用のページにブラウザの中で渡して開けるようにする | 承認（ADR-0001 を補う。起点を ADR-0009 が置き換える） |
+| [0009](0009-open-reader-automatically.md) | 変換を終えたら、ボタンを押さなくても GitHub Pages の reader を自動で開く | 承認（ADR-0008 の「渡し方」の起点を置き換える） |
 
 新しい ADR は [0000-template.md](0000-template.md) を写して作る。

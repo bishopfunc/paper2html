@@ -28,14 +28,25 @@ All conversion happens in your browser.
 The extension does not send the PDF, its contents, the tab's URL, or usage statistics to the developer's servers or to any third party.
 The developer does not operate any server that the extension sends data to.
 
-The extension communicates over the network only to fetch the PDF.
-When it does, the browser sends a request to the server that hosts the PDF (the same location the PDF was opened from in your tab).
-This request does not include the URL of the page that shows the converted paper.
+The extension communicates over the network only in the following two cases.
+
+- **When fetching the PDF**: The browser sends a request to the server that hosts the PDF (the same location the PDF was opened from in your tab).
+  This request does not include the URL of the page that shows the converted paper.
+- **When a conversion finishes**: The extension automatically opens, in a new tab, a display page from GitHub Pages (`https://bishopfunc.github.io/pdf2html_chrome_extension/reader/`) that shows the converted paper as an ordinary web page.
+  It loads the page in the same way when you click "Web ページとして開く" (Open as a web page) to open it again.
+  The browser then sends GitHub's servers requests for the display page's files (HTML, scripts, CSS, and fonts), and GitHub receives those requests (including your IP address and browser type) as it does for any web page.
+  These requests do not contain the paper's contents or the URL of the original PDF.
+  The paper's contents are passed directly, inside your browser, from the tab that shows the converted paper to the display page's tab.
+  The display page is configured so that it cannot send the contents it receives anywhere.
+  GitHub's handling of the requests is governed by the GitHub Privacy Statement.
+  Because the display page opens after every conversion, GitHub receives these requests each time you convert a PDF.
 
 #### Data storage
 
 The extension does not store any data.
 The converted result exists only in the memory of the tab that shows the converted paper, and it disappears when you close that tab.
+The result is also held in the memory of the display page's tab that opens automatically, and it remains there until you close that tab, even after you close the tab that shows the converted paper.
+The display page does not store any data either.
 The extension has no settings.
 
 However, the URL of the page that shows the converted paper contains the URL of the original PDF.
@@ -46,13 +57,26 @@ You can delete both with Chrome's "Clear browsing data".
 
 #### Permissions
 
-The only permission the extension requests is `activeTab`.
+The only permission the extension requests at install time is `activeTab`.
 `activeTab` grants access only to the tab where you click the icon, and only at that time.
+
+Only when you convert a PDF saved on your computer for the first time, the extension requests permission to read local files (`file:///*`).
+It requests this only when you click the "ローカルのファイルの読み込みを許可" (Allow reading local files) button in the tab that shows the converted paper.
+The granted permission is kept so that later conversions do not ask again.
+With this permission the extension can read files on your computer, but it reads only the PDF being converted.
+You can revoke the permission in the extension's details page.
 
 #### PDFs saved on your computer
 
-To convert a PDF opened from your computer (file://), you need to turn on "Allow access to file URLs" in the extension's details page.
+To convert a PDF opened from your computer (file://), you need to turn on "Allow access to file URLs" in the extension's details page and grant the permission to read local files described under "Permissions" above.
+If you turn off the setting or revoke the permission, the extension no longer reads files on your computer.
 Even with this setting on, the extension reads only the PDF open in the tab where you click the icon.
+
+#### Other extensions on the display page
+
+Because the display page is an ordinary web page, other extensions you have installed (such as translation extensions) may run on it.
+How those extensions handle the page's contents (for example, whether they send text to their own servers for translation) is governed by their providers' policies and is outside pdf2html.
+Because the display page opens automatically after every conversion, other extensions may run on it for every paper you convert.
 
 #### Clipboard
 
