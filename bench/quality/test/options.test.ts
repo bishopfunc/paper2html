@@ -1,4 +1,4 @@
-// npm run bench:visual の引数と、入口から capture へ渡す環境変数と、ベンチマークの JSON の検査（ADR-0016、docs/dev/security.md）。
+// npm run bench:quality の引数と、入口から capture へ渡す環境変数と、ベンチマークの JSON の検査（ADR-0016、docs/dev/security.md）。
 
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';

@@ -1,5 +1,5 @@
-// npm run bench:visual の入口（ADR-0016、RUBRIC.md）。PDF の取得と検査、出力先の作成、各段（prepare と capture を並列、score、judge、report）の起動と時間、run.json を受け持つ。
-// 使い方：npm run bench:visual -- [--benchmark attention] [--no-vlm] [--model sonnet] [--concurrency 8] [--cases id1,id2] [--out outputs]
+// npm run bench:quality の入口（ADR-0016、RUBRIC.md）。PDF の取得と検査、出力先の作成、各段（prepare と capture を並列、score、judge、report）の起動と時間、run.json を受け持つ。
+// 使い方：npm run bench:quality -- [--benchmark attention] [--no-vlm] [--model sonnet] [--concurrency 8] [--cases id1,id2] [--out outputs]
 
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -17,15 +17,15 @@ import {
   parseArgs,
   printable,
   runDirName,
-  type VisualOptions,
+  type QualityOptions,
 } from './shared/options.ts';
 import { MAX_PDF_BYTES } from '../speed/options.ts';
 import { which } from '../../scripts/tools.ts';
 
 const repoRoot = join(import.meta.dirname, '..', '..');
-const visualDir = import.meta.dirname;
+const qualityDir = import.meta.dirname;
 const USAGE =
-  '使い方：npm run bench:visual -- [--benchmark attention] [--no-vlm] [--model sonnet] [--concurrency 8] [--cases id1,id2] [--out outputs]';
+  '使い方：npm run bench:quality -- [--benchmark attention] [--no-vlm] [--model sonnet] [--concurrency 8] [--cases id1,id2] [--out outputs]';
 /** PDF の取得を待つ上限。 */
 const DOWNLOAD_TIMEOUT_MS = 120_000;
 
@@ -69,9 +69,9 @@ async function download(benchmark: Benchmark): Promise<Uint8Array> {
   return data;
 }
 
-/** .cache/bench-visual/<fileName> に PDF を用意し（なければ取得し）、sha256 を確かめてパスと sha256 を返す。 */
+/** .cache/bench-quality/<fileName> に PDF を用意し（なければ取得し）、sha256 を確かめてパスと sha256 を返す。 */
 async function ensurePdf(benchmark: Benchmark): Promise<{ path: string; sha: string }> {
-  const dir = join(repoRoot, '.cache', 'bench-visual');
+  const dir = join(repoRoot, '.cache', 'bench-quality');
   const path = join(dir, benchmark.source.fileName);
   if (!existsSync(path)) {
     const data = await download(benchmark);
@@ -135,7 +135,7 @@ function git(args: readonly string[]): string | null {
 /** RUBRIC.md の「- 版：N」の N。読めなければ null。 */
 function rubricVersion(): number | null {
   try {
-    const m = /^- 版：(\d+)\s*$/m.exec(readFileSync(join(visualDir, '..', 'docs', 'RUBRIC.md'), 'utf8'));
+    const m = /^- 版：(\d+)\s*$/m.exec(readFileSync(join(qualityDir, '..', 'docs', 'RUBRIC.md'), 'utf8'));
     return m?.[1] === undefined ? null : Number(m[1]);
   } catch {
     return null;
@@ -172,7 +172,7 @@ function formatMs(ms: number | null): string {
   return ms === null ? '—' : `${(ms / 1000).toFixed(1)} 秒`;
 }
 
-async function main(options: VisualOptions): Promise<boolean> {
+async function main(options: QualityOptions): Promise<boolean> {
   const startedAt = new Date();
   const start = performance.now();
   if (!existsSync(options.benchmarkPath)) throw new Error(`ベンチマークがありません: ${options.benchmarkPath}`);
@@ -211,7 +211,7 @@ async function main(options: VisualOptions): Promise<boolean> {
   const score = (sub: string, extra: readonly string[]): string[] => [
     'run',
     '--quiet',
-    join('bench', 'visual', 'rule', 'score.py'),
+    join('bench', 'quality', 'rule', 'score.py'),
     sub,
     '--benchmark',
     options.benchmarkPath,
@@ -225,7 +225,7 @@ async function main(options: VisualOptions): Promise<boolean> {
   // PDF の切り抜きと viewer の撮影は互いに依らないので、並列に流す。
   const [prepare, capture] = await Promise.all([
     runPhase('prepare', uvBin, score('prepare', ['--pdf', pdf.path])),
-    runPhase('capture', process.execPath, [cli, 'test', '-c', join('bench', 'visual', 'capture', 'playwright.config.ts')], {
+    runPhase('capture', process.execPath, [cli, 'test', '-c', join('bench', 'quality', 'capture', 'playwright.config.ts')], {
       ...process.env,
       [ENV_BENCHMARK]: options.benchmarkPath,
       [ENV_PDF]: pdf.path,
@@ -244,7 +244,7 @@ async function main(options: VisualOptions): Promise<boolean> {
   }
   if (ok && options.vlm) {
     const r = await runPhase('judge', process.execPath, [
-      join('bench', 'visual', 'vlm', 'judge.ts'),
+      join('bench', 'quality', 'vlm', 'judge.ts'),
       '--out',
       out,
       '--model',
@@ -261,7 +261,7 @@ async function main(options: VisualOptions): Promise<boolean> {
   save();
   if (ok) {
     const r = await runPhase('report', process.execPath, [
-      join('bench', 'visual', 'report', 'report.ts'),
+      join('bench', 'quality', 'report', 'report.ts'),
       '--out',
       out,
       '--benchmark',
@@ -286,11 +286,11 @@ async function main(options: VisualOptions): Promise<boolean> {
   return ok;
 }
 
-let options: VisualOptions;
+let options: QualityOptions;
 try {
   options = parseArgs(process.argv.slice(2), process.env['INIT_CWD'] ?? process.cwd(), repoRoot);
 } catch (e) {
-  console.error(`bench:visual: ${e instanceof Error ? e.message : String(e)}`);
+  console.error(`bench:quality: ${e instanceof Error ? e.message : String(e)}`);
   console.error(USAGE);
   process.exit(2);
 }
@@ -298,6 +298,6 @@ try {
 try {
   process.exitCode = (await main(options)) ? 0 : 1;
 } catch (e) {
-  console.error(`bench:visual: ${printable(e instanceof Error ? e.message : String(e))}`);
+  console.error(`bench:quality: ${printable(e instanceof Error ? e.message : String(e))}`);
   process.exitCode = 1;
 }

@@ -70,6 +70,6 @@ ADR（Architecture Decision Record）には、決めたことと、その理由�
 | [0013](0013-sizes-like-pdf-at-125-percent.md) | 本文、図、表、数式、キャプションを、Chrome で PDF を 125% で見たときの大きさにする | 承認（倍率を ADR-0014 が置き換える） |
 | [0014](0014-sizes-like-pdf-at-150-percent.md) | 本文、図、表、数式、キャプションの基準の倍率を、PDF を 150% で見たときにする | 承認（ADR-0013 の倍率を置き換える） |
 | [0015](0015-search-reference-on-google-scholar.md) | 参考文献のカードから、利用者が押したときだけ、項目の文で Google Scholar を検索する | 承認（ADR-0001 を補う） |
-| [0016](0016-visual-benchmark.md) | 見た目の忠実さを、実在の論文の切り抜きと viewer の表示をケースごとに並べ、ルールの点と VLM の点で採点して測る | 承認 |
+| [0016](0016-quality-benchmark.md) | 見た目の忠実さを、実在の論文の切り抜きと viewer の表示をケースごとに並べ、ルールの点と VLM の点で採点して測る | 承認 |
 
 新しい ADR は [0000-template.md](0000-template.md) を写して作る。

@@ -1,4 +1,4 @@
-// npm run bench:visual の引数の検査と、入口（run.ts）から capture.spec.ts へ渡す環境変数の検査（ADR-0016、RUBRIC.md）。
+// npm run bench:quality の引数の検査と、入口（run.ts）から capture.spec.ts へ渡す環境変数の検査（ADR-0016、RUBRIC.md）。
 // 入口は Playwright を別のプロセスで起こすので、値は環境変数で渡し、受け取る側でもう一度確かめる。
 
 import { isAbsolute, join, resolve } from 'node:path';
@@ -16,12 +16,12 @@ export const DEFAULT_OUT = 'outputs';
 /** モデルの別名の形（claude -p の --model に渡す）。 */
 const MODEL_PATTERN = /^[a-z0-9.-]+$/;
 
-export const ENV_BENCHMARK = 'BENCH_VISUAL_BENCHMARK';
-export const ENV_PDF = 'BENCH_VISUAL_PDF';
-export const ENV_OUT = 'BENCH_VISUAL_OUT';
-export const ENV_CASES = 'BENCH_VISUAL_CASES';
+export const ENV_BENCHMARK = 'BENCH_QUALITY_BENCHMARK';
+export const ENV_PDF = 'BENCH_QUALITY_PDF';
+export const ENV_OUT = 'BENCH_QUALITY_OUT';
+export const ENV_CASES = 'BENCH_QUALITY_CASES';
 
-export interface VisualOptions {
+export interface QualityOptions {
   /** ベンチマークの名前（benchmarks/<名前>.json）。 */
   benchmark: string;
   /** ベンチマークの JSON の絶対パス。 */
@@ -58,10 +58,10 @@ export function parseCaseList(text: string): string[] {
 }
 
 /**
- * npm run bench:visual の引数を読む。ケースの ID がベンチマークにあるかは checkCases で確かめる。
+ * npm run bench:quality の引数を読む。ケースの ID がベンチマークにあるかは checkCases で確かめる。
  * 相対パスの --out は cwd から、既定の outputs は repoRoot から解決する。
  */
-export function parseArgs(args: readonly string[], cwd: string, repoRoot: string): VisualOptions {
+export function parseArgs(args: readonly string[], cwd: string, repoRoot: string): QualityOptions {
   let benchmark = DEFAULT_BENCHMARK;
   let vlm = true;
   let model = DEFAULT_MODEL;

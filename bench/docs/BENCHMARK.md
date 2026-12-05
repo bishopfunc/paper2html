@@ -5,9 +5,9 @@
 
 | 知りたいこと | 正本 |
 |---|---|
-| 実行方法、オプション、出力ファイル | [visual.md](visual.md) |
+| 実行方法、オプション、出力ファイル | [quality.md](quality.md) |
 | 採点式、重み、しきい値、評価の区切り | [RUBRIC.md](RUBRIC.md) |
-| 各ケースの PDF 範囲と表示側のロケーター | [visual/benchmarks/attention.json](../visual/benchmarks/attention.json) |
+| 各ケースの PDF 範囲と表示側のロケーター | [quality/benchmarks/attention.json](../quality/benchmarks/attention.json) |
 | 評価方法、ケースの意図、基準の点 | この文書 |
 
 式と数値は RUBRIC.md だけに書き、この文書では各指標が何を捉えるためのものかを説明する。
@@ -33,13 +33,13 @@
 - PDF は URL と sha256（attention.json の `source`）で固定する。
   取得時とキャッシュ読み込み時の両方で sha256 を検証し、一致しなければ処理を止める（`run.ts`）。
   arXiv が同じ版の PDF を再生成して中身が変わっても、別の PDF のまま採点が進むことはない。
-- 取得した PDF は、手元では `.cache/bench-visual/` に、CI では actions/cache に保存し、リポジトリにはコミットしない（第三者の論文のため）。
+- 取得した PDF は、手元では `.cache/bench-quality/` に、CI では actions/cache に保存し、リポジトリにはコミットしない（第三者の論文のため）。
 - 論文 1 ページ目の許諾は、出典を明記することを条件に、表と図を報道または学術著作物へ転載することだけを認めている。
   報告の HTML と CI の artifact には、表と図に加えて本文や数式の切り抜きも含まれるため、外部には公開しない。
 
 ## 評価の流れ
 
-`npm run bench:visual` は、`npm run build` の完了後に次の手順を順に実行する（`run.ts`）。
+`npm run bench:quality` は、`npm run build` の完了後に次の手順を順に実行する（`run.ts`）。
 
 1. **PDF を用意する。**
    キャッシュになければ取得し、ファイルサイズ（100 MB 以下）、先頭の `%PDF-`、sha256 を確認する。
@@ -323,7 +323,7 @@ VLM の点が揺れても、変更前後をルールの点で比較できるよ�
 - 次のページへまたがる段落は、続きの部分を `continuation`（ページと範囲）に記述し、PDF の切り抜き画像を上下に連結して 1 枚にする。
   表示側では 1 つの段落として扱われるため、片方のページだけを切り抜くと表示側にだけ文字が多いと判定されて点が下がってしまうためである。
   `math-inline-projection-dims`、`math-inline-path-length`、`math-inline-beam-length` が該当する。
-- 新たにケースを追加する場合は、attention.json に定義を追記し、この文書の表にも行を追加する（手順は visual.md「ケースを足す」）。
+- 新たにケースを追加する場合は、attention.json に定義を追記し、この文書の表にも行を追加する（手順は quality.md「ケースを足す」）。
 
 ## 再現性
 
@@ -343,7 +343,7 @@ VLM の点が揺れても、変更前後をルールの点で比較できるよ�
 ## 時間
 
 1 回の実行時間は 1 分以内を目標とする（設計書 14 章「見た目」）。
-2026-12-06 に手元の macOS 環境で計測したところ、53 ケースに対する `npm run bench:visual` 全体（ビルドを含む）は 41.2 秒だった。
+2026-12-06 に手元の macOS 環境で計測したところ、53 ケースに対する `npm run bench:quality` 全体（ビルドを含む）は 41.2 秒だった。
 
 | 段階 | 時間 |
 |---|---:|

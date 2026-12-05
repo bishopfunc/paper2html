@@ -21,6 +21,6 @@ pdf2html-*.zip
 # OS とエディタ
 .DS_Store
 
-# 見た目のベンチマーク（bench/visual/）の報告と、取得した第三者の論文の PDF
+# 見た目のベンチマーク（bench/quality/）の報告と、取得した第三者の論文の PDF
 outputs/
 .cache/

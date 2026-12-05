@@ -1,4 +1,4 @@
-// 見た目のベンチマーク（bench/visual/）の benchmarks/*.json と、ケースごとの出力の JSON の型と検査（ADR-0016、RUBRIC.md）。
+// 見た目のベンチマーク（bench/quality/）の benchmarks/*.json と、ケースごとの出力の JSON の型と検査（ADR-0016、RUBRIC.md）。
 // run.ts、capture.spec.ts、judge.ts、report.ts が共有する。benchmarks/*.json は外から来る値として parseBenchmark で確かめてから使う。
 
 import { join } from 'node:path';

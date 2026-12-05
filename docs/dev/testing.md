@@ -13,7 +13,7 @@ E2E の作法は [e2e.md](e2e.md) に分ける。
 | 出力の読み直し | 出力の HTML をコアとは別の実装で読んだときに、HTML として正しいこと | 未定 | 道具がなければ飛ばす |
 | E2E | 拡張を読み込んだ Chromium で、テスト用 PDF を変換した viewer の表示 | Playwright（`e2e/`） | 動く |
 | 速さ | `fixtures/pdf/` の各 PDF で、PDF の取得を終えてから本文と数式を表示し終えるまでが 1 秒以内に終わること（設計書 14 章「速さ」、15 章 U16） | `npm run bench`（`bench/`） | 未定 |
-| 見た目 | 実在の論文（arXiv 1706.03762v7）の表示が元の PDF とどれだけ同じに見えるか。ケースごとのルールの点と VLM の点（設計書 14 章「見た目」、ADR-0016） | `npm run bench:visual`（`bench/visual/`） | `--no-vlm` で、報告を artifact に残す（コア、拡張のコード、bench/visual/ と、表示を変えうる依存を変える PR。条件は `visual-bench.yml` の `paths`） |
+| 見た目 | 実在の論文（arXiv 1706.03762v7）の表示が元の PDF とどれだけ同じに見えるか。ケースごとのルールの点と VLM の点（設計書 14 章「見た目」、ADR-0016） | `npm run bench:quality`（`bench/quality/`） | `--no-vlm` で、報告を artifact に残す（コア、拡張のコード、bench/quality/ と、表示を変えうる依存を変える PR。条件は `quality-bench.yml` の `paths`） |
 | 証明 | コアの性質（ADR-0006 の候補） | h5i（`proofs/`） | 未定（ADR-0006 は提案） |
 | 手動 | 実在の論文の PDF での変換、本物の Chrome の PDF ビューアのタブからの操作、配布物（zip）として動くこと | 手元の Chrome | 動かさない |
 
@@ -35,7 +35,7 @@ E2E の作法は [e2e.md](e2e.md) に分ける。
 | 結合（TypeScript と WASM） | `extension/test/integration/<対象>.test.ts`。WASM の読み込みは `extension/test/integration/wasm.ts` を使う |
 | E2E | `e2e/<画面>.spec.ts`。共通の準備は `e2e/fixtures.ts`、流れの一覧は `e2e/README.md`。手元の実在の論文で流すものは `e2e/real/<対象>.real.ts`（`npm run e2e:real`） |
 | 速さ | `bench/speed/<対象>.bench.ts`（`e2e/fixtures.ts` を使う）。bench の引数の検査の単体テストは `bench/speed/options.test.ts`（Vitest） |
-| 見た目 | ケースは `bench/visual/benchmarks/<名前>.json`、採点の基準は `bench/docs/RUBRIC.md`。足し方は [bench/docs/visual.md](../../bench/docs/visual.md) |
+| 見た目 | ケースは `bench/quality/benchmarks/<名前>.json`、採点の基準は `bench/docs/RUBRIC.md`。足し方は [bench/docs/quality.md](../../bench/docs/quality.md) |
 
 ## 変更の種類ごとに足すテスト
 
@@ -52,14 +52,14 @@ E2E の作法は [e2e.md](e2e.md) に分ける。
 | 実行環境の間のメッセージ（`extension/src/shared/`） | 単体（TypeScript）で、受け取る側の許可と上限 |
 | 外から来る値の扱い | 細工した入力のテスト（[security.md](security.md)） |
 | 変換の時間に関わる変更 | `npm run bench` を流し、結果を機種と日付とともに PR の本文に書く（設計書 2 章「速さの基準」） |
-| 表示の見た目に関わる変更（コア、`extension/src/viewer/` の組み立てと CSS） | `npm run bench:visual` を手元で流し、変更の前後で点の下がったケースを報告で見る（下の「見た目のベンチマーク」） |
+| 表示の見た目に関わる変更（コア、`extension/src/viewer/` の組み立てと CSS） | `npm run bench:quality` を手元で流し、変更の前後で点の下がったケースを報告で見る（下の「見た目のベンチマーク」） |
 | バグの修正 | 直す前に失敗し、直した後に通るテスト |
 
 ## 見た目のベンチマーク
 
-`npm run bench:visual` は、実在の論文の切り抜きと viewer の表示をケースごとに並べて採点する（設計書 14 章「見た目」、ADR-0016）。
+`npm run bench:quality` は、実在の論文の切り抜きと viewer の表示をケースごとに並べて採点する（設計書 14 章「見た目」、ADR-0016）。
 E2E の表示の崩れの検査は、どの PDF にも当てはまる条件（はみ出し、重なり）だけを確かめるので、字の化けや上付きの欠けのような崩れはこのベンチマークで見つける。
-採点の式と基準は [bench/docs/RUBRIC.md](../../bench/docs/RUBRIC.md) が正本で、使い方は [bench/docs/visual.md](../../bench/docs/visual.md) に書く。
+採点の式と基準は [bench/docs/RUBRIC.md](../../bench/docs/RUBRIC.md) が正本で、使い方は [bench/docs/quality.md](../../bench/docs/quality.md) に書く。
 
 - **流すとき**：コア（`crates/`）か、viewer の表示（`extension/src/viewer/` の組み立てと CSS、`extension/src/extract/` の図の描き方）を変えたとき。
   変更の前（main）と後で流し、総合の点とカテゴリごとの点を PR の本文に書く。
@@ -70,7 +70,7 @@ E2E の表示の崩れの検査は、どの PDF にも当てはまる条件（�
 - **VLM の点の揺れ**：VLM の点は、同じ入力でも実行のたびに変わりうる。
   変更の前後で比べるときは、まずルールの点の差を見て、VLM の点の差は数点なら揺れとみなす。
   `run.json` に VLM のモデルと rubric の版が残るので、比べる 2 回のモデルと版が同じかを確かめる。
-- **CI**：コア、拡張のコード、ベンチマーク自身と、表示を変えうる依存を変える PR と、手動の実行（`workflow_dispatch`）では、CI（`.github/workflows/visual-bench.yml`）が `--no-vlm` で流し、報告を artifact の `visual-bench-report` に残す。
+- **CI**：コア、拡張のコード、ベンチマーク自身と、表示を変えうる依存を変える PR と、手動の実行（`workflow_dispatch`）では、CI（`.github/workflows/quality-bench.yml`）が `--no-vlm` で流し、報告を artifact の `quality-bench-report` に残す。
   流す条件の正本は、そのワークフローの `paths` である。
   CI の点はルールの点だけなので、手元で VLM ありで流した総合の点とは比べない。
   ルールの点も、CI と手元の点は比べない。
@@ -78,8 +78,8 @@ E2E の表示の崩れの検査は、どの PDF にも当てはまる条件（�
   変更の前後は同じ機械で比べる（CI なら同じワークフローの main と PR の実行、手元なら同じ PC での 2 回）。
 - **`npm run check` との関係**：`npm run check` はこのベンチマークを流さない。
   uv と login 済みの Claude Code が要り、論文の取得も要るので、変更のたびに流す層には入れない。
-  引数の検査と、総合の点、報告、VLM の出力の読み取りの単体テスト（`bench/visual/test/options.test.ts`、`bench/visual/test/report.test.ts`）と、BENCHMARK.md のケースの表と attention.json の突き合わせ（`bench/visual/test/benchmark-doc.test.ts`）は `npm run check` の Vitest が流す。
-  採点のスクリプトの単体テスト（`bench/visual/rule/test_score.py`）は uv が要るので、`npm run check` に入れず、[bench/docs/visual.md](../../bench/docs/visual.md) の手順で流す。
+  引数の検査と、総合の点、報告、VLM の出力の読み取りの単体テスト（`bench/quality/test/options.test.ts`、`bench/quality/test/report.test.ts`）と、BENCHMARK.md のケースの表と attention.json の突き合わせ（`bench/quality/test/benchmark-doc.test.ts`）は `npm run check` の Vitest が流す。
+  採点のスクリプトの単体テスト（`bench/quality/rule/test_score.py`）は uv が要るので、`npm run check` に入れず、[bench/docs/quality.md](../../bench/docs/quality.md) の手順で流す。
 
 ## 書き方
 
@@ -135,7 +135,7 @@ E2E の表示の崩れの検査は、どの PDF にも当てはまる条件（�
   `npm run fixtures` で PDF を作り直したら、このスクリプトも流し、`PDF2HTML_UPDATE_MATH_FIXTURES=1 cargo test -p pdf2html-core fixture` で組み立てた TeX と一致率を書き直す。
 - 第三者の論文の PDF：著作物なのでコミットしない。
   手で確かめるときだけ手元に置く（下の「実在の論文で確かめる」）。
-  例外として、見た目のベンチマークは arXiv の 1706.03762v7 を URL と sha256 で固定し、手元でも CI でも `.cache/bench-visual/` に自動で取得する（上の「見た目のベンチマーク」、ADR-0016）。
+  例外として、見た目のベンチマークは arXiv の 1706.03762v7 を URL と sha256 で固定し、手元でも CI でも `.cache/bench-quality/` に自動で取得する（上の「見た目のベンチマーク」、ADR-0016）。
 - 細工したデータ：コミットせず、テストの中で作る。
 - 個人情報、社外秘の文言、実在のメールアドレスを入れない（メールアドレスは `example.com` を使う）。
 

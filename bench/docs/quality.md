@@ -1,18 +1,18 @@
-# bench/visual
+# bench/quality
 
 実在の論文の PDF の切り抜きと、拡張の viewer の表示のスクリーンショットを、ケースごとに並べて採点する（見た目のベンチマーク）。
-何を確かめるかは設計書 14 章「見た目」が、なぜこの作りにしたかは [ADR-0016](../../docs/adr/0016-visual-benchmark.md) が、採点の式と基準は [RUBRIC.md](RUBRIC.md) が決める。
+何を確かめるかは設計書 14 章「見た目」が、なぜこの作りにしたかは [ADR-0016](../../docs/adr/0016-quality-benchmark.md) が、採点の式と基準は [RUBRIC.md](RUBRIC.md) が決める。
 
 ## 流し方
 
 ```sh
-npm run bench:visual                                   # attention の全ケースを、ルールの点と VLM の点で採点する
-npm run bench:visual -- --no-vlm                       # ルールの点だけ（CI と同じ。claude を呼ばない）
-npm run bench:visual -- --cases math-display-pe,table-2 # ケースを絞る（カンマ区切りの ID）
-npm run bench:visual -- --model opus --concurrency 4   # VLM のモデルと、同時に呼ぶ数を変える
+npm run bench:quality                                   # attention の全ケースを、ルールの点と VLM の点で採点する
+npm run bench:quality -- --no-vlm                       # ルールの点だけ（CI と同じ。claude を呼ばない）
+npm run bench:quality -- --cases math-display-pe,table-2 # ケースを絞る（カンマ区切りの ID）
+npm run bench:quality -- --model opus --concurrency 4   # VLM のモデルと、同時に呼ぶ数を変える
 ```
 
-`npm run bench:visual` は、`npm run build` で `dist/` に拡張を作ってから `node bench/visual/run.ts` を起こす。
+`npm run bench:quality` は、`npm run build` で `dist/` に拡張を作ってから `node bench/quality/run.ts` を起こす。
 各段のコードは段ごとのディレクトリ（`capture/`、`rule/`、`vlm/`、`report/`）に分けてある（下の「ファイル」）。
 
 | 引数 | 既定 | 意味 |
@@ -35,7 +35,7 @@ npm run bench:visual -- --model opus --concurrency 4   # VLM のモデルと、�
   別の場所のものを使うときは、環境変数 `CLAUDE_BIN` に絶対パスで渡す。
   `--no-vlm` なら要らない。
 - Playwright の Chromium を入れておく（`npm run setup`）。
-- 初回は、ベンチマークの JSON の URL から論文の PDF を `.cache/bench-visual/<fileName>` に取得する。
+- 初回は、ベンチマークの JSON の URL から論文の PDF を `.cache/bench-quality/<fileName>` に取得する。
   2 回目からは取得せず、どちらの場合も sha256 が JSON の値と合わなければ止まる。
   PDF は第三者の著作物なので、コミットしない（`.cache/` は `.gitignore` に入れてある）。
 
@@ -57,7 +57,7 @@ PDF の切り抜き（`score.py prepare`）と viewer の撮影（`capture.spec.
 - 「表示に見つからない」のケースは、変換が壊れたか、ロケーターが変換の結果と合わなくなったかのどちらかで、点は 0 になる。
 - VLM の点は同じ入力でも実行のたびに変わりうるので、変更の前後で比べるときは、まずルールの点の差を見る（[docs/dev/testing.md](../../docs/dev/testing.md)「見た目のベンチマーク」）。
 
-CI（`.github/workflows/visual-bench.yml`）は `--no-vlm` で流し、`outputs/` を artifact の `visual-bench-report` に残す（流す条件と、CI と手元の点を比べない理由は [docs/dev/testing.md](../../docs/dev/testing.md)「見た目のベンチマーク」）。
+CI（`.github/workflows/quality-bench.yml`）は `--no-vlm` で流し、`outputs/` を artifact の `quality-bench-report` に残す（流す条件と、CI と手元の点を比べない理由は [docs/dev/testing.md](../../docs/dev/testing.md)「見た目のベンチマーク」）。
 PR の Checks の画面からその artifact を落とし、展開して `report.html` を開く。
 
 ### 出力のディレクトリ
@@ -81,28 +81,28 @@ outputs/<YYYYMMDD_HHMMSS>_<benchmark>/
   cases/<id>/vlm.json              judge.ts：観点ごとの点、VLM の点、減点の理由、モデル
 ```
 
-JSON の座標は、どれもその PNG の左上からの px で、各 JSON の型は [shared/case-types.ts](../visual/shared/case-types.ts) に書く。
+JSON の座標は、どれもその PNG の左上からの px で、各 JSON の型は [shared/case-types.ts](../quality/shared/case-types.ts) に書く。
 `results.csv` の列は `id,category,subcategory,mode,found,rule_score,vlm_score,final_score,grade,vlm_status`、指標の列、`vlm_content,vlm_structure,vlm_typography,vlm_fidelity,vlm_comment` の順。
 
 ## ファイル
 
 | ファイル | 役割 |
 |---|---|
-| [visual/run.ts](../visual/run.ts) | `npm run bench:visual` の入口。引数を確かめ、PDF を取得して sha256 を確かめ、出力先を作り、各段を起こして時間を `run.json` に書く |
-| [visual/benchmarks/](../visual/benchmarks/) | ベンチマークごとの論文の URL と sha256、viewport、ケースの一覧 |
-| [visual/shared/](../visual/shared/) | 段の間で共有するもの。`case-types.ts`（`benchmarks/*.json` とケースごとの JSON の型と検査）と `options.ts`（引数と、入口から撮影へ渡す環境変数の検査） |
-| [visual/capture/](../visual/capture/) | 1. 表示の撮影。`capture.spec.ts` が Playwright で拡張を読み込んだ Chromium の viewer を開き、ケースごとに `render.png` と `render.json` を書く。設定は `playwright.config.ts` |
-| [visual/rule/](../visual/rule/) | 2. PDF の切り抜きとルールの採点（Python）。`score.py` の `prepare` が切り抜き、`score` が指標、印、`pair.png` を作る。PEP 723 で依存を固定し、`uv run` で動かす。単体テストは `test_score.py` |
-| [visual/vlm/](../visual/vlm/) | 3. VLM の採点。`judge.ts` が `claude -p` で VLM の点を求め、`vlm.json` を書く |
-| [visual/report/](../visual/report/) | 4. 報告。`report.ts` が `results.csv`、`report.html`、`summary.md` を書く |
-| [visual/test/](../visual/test/) | TypeScript の単体テスト（`npm run check` の Vitest が流す）。`options.test.ts`（引数と環境変数）、`report.test.ts`（総合の点、評価、CSV、`summary.md`、VLM の出力の読み取り）、`benchmark-doc.test.ts`（BENCHMARK.md のケースの表と attention.json の突き合わせ、ケースの検査） |
+| [quality/run.ts](../quality/run.ts) | `npm run bench:quality` の入口。引数を確かめ、PDF を取得して sha256 を確かめ、出力先を作り、各段を起こして時間を `run.json` に書く |
+| [quality/benchmarks/](../quality/benchmarks/) | ベンチマークごとの論文の URL と sha256、viewport、ケースの一覧 |
+| [quality/shared/](../quality/shared/) | 段の間で共有するもの。`case-types.ts`（`benchmarks/*.json` とケースごとの JSON の型と検査）と `options.ts`（引数と、入口から撮影へ渡す環境変数の検査） |
+| [quality/capture/](../quality/capture/) | 1. 表示の撮影。`capture.spec.ts` が Playwright で拡張を読み込んだ Chromium の viewer を開き、ケースごとに `render.png` と `render.json` を書く。設定は `playwright.config.ts` |
+| [quality/rule/](../quality/rule/) | 2. PDF の切り抜きとルールの採点（Python）。`score.py` の `prepare` が切り抜き、`score` が指標、印、`pair.png` を作る。PEP 723 で依存を固定し、`uv run` で動かす。単体テストは `test_score.py` |
+| [quality/vlm/](../quality/vlm/) | 3. VLM の採点。`judge.ts` が `claude -p` で VLM の点を求め、`vlm.json` を書く |
+| [quality/report/](../quality/report/) | 4. 報告。`report.ts` が `results.csv`、`report.html`、`summary.md` を書く |
+| [quality/test/](../quality/test/) | TypeScript の単体テスト（`npm run check` の Vitest が流す）。`options.test.ts`（引数と環境変数）、`report.test.ts`（総合の点、評価、CSV、`summary.md`、VLM の出力の読み取り）、`benchmark-doc.test.ts`（BENCHMARK.md のケースの表と attention.json の突き合わせ、ケースの検査） |
 | [RUBRIC.md](RUBRIC.md) | 採点の式と基準の正本と、その版 |
 | [BENCHMARK.md](BENCHMARK.md) | ベンチマークの説明。評価の流れと方法、ケースごとに確かめること、基準の点 |
 
 `score.py` の単体テストは `npm run check` に入っていないので、`score.py` を変えたら手で流す。
 
 ```sh
-uv run bench/visual/rule/test_score.py
+uv run bench/quality/rule/test_score.py
 ```
 
 ## ケースを足す
@@ -119,7 +119,7 @@ uv run bench/visual/rule/test_score.py
    インライン数式を含む段落は、行を組み直すので `category` が `math` でも `mode` は `text` にする。
 4. [BENCHMARK.md](BENCHMARK.md)「ケース」の表と、カテゴリの節の表に行を足し、ケースの数を直す。
    表が attention.json とずれると `benchmark-doc.test.ts` が落ちる。
-5. `npm run bench:visual -- --no-vlm --cases <足した ID>` で流し、`report.html` で切り抜きと表示が同じ部分を指しているかを目で確かめる。
+5. `npm run bench:quality -- --no-vlm --cases <足した ID>` で流し、`report.html` で切り抜きと表示が同じ部分を指しているかを目で確かめる。
 
 ## ベンチマークを足す
 
@@ -128,8 +128,8 @@ uv run bench/visual/rule/test_score.py
    CI でも取得するため。
 2. `benchmarks/attention.json` を写して `benchmarks/<名前>.json` を作り、`name`、`title`、`source`、`viewport`、`cases` を書き換える。
    `name` はファイル名と同じにする。
-3. `npm run bench:visual -- --benchmark <名前>` で流す。
-   CI は既定のベンチマークだけを流すので、CI でも流すなら `.github/workflows/visual-bench.yml` を直す。
+3. `npm run bench:quality -- --benchmark <名前>` で流す。
+   CI は既定のベンチマークだけを流すので、CI でも流すなら `.github/workflows/quality-bench.yml` を直す。
 
 採点の式か基準を変えるときは、RUBRIC.md を先に直して版を 1 つ上げる。
 版は `run.json` に残るので、版の違う 2 回の点は比べない。

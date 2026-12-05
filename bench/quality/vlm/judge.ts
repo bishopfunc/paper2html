@@ -1,5 +1,5 @@
 // 見た目のベンチマークの VLM の採点。ケースごとの pair.png を claude -p に渡し、RUBRIC.md「VLM の採点」の 4 つの観点で採点させて vlm.json に書く（ADR-0016、RUBRIC.md）。
-// 使い方：node bench/visual/vlm/judge.ts --out <出力先> [--model sonnet] [--concurrency 16] [--cases id1,id2]
+// 使い方：node bench/quality/vlm/judge.ts --out <出力先> [--model sonnet] [--concurrency 16] [--cases id1,id2]
 
 import { spawn } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -399,7 +399,7 @@ export async function judge(options: JudgeOptions): Promise<Vlm[]> {
   }
   // ケースごとに探すと、見つからないときに全ケースが同じ理由で失敗するので、始めに 1 度だけ決める。
   const bin = claudeBin();
-  const cwd = mkdtempSync(join(tmpdir(), 'bench-visual-judge-'));
+  const cwd = mkdtempSync(join(tmpdir(), 'bench-quality-judge-'));
   try {
     // 1 ケースの失敗はそのケースの vlm.json に閉じ込め、pool を途中で止めない。
     // 途中で止めると、finally が走っている claude の子の cwd を消してしまうため。

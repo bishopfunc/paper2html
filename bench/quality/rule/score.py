@@ -8,7 +8,7 @@
 # ///
 """見た目のベンチマークの、PDF の切り抜き（prepare）とルールの採点（score）。
 
-採点の式と基準の正本は bench/docs/RUBRIC.md、ファイルの受け渡しは bench/docs/visual.md「出力のディレクトリ」と bench/visual/shared/case-types.ts（ADR-0016）。
+採点の式と基準の正本は bench/docs/RUBRIC.md、ファイルの受け渡しは bench/docs/quality.md「出力のディレクトリ」と bench/quality/shared/case-types.ts（ADR-0016）。
 """
 
 from __future__ import annotations

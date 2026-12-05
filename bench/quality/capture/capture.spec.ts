@@ -1,5 +1,5 @@
 // 見た目のベンチマークの撮影：viewer で論文を 1 回だけ開き、ケースごとに要素の render.png と render.json を書く（ADR-0016、RUBRIC.md）。
-// 入口は run.ts（npm run bench:visual）で、値は環境変数（options.ts の ENV_*）で受け取る。拡張と PDF の配り方は e2e/fixtures.ts を使う。
+// 入口は run.ts（npm run bench:quality）で、値は環境変数（options.ts の ENV_*）で受け取る。拡張と PDF の配り方は e2e/fixtures.ts を使う。
 
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -15,7 +15,7 @@ checkCases(env.cases, benchmark);
 const selected = env.cases === null ? benchmark.cases : benchmark.cases.filter((c) => env.cases?.includes(c.id));
 
 /** 配る PDF の URL のパス。ファイル名から作らないので、ファイル名に何が入っていても URL のパスにならない。 */
-const PDF_NAME = 'bench-visual.pdf';
+const PDF_NAME = 'bench-quality.pdf';
 /** 遅れて描く図と画像にする数式を待つ上限。 */
 const REGION_TIMEOUT_MS = 30_000;
 

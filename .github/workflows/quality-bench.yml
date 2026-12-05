@@ -1,8 +1,8 @@
-# 見た目のベンチマーク（npm run bench:visual）を、VLM を使わずにルールの点だけで流し、報告を artifact に残す（ADR-0016、docs/dev/testing.md「見た目のベンチマーク」）。
+# 見た目のベンチマーク（npm run bench:quality）を、VLM を使わずにルールの点だけで流し、報告を artifact に残す（ADR-0016、docs/dev/testing.md「見た目のベンチマーク」）。
 # 点数のしきい値では失敗させず、報告の HTML を PR の作者と査読者が見て判断する。
 # 外部の Action はコミットの SHA で固定し、checkout は認証情報を残さない（docs/dev/security.md「プロセスとビルド」）。
 # このワークフローは秘密の値を使わないので、依存パッケージの install スクリプトを動かしてよい。
-name: visual-bench
+name: quality-bench
 
 on:
   pull_request:
@@ -10,7 +10,7 @@ on:
       - 'crates/pdf2html-core/**'
       - 'crates/pdf2html-wasm/**'
       - 'extension/src/**'
-      - 'bench/visual/**'
+      - 'bench/quality/**'
       # 撮影が import する E2E の部品と、表示を変えうる依存（pdf.js、KaTeX、Playwright の版）とビルドの設定。
       - 'e2e/fixtures.ts'
       - 'e2e/layout-checks.ts'
@@ -19,14 +19,14 @@ on:
       - 'rust-toolchain.toml'
       - 'vite.config.ts'
       - 'extension/public/**'
-      - '.github/workflows/visual-bench.yml'
+      - '.github/workflows/quality-bench.yml'
   workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
-  visual-bench:
+  quality-bench:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -59,15 +59,15 @@ jobs:
           # score.py の PEP 723 の requires-python（==3.13.*）とそろえる。
           python-version: '3.13'
           enable-cache: true
-          cache-dependency-glob: 'bench/visual/rule/*.py'
+          cache-dependency-glob: 'bench/quality/rule/*.py'
           cache-python: true
       # 論文の PDF は benchmarks/*.json の URL と sha256 で固定しているので、JSON が変わらない限り取得し直さない。
       # arXiv への要求を実行のたびに出さないため。中身は run.ts が sha256 で確かめる。
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: .cache/bench-visual
-          key: bench-visual-pdf-${{ hashFiles('bench/visual/benchmarks/*.json') }}
-      - run: npm run bench:visual -- --no-vlm
+          path: .cache/bench-quality
+          key: bench-quality-pdf-${{ hashFiles('bench/quality/benchmarks/*.json') }}
+      - run: npm run bench:quality -- --no-vlm
         env:
           CI: 'true'
       - name: 全体の点とカテゴリごとの点をジョブの要約に書く
@@ -88,7 +88,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: visual-bench-report
+          name: quality-bench-report
           path: outputs/
           retention-days: 14
           if-no-files-found: warn
