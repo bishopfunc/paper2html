@@ -2,11 +2,11 @@
   "papers": [
     {
       "id": "strokestyles",
-      "title": "StrokeStyles: Stroke-based Segmentation and Stylization of Fonts (ACM TOG 2022)",
-      "fileName": "strokestyles-10.1145-3505246.pdf",
-      "sha256": "4ef7c5ad3d67ff9a97453c427c3327d318b48e9db2b9e73f07080f97c2613c14",
-      "url": null,
-      "link": "https://doi.org/10.1145/3505246"
+      "title": "StrokeStyles: Stroke-based Segmentation and Stylization of Fonts (ACM TOG 2022、著者版)",
+      "fileName": "strokestyles-opt.pdf",
+      "sha256": "97b5af6da90c8e6a26f8bc75b885f71c9f7ad11526d66d795077d7ad52e7200b",
+      "url": "https://research.gold.ac.uk/id/eprint/31944/1/strokestyles-opt.pdf",
+      "link": "https://research.gold.ac.uk/id/eprint/31944/1/strokestyles-opt.pdf"
     },
     {
       "id": "attention",

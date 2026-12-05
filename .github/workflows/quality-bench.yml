@@ -135,7 +135,7 @@ jobs:
         run: npx playwright install chromium
       # 速さは、見た目のベンチマーク（53 件の agy を同時に起こす）より先に、機械の空いているうちに測る。
       # 論文ごとの総合（bench/speed/papers.json の論文）を outputs/speed/papers に、fixtures の個別ケースを outputs/speed/cases に分けて書く。
-      # キャッシュ（~/.cache/paper2html/papers/）にない論文は、URL か非公開のリポジトリ bishopfunc/paper2html-papers から、作者の gh の login で取得する（ADR-0018）。
+      # キャッシュ（~/.cache/paper2html/papers/）にない論文は、公開の URL から取得する（ADR-0019）。
       - name: 変換の速さのベンチマークを流す（論文ごとの総合）
         run: npm run bench -- --papers --out outputs/speed/papers
         env:

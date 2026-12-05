@@ -32,19 +32,22 @@ npm run bench -- --papers --out outputs/speed/papers  # bench/speed/papers.json 
 論文は題名、ファイル名、sha256 で固定し、リポジトリの外の `~/.cache/paper2html/papers/` に置く（環境変数 `PDF2HTML_PAPERS_DIR` で変えられる）。
 今は次の 2 本を測る（2026-12-06）。
 
-| 論文 | リンク | 取り方 |
-|---|---|---|
-| StrokeStyles: Stroke-based Segmentation and Stylization of Fonts（ACM TOG 2022） | https://doi.org/10.1145/3505246 | 出版社の PDF なので URL から取得せず、非公開のリポジトリ `bishopfunc/paper2html-papers` から取得する |
-| Attention Is All You Need（arXiv 1706.03762v7） | https://arxiv.org/abs/1706.03762v7 | arXiv の URL から取得し、取れなければ非公開のリポジトリから取得する（見た目のベンチマークと同じ PDF） |
+| 論文 | リンク（取得の URL） |
+|---|---|
+| StrokeStyles: Stroke-based Segmentation and Stylization of Fonts（ACM TOG 2022、著者版、20 ページ） | https://research.gold.ac.uk/id/eprint/31944/1/strokestyles-opt.pdf |
+| Attention Is All You Need（arXiv 1706.03762v7、見た目のベンチマークと同じ PDF） | https://arxiv.org/abs/1706.03762v7（取得は https://arxiv.org/pdf/1706.03762v7） |
 
-キャッシュにない PDF の取得は `bench/shared/pinned-pdf.ts` が受け持ち、非公開のリポジトリからは `gh` の login で取得する（ADR-0018）。
-リポジトリを読めない人は、手元の PDF をキャッシュに置く。
-どこから取得しても、PDF の sha256 が papers.json の値と合わなければ止まる。
+キャッシュにない PDF は、公開の URL から取得する（`bench/shared/pinned-pdf.ts`、ADR-0019）。
+どちらの PDF も公開元が再配布を認めていない（Goldsmiths は「Not for redistribution」、arXiv は配布の権利を arXiv にだけ与える）ので、このリポジトリにはコミットしない。
+URL に届かないときは、手元の PDF をキャッシュに置く。
+PDF の sha256 が papers.json の値と合わなければ止まる。
 表には、論文ごとに総合（`pdf2html:after-fetch`、1 秒の目標と比べる）と、段階ごとの中央値を出す。
 段階ごとの値は起点が違い、足しても総合にならない。
 開いてから表示まで（`pdf2html:convert`）と取得（`pdf2html:fetch`）は viewer を開いたときから、抽出（`pdf2html:extract`）と reader に渡す文書まで（`pdf2html:reader-document`）は取得し終えたときから、図の描画（`pdf2html:render-all`）は描き始めたときから測る。
 
-2026-12-06 に MacBook Air（Apple M5、24 GB）で 5 回ずつ測ると、総合の中央値は StrokeStyles が 403.4 ms、Attention が 169.8 ms で、どちらも目標以内だった。
+2026-12-06 に MacBook Air（Apple M5、24 GB）で 5 回ずつ測ると、総合の中央値は StrokeStyles（著者版）が 645.2 ms、Attention が 205.6 ms で、どちらも目標以内だった。
+StrokeStyles は抽出（457.4 ms）と図の描画（1775.4 ms）が長い。
+ACM の出版版で測ったときの総合（366〜403 ms）とは別の PDF なので比べない（ADR-0019）。
 
 CI の作者の Mac のランナーは、論文ごとの総合を `outputs/speed/papers/` に、fixtures の個別ケースを `outputs/speed/cases/` に分けて書く（[quality.md](quality.md)「CI」）。
 
