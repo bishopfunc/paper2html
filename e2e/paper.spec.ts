@@ -69,6 +69,44 @@ test.describe('viewer（2 段組みの論文）', () => {
     await expect(page.locator('#sec-3').getByTestId('viewer-heading')).toBeInViewport();
   });
 
+  test('広い画面では目次を左端の余白に寄せ、余白の足りる幅では本文の列を画面の中央に、足りない幅では本文の列の幅を保って目次の右に置く', async ({
+    page,
+    viewerUrl,
+  }) => {
+    expectPending('headings');
+    await page.setViewportSize({ width: 1600, height: 800 });
+    await openPaper(page, viewerUrl);
+
+    // 設計書 9 章「表示の状態」の目次。位置は CSS のグリッドで決まるので、本物のブラウザで測る。
+    const measure = (): Promise<{ viewport: number; padLeft: number; toc: DOMRect; main: DOMRect; columnMax: number }> =>
+      page.evaluate(() => {
+        const layout = document.getElementById('viewer-layout');
+        const toc = document.getElementById('viewer-toc');
+        const main = document.getElementById('viewer-article-column');
+        if (layout === null || toc === null || main === null) throw new Error('配置の要素がない');
+        const rem = Number.parseFloat(getComputedStyle(document.documentElement).fontSize);
+        const columnMax = Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--column-max')) * rem;
+        return {
+          viewport: document.documentElement.clientWidth,
+          padLeft: Number.parseFloat(getComputedStyle(layout).paddingLeft),
+          toc: toc.getBoundingClientRect().toJSON() as DOMRect,
+          main: main.getBoundingClientRect().toJSON() as DOMRect,
+          columnMax,
+        };
+      });
+
+    const wide = await measure();
+    expect(Math.abs(wide.toc.left - wide.padLeft)).toBeLessThanOrEqual(1);
+    expect(Math.abs((wide.main.left + wide.main.right) / 2 - wide.viewport / 2)).toBeLessThanOrEqual(1);
+
+    // 1280 px では左右に目次の分の余白がとれない。本文の列は狭めず、目次と重ねない。
+    await page.setViewportSize({ width: 1280, height: 800 });
+    const narrow = await measure();
+    expect(Math.abs(narrow.toc.left - narrow.padLeft)).toBeLessThanOrEqual(1);
+    expect(Math.abs(narrow.main.width - narrow.columnMax)).toBeLessThanOrEqual(1);
+    expect(narrow.toc.right).toBeLessThanOrEqual(narrow.main.left);
+  });
+
   test('2 段組みのページでは、左の段の段落を右の段の段落より先に、ページの順に表示する', async ({
     page,
     viewerUrl,
