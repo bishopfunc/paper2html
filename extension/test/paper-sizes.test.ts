@@ -8,25 +8,25 @@ import { CSS_PX_PER_PT, paperSizes, parsePaperSizes } from '../src/shared/paper-
 const PT = 64;
 
 describe('paperSizes', () => {
-  it('1 pt を PDF を 125% で見たときの 1.25 × 96/72 px に直す', () => {
-    expect(CSS_PX_PER_PT).toBeCloseTo(5 / 3, 10);
+  it('1 pt を PDF を 150% で見たときの 1.5 × 96/72 px（2 px）に直す', () => {
+    expect(CSS_PX_PER_PT).toBe(2);
   });
 
-  it('本文の字は本文のフォントサイズの 125%、キャプションと表の字は本文に対する比にする', () => {
+  it('本文の字は本文のフォントサイズの 150%、キャプションと表の字は本文に対する比にする', () => {
     // 10 pt の本文と 9 pt のキャプション、8 pt の表
     const s = paperSizes({ body: 10 * PT, caption: 9 * PT, table: 8 * PT });
-    expect(s.body).toBeCloseTo(50 / 3, 10);
+    expect(s.body).toBe(20);
     expect(s.caption).toBeCloseTo(0.9, 10);
     expect(s.table).toBeCloseTo(0.8, 10);
   });
 
-  it('9 pt の本文は 15 px にする', () => {
-    expect(paperSizes({ body: 9 * PT, caption: null, table: null }).body).toBeCloseTo(15, 10);
+  it('9 pt の本文は 18 px にする', () => {
+    expect(paperSizes({ body: 9 * PT, caption: null, table: null }).body).toBe(18);
   });
 
   it('本文の字は 12 px 以上 24 px 以下に収める', () => {
     expect(paperSizes({ body: 4 * PT, caption: null, table: null }).body).toBe(12);
-    expect(paperSizes({ body: 40 * PT, caption: null, table: null }).body).toBe(24);
+    expect(paperSizes({ body: 13 * PT, caption: null, table: null }).body).toBe(24);
   });
 
   it('キャプションと表の比は 0.6 以上 1.25 以下に収める', () => {

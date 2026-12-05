@@ -67,7 +67,8 @@ ADR（Architecture Decision Record）には、決めたことと、その理由�
 | [0010](0010-close-viewer-after-reader-shows.md) | reader が論文を表示したら、viewer のタブを自分で閉じる | 承認（ADR-0009 の viewer のタブを残す決定を置き換える） |
 | [0011](0011-parallel-workers.md) | 図の描画とページの抽出を、複数の抽出 Worker で並列にする | 承認 |
 | [0012](0012-rename-repository-paper2html.md) | リポジトリ名を paper2html にし、reader の URL を https://bishopfunc.github.io/paper2html/reader/ にする | 承認（ADR-0008 の reader の URL を置き換える） |
-| [0013](0013-sizes-like-pdf-at-125-percent.md) | 本文、図、表、数式、キャプションを、Chrome で PDF を 125% で見たときの大きさにする | 承認 |
+| [0013](0013-sizes-like-pdf-at-125-percent.md) | 本文、図、表、数式、キャプションを、Chrome で PDF を 125% で見たときの大きさにする | 承認（倍率を ADR-0014 が置き換える） |
+| [0014](0014-sizes-like-pdf-at-150-percent.md) | 本文、図、表、数式、キャプションの基準の倍率を、PDF を 150% で見たときにする | 承認（ADR-0013 の倍率を置き換える） |
 | [0015](0015-search-reference-on-google-scholar.md) | 参考文献のカードから、利用者が押したときだけ、項目の文で Google Scholar を検索する | 承認（ADR-0001 を補う） |
 
 新しい ADR は [0000-template.md](0000-template.md) を写して作る。
