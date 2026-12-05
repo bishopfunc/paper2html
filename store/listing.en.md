@@ -31,6 +31,7 @@ What it does
 
 Privacy
 All conversion happens in your browser. The PDF and its contents are never sent to the developer's servers or to any third party. No usage statistics are sent. The converted result is not saved and disappears when you close the tab.
+The only exception: when you click "Google Scholar で検索" (Search on Google Scholar) on a reference card, the text of that one reference reaches Google as the search query.
 Each time you convert a PDF, the extension automatically loads a display page from GitHub Pages, so GitHub receives that request (including your IP address). The paper's contents are passed to that page inside your browser and are not sent to GitHub either. They disappear when you close or reload that page's tab. How other extensions running on that page handle it is governed by their own policies.
 The only permission requested at install time is activeTab. The extension reads the URL of the tab only when you click the icon.
 Only when you convert a PDF saved on your computer for the first time, the extension asks, with a button in the new tab, for permission to read local files.

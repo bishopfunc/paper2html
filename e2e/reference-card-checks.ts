@@ -1,0 +1,117 @@
+// 参考文献のカードの E2E の確認（設計書 9 章「表示の状態」の参考文献のカード、14 章「E2E」）。
+// viewer と reader で同じ確認をするため、paper.spec.ts と reader.spec.ts から呼ぶ。期待値は fixtures/tex/paper.tex の \bibitem{weights} から書いた。
+
+import type { Page } from '@playwright/test';
+import { expect } from './fixtures.ts';
+
+const ITEM_TEXT = /^\[2\]\s*B\. Example\. Exponential weights for sensor displays\. Notes on Small Devices, 2\(3\):10.12, 2021\.$/;
+
+/** 最初に合う要素の、画面の座標での位置。 */
+async function box(page: Page, selector: string): Promise<{ top: number; bottom: number; left: number; right: number }> {
+  return page.locator(selector).first().evaluate((el) => {
+    const r = el.getBoundingClientRect();
+    return { top: r.top, bottom: r.bottom, left: r.left, right: r.right };
+  });
+}
+
+/**
+ * paper.pdf の本文の [2] の引用で、マウス、キーボード、タッチのそれぞれでカードが出て、「Google Scholar で検索」で検索のページを開き、「項目へ移動」で項目へ移ることを確かめる。
+ * @param prefix 本文とカードの data-testid の接頭辞。
+ */
+export async function expectReferenceCard(page: Page, prefix: 'viewer' | 'reader'): Promise<void> {
+  const article = page.getByTestId(`${prefix}-article`);
+  const cite = article.locator('a[href="#bib-2"]').first();
+  const card = page.getByTestId(`${prefix}-reference-card`);
+  const text = page.getByTestId(`${prefix}-reference-card-text`);
+  const jump = card.getByRole('link', { name: '項目へ移動' });
+  await expect(card).toBeHidden();
+
+  // マウス：載せると、ラベル、項目の文、項目へ移るリンクのカードが、リンクのすぐ下か上に、画面の内に出る。
+  await cite.scrollIntoViewIfNeeded();
+  await cite.hover();
+  await expect(card).toBeVisible();
+  await expect(page.getByTestId(`${prefix}-reference-card-label`)).toHaveText('参考文献');
+  await expect(text).toHaveText(ITEM_TEXT);
+  await expect(page.getByTestId(`${prefix}-reference-card-icon`).locator('svg')).toBeVisible();
+  await expect(cite).toHaveAttribute('aria-describedby', `${prefix}-reference-card`);
+  // 写した項目は ID と data-testid を持たず、元の項目と重ならない。
+  await expect(page.locator('[id="bib-2"]')).toHaveCount(1);
+  await expect(text.locator('[id], [data-testid]')).toHaveCount(0);
+  const citeBox = await box(page, `[data-testid="${prefix}-article"] a[href="#bib-2"]`);
+  const cardBox = await box(page, `[data-testid="${prefix}-reference-card"]`);
+  const viewport = page.viewportSize();
+  expect(viewport).not.toBeNull();
+  expect(cardBox.top >= citeBox.bottom || cardBox.bottom <= citeBox.top).toBe(true);
+  expect(Math.min(Math.abs(cardBox.top - citeBox.bottom), Math.abs(citeBox.top - cardBox.bottom))).toBeLessThan(20);
+  expect(cardBox.left).toBeGreaterThanOrEqual(0);
+  expect(cardBox.right).toBeLessThanOrEqual(viewport?.width ?? 0);
+
+  // 「Google Scholar で検索」は、番号を除いた項目の文を q にした Google Scholar を、参照元を付けずに新しいタブで開き、カードを閉じる（ADR-0015）。
+  // Google には接続せず、後から足した route（先に足した fixture の route より先に当たる）で手元で応える。
+  const search = page.getByTestId(`${prefix}-reference-card-search`);
+  await expect(search).toHaveText('Google Scholar で検索');
+  await expect(search).toHaveAttribute('target', '_blank');
+  await expect(search).toHaveAttribute('rel', 'noopener noreferrer');
+  const searched: { url: string; referer: string | undefined }[] = [];
+  const context = page.context();
+  await context.route('https://scholar.google.com/**', async (route) => {
+    searched.push({ url: route.request().url(), referer: await route.request().headerValue('referer') ?? undefined });
+    await route.fulfill({ status: 200, contentType: 'text/html', body: '<!doctype html><title>scholar</title>' });
+  });
+  const [scholar] = await Promise.all([context.waitForEvent('page'), search.click()]);
+  await expect(card).toBeHidden();
+  await expect.poll(() => searched.length).toBe(1);
+  const opened = new URL(searched[0]?.url ?? '');
+  expect(opened.origin + opened.pathname).toBe('https://scholar.google.com/scholar');
+  expect([...opened.searchParams.keys()]).toEqual(['q']);
+  expect(opened.searchParams.get('q')).toMatch(
+    /^B\. Example\. Exponential weights for sensor displays\. Notes on Small Devices, 2\(3\):10.12, 2021\.$/,
+  );
+  expect(searched[0]?.referer).toBeUndefined();
+  await scholar.close();
+  await context.unroute('https://scholar.google.com/**');
+  await page.bringToFront();
+
+  // リンクからカードへマウスを動かしても閉じず、「項目へ移動」で項目へ移り、カードを閉じる。
+  await page.mouse.move(0, 0);
+  await cite.hover();
+  await expect(card).toBeVisible();
+  await jump.click();
+  await expect(card).toBeHidden();
+  await expect(page).toHaveURL(/#bib-2$/);
+  await expect(page.locator('#bib-2')).toBeInViewport();
+  await page.mouse.move(0, 0);
+
+  // キーボード：フォーカスするとすぐ開き、Tab でカードのリンクに入り、Shift+Tab で引用に戻り、Esc で閉じる。
+  await cite.focus();
+  await expect(card).toBeVisible();
+  await expect(text).toHaveText(ITEM_TEXT);
+  await page.keyboard.press('Tab');
+  await expect(jump).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(search).toBeFocused();
+  await expect(card).toBeVisible();
+  await page.keyboard.press('Shift+Tab');
+  await expect(jump).toBeFocused();
+  await page.keyboard.press('Shift+Tab');
+  await expect(cite).toBeFocused();
+  await expect(card).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(card).toBeHidden();
+  await cite.blur();
+
+  // タッチ：押すと移らずにカードを開き、カードの外を押すと閉じる。
+  // fixture の Chromium の文脈はタッチを持たないので（hasTouch を付けていない）、タッチの PointerEvent を送る。
+  await page.evaluate(() => {
+    history.replaceState(null, '', location.pathname + location.search);
+  });
+  const urlBefore = page.url();
+  await cite.dispatchEvent('pointerdown', { pointerType: 'touch', isPrimary: true });
+  await cite.dispatchEvent('pointerup', { pointerType: 'touch', isPrimary: true });
+  await cite.dispatchEvent('click');
+  await expect(card).toBeVisible();
+  await expect(text).toHaveText(ITEM_TEXT);
+  expect(page.url()).toBe(urlBefore);
+  await page.getByTestId(`${prefix}-doc-header`).dispatchEvent('pointerdown', { pointerType: 'touch', isPrimary: true });
+  await expect(card).toBeHidden();
+}

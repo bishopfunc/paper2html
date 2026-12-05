@@ -10,6 +10,7 @@ import type { BrowserContext, Page } from '@playwright/test';
 import { KEY_TTL_MS, READER_URL, type ReaderToViewerMessage } from '../extension/src/shared/reader-messages.ts';
 import { expect, readerTabRequests, test } from './fixtures.ts';
 import { expectReadableLayout, expectReadableText, waitForConversion } from './layout-checks.ts';
+import { expectReferenceCard } from './reference-card-checks.ts';
 
 /** reader が中身を受け取れないときの文言（設計書 13 章「reader が中身を受け取れない」）。 */
 const UNAVAILABLE = '論文を受け取れませんでした。PDF のタブで pdf2html のアイコンをもう一度押してください。';
@@ -245,6 +246,14 @@ test.describe('reader（Web ページとして開く）', () => {
 
     await expectReadableLayout(reader, 'reader');
     await expectReadableText(reader, 'reader');
+  });
+
+  test('reader でも、本文の引用で参考文献のカードが出て、「Google Scholar で検索」で検索のページを開き、「項目へ移動」で項目へ移る', async ({ context, page, viewerUrl }) => {
+    test.setTimeout(60_000);
+    await convert(page, viewerUrl, 'paper.pdf');
+    const reader = await openAndShow(context, page);
+
+    await expectReferenceCard(reader, 'reader');
   });
 
   test('large.pdf では、描画の補助の Worker と 2 つで図と画像にする数式をすべて描き、reader に同じ数の画像を渡す（ADR-0011）', async ({

@@ -202,6 +202,19 @@ describe('RegionRenderer', () => {
     expect(s.idle()).toBe(1);
   });
 
+  it('renderWithin で、画面に近づいていなくても、その要素の中の描いていない対象だけを 1 回描き始める', () => {
+    const s = setup();
+    s.renderer.start();
+    const frame = s.targets[0]?.frame;
+    if (frame === undefined) throw new Error('図がない');
+    s.renderer.renderWithin(frame);
+    s.renderer.renderWithin(frame);
+    s.observer().enter(frame);
+    expect(s.requests).toHaveLength(1);
+    expect(s.observer().observed.has(frame)).toBe(false);
+    expect(s.observer().observed.size).toBe(2);
+  });
+
   it('同じ枠が続けて近づいても、描く要求は 1 回だけ送る', () => {
     const s = setup();
     s.renderer.start();
