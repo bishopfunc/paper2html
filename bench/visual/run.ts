@@ -1,4 +1,4 @@
-// npm run bench:visual の入口（ADR-0016、rubric.md）。PDF の取得と検査、出力先の作成、各段（prepare と capture を並列、score、judge、report）の起動と時間、run.json を受け持つ。
+// npm run bench:visual の入口（ADR-0016、RUBRIC.md）。PDF の取得と検査、出力先の作成、各段（prepare と capture を並列、score、judge、report）の起動と時間、run.json を受け持つ。
 // 使い方：npm run bench:visual -- [--benchmark attention] [--no-vlm] [--model sonnet] [--concurrency 8] [--cases id1,id2] [--out outputs]
 
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
@@ -132,10 +132,10 @@ function git(args: readonly string[]): string | null {
   }
 }
 
-/** rubric.md の「- 版：N」の N。読めなければ null。 */
+/** RUBRIC.md の「- 版：N」の N。読めなければ null。 */
 function rubricVersion(): number | null {
   try {
-    const m = /^- 版：(\d+)\s*$/m.exec(readFileSync(join(visualDir, 'rubric.md'), 'utf8'));
+    const m = /^- 版：(\d+)\s*$/m.exec(readFileSync(join(visualDir, 'RUBRIC.md'), 'utf8'));
     return m?.[1] === undefined ? null : Number(m[1]);
   } catch {
     return null;

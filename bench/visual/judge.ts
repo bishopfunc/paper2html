@@ -1,5 +1,5 @@
-// 見た目のベンチマークの VLM の採点。ケースごとの pair.png を claude -p に渡し、rubric.md「VLM の採点」の 4 つの観点で採点させて vlm.json に書く（ADR-0016、rubric.md）。
-// 使い方：node bench/visual/judge.ts --out <出力先> [--model sonnet] [--concurrency 8] [--cases id1,id2]
+// 見た目のベンチマークの VLM の採点。ケースごとの pair.png を claude -p に渡し、RUBRIC.md「VLM の採点」の 4 つの観点で採点させて vlm.json に書く（ADR-0016、RUBRIC.md）。
+// 使い方：node bench/visual/judge.ts --out <出力先> [--model sonnet] [--concurrency 16] [--cases id1,id2]
 
 import { spawn } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -11,7 +11,7 @@ import { DEFAULT_CONCURRENCY, DEFAULT_MODEL, MAX_CONCURRENCY, parseCaseList, pri
 
 /**
  * 1 回の呼び出しの上限。
- * 2026-12-06 に Claude Code 2.1.332 で実測すると、1 回は数秒（27 ケースを並列 8 で約 15 秒）で返るので、詰まったときだけ切る（ADR-0016）。
+ * 2026-12-06 に Claude Code 2.1.332 で実測すると、1 回は数秒（53 ケースを並列 16 で約 30 秒）で返るので、詰まったときだけ切る（ADR-0016）。
  */
 const CALL_TIMEOUT_MS = 45_000;
 /** 失敗したときに呼び直す回数。 */
@@ -24,7 +24,7 @@ const MAX_STDOUT = 4 * 1024 * 1024;
 const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
 const MODEL_PATTERN = /^[a-z0-9.-]+$/;
 
-const rubricPath = join(import.meta.dirname, 'rubric.md');
+const rubricPath = join(import.meta.dirname, 'RUBRIC.md');
 
 export type Scores = NonNullable<Vlm['scores']>;
 export const CRITERIA = ['content', 'structure', 'typography', 'fidelity'] as const;
@@ -76,12 +76,12 @@ export function parseJudgeArgs(args: readonly string[], cwd: string): JudgeOptio
 }
 
 /**
- * rubric.md から「VLM の採点」の節を切り出す。
- * 採点の基準の正本は rubric.md なので、プロンプトに基準を書き写さず、実行のたびに読む。
+ * RUBRIC.md から「VLM の採点」の節を切り出す。
+ * 採点の基準の正本は RUBRIC.md なので、プロンプトに基準を書き写さず、実行のたびに読む。
  */
 export function rubricVlmSection(markdown: string): string {
   const start = markdown.indexOf('## VLM の採点');
-  if (start < 0) throw new Error('rubric.md に「## VLM の採点」の節がありません');
+  if (start < 0) throw new Error('RUBRIC.md に「## VLM の採点」の節がありません');
   const next = markdown.indexOf('\n## ', start + 1);
   return markdown.slice(start, next < 0 ? undefined : next).trim();
 }
@@ -122,7 +122,7 @@ export const SCHEMA = {
 } as const;
 
 /**
- * VLM の点 = 4 つの観点の平均 m について (m − 1) / 4 × 100（rubric.md「VLM の採点」）。
+ * VLM の点 = 4 つの観点の平均 m について (m − 1) / 4 × 100（RUBRIC.md「VLM の採点」）。
  * 評価の境目で丸めの差が出ないよう、丸めずに返す（丸めるのは報告に表示するときだけ）。
  */
 export function vlmScoreOf(scores: Scores): number {
@@ -332,7 +332,7 @@ async function judgeCase(
 ): Promise<Vlm> {
   const dir = caseDir(out, id);
   const metrics = readMetrics(dir);
-  // 表示で見つからないケースは VLM の点も 0 にする（rubric.md）。report.ts がそうするので、VLM には渡さない。
+  // 表示で見つからないケースは VLM の点も 0 にする（RUBRIC.md）。report.ts がそうするので、VLM には渡さない。
   if (metrics !== null && !metrics.found) {
     return { id, status: 'skipped', error: '表示に見つからないので VLM に渡さない' };
   }

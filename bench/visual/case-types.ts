@@ -1,13 +1,13 @@
-// 見た目のベンチマーク（bench/visual/）の benchmarks/*.json と、ケースごとの出力の JSON の型と検査（ADR-0016、rubric.md）。
+// 見た目のベンチマーク（bench/visual/）の benchmarks/*.json と、ケースごとの出力の JSON の型と検査（ADR-0016、RUBRIC.md）。
 // run.ts、capture.spec.ts、judge.ts、report.ts が共有する。benchmarks/*.json は外から来る値として parseBenchmark で確かめてから使う。
 
 import { join } from 'node:path';
 
-/** ケースの採点の仕方（rubric.md「ケースの分け方」）。 */
+/** ケースの採点の仕方（RUBRIC.md「ケースの分け方」）。 */
 export const MODES = ['text', 'math', 'table', 'raster'] as const;
 export type Mode = (typeof MODES)[number];
 
-/** ケースの分類（rubric.md「ケースの分け方」）。 */
+/** ケースの分類（RUBRIC.md「ケースの分け方」）。 */
 export const CATEGORIES = ['text', 'math', 'table', 'figure'] as const;
 export type Category = (typeof CATEGORIES)[number];
 
@@ -34,6 +34,11 @@ export interface Case {
   page: number;
   clip: Rect;
   visualClip?: Rect;
+  /**
+   * 次のページへ続く段落の、続きの部分。PDF の切り抜きは、clip の下に続きを積んで 1 枚にする（mode が text のときだけ）。
+   * 表示は 1 つの段落なので、片方のページだけを切ると、表示にだけ文字が多いように見えてしまうため。
+   */
+  continuation?: { page: number; clip: Rect };
   render: RenderTarget;
 }
 
@@ -103,7 +108,7 @@ export interface Metrics {
   category: string;
   mode: string;
   found: boolean;
-  /** rubric.md の指標（0〜1）。 */
+  /** RUBRIC.md の指標（0〜1）。 */
   metrics: Record<string, number>;
   /** 0〜100（小数第 1 位まで）。 */
   ruleScore: number;
@@ -234,6 +239,14 @@ function parseCase(value: unknown, path: string): Case {
     render,
   };
   if (c['visualClip'] !== undefined) parsed.visualClip = rect(c['visualClip'], `${path}.visualClip`);
+  if (c['continuation'] !== undefined) {
+    const k = record(c['continuation'], `${path}.continuation`);
+    if (parsed.mode !== 'text') fail(`${path}.continuation`, 'mode が text のケースにしか書けない');
+    parsed.continuation = {
+      page: int(k['page'], `${path}.continuation.page`, 1, 100_000),
+      clip: rect(k['clip'], `${path}.continuation.clip`),
+    };
+  }
   return parsed;
 }
 

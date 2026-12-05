@@ -35,7 +35,7 @@ E2E の作法は [e2e.md](e2e.md) に分ける。
 | 結合（TypeScript と WASM） | `extension/test/integration/<対象>.test.ts`。WASM の読み込みは `extension/test/integration/wasm.ts` を使う |
 | E2E | `e2e/<画面>.spec.ts`。共通の準備は `e2e/fixtures.ts`、流れの一覧は `e2e/README.md`。手元の実在の論文で流すものは `e2e/real/<対象>.real.ts`（`npm run e2e:real`） |
 | 速さ | `bench/<対象>.bench.ts`（`e2e/fixtures.ts` を使う）。bench の引数の検査の単体テストは `bench/options.test.ts`（Vitest） |
-| 見た目 | ケースは `bench/visual/benchmarks/<名前>.json`、採点の基準は `bench/visual/rubric.md`。足し方は [bench/visual/README.md](../../bench/visual/README.md) |
+| 見た目 | ケースは `bench/visual/benchmarks/<名前>.json`、採点の基準は `bench/visual/RUBRIC.md`。足し方は [bench/visual/README.md](../../bench/visual/README.md) |
 
 ## 変更の種類ごとに足すテスト
 
@@ -59,12 +59,12 @@ E2E の作法は [e2e.md](e2e.md) に分ける。
 
 `npm run bench:visual` は、実在の論文の切り抜きと viewer の表示をケースごとに並べて採点する（設計書 14 章「見た目」、ADR-0016）。
 E2E の表示の崩れの検査は、どの PDF にも当てはまる条件（はみ出し、重なり）だけを確かめるので、字の化けや上付きの欠けのような崩れはこのベンチマークで見つける。
-採点の式と基準は [bench/visual/rubric.md](../../bench/visual/rubric.md) が正本で、使い方は [bench/visual/README.md](../../bench/visual/README.md) に書く。
+採点の式と基準は [bench/visual/RUBRIC.md](../../bench/visual/RUBRIC.md) が正本で、使い方は [bench/visual/README.md](../../bench/visual/README.md) に書く。
 
 - **流すとき**：コア（`crates/`）か、viewer の表示（`extension/src/viewer/` の組み立てと CSS、`extension/src/extract/` の図の描き方）を変えたとき。
   変更の前（main）と後で流し、総合の点とカテゴリごとの点を PR の本文に書く。
 - **報告の読み方**：`outputs/<日時>_<benchmark>/report.html` を開く。
-  ケースごとに左に PDF、右に表示を並べ、違う部分に印を付ける（印の色は rubric.md「違う部分の印」）。
+  ケースごとに左に PDF、右に表示を並べ、違う部分に印を付ける（印の色は RUBRIC.md「違う部分の印」）。
   点の下がったケースは、印の付いた語と、VLM が書いた減点の理由から、何が崩れたかを確かめる。
   「表示に見つからない」のケースは、変換が壊れたか、ケースのロケーターが変換の結果と合わなくなったかのどちらかなので、表示を見てどちらかを決める。
 - **VLM の点の揺れ**：VLM の点は、同じ入力でも実行のたびに変わりうる。
@@ -78,7 +78,7 @@ E2E の表示の崩れの検査は、どの PDF にも当てはまる条件（�
   変更の前後は同じ機械で比べる（CI なら同じワークフローの main と PR の実行、手元なら同じ PC での 2 回）。
 - **`npm run check` との関係**：`npm run check` はこのベンチマークを流さない。
   uv と login 済みの Claude Code が要り、論文の取得も要るので、変更のたびに流す層には入れない。
-  引数の検査と、総合の点、報告、VLM の出力の読み取りの単体テスト（`bench/visual/options.test.ts`、`bench/visual/report.test.ts`）は `npm run check` の Vitest が流す。
+  引数の検査と、総合の点、報告、VLM の出力の読み取りの単体テスト（`bench/visual/options.test.ts`、`bench/visual/report.test.ts`）と、BENCHMARK.md のケースの表と attention.json の突き合わせ（`bench/visual/benchmark-doc.test.ts`）は `npm run check` の Vitest が流す。
   採点のスクリプトの単体テスト（`bench/visual/test_score.py`）は uv が要るので、`npm run check` に入れず、[bench/visual/README.md](../../bench/visual/README.md) の手順で流す。
 
 ## 書き方

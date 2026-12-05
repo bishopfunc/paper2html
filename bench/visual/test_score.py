@@ -9,7 +9,7 @@
 # ///
 """score.py の純粋な関数の単体テスト。`uv run --quiet bench/visual/test_score.py` で流す。
 
-期待値の根拠は bench/visual/rubric.md の式（ADR-0016）。
+期待値の根拠は bench/visual/RUBRIC.md の式（ADR-0016）。
 """
 
 from __future__ import annotations
@@ -328,6 +328,40 @@ def test_キャプションのない画像の表の_text_sim_はキャプショ�
     (d / "render.json").write_text(json.dumps(render), encoding="utf-8")
     assert score.score_case(case, tmp_path)["metrics"]["text_sim"] == 0.0
 
+
+
+
+def _bench(tmp_path: Path, case: dict[str, object]) -> Path:
+    p = tmp_path / "b.json"
+    p.write_text(json.dumps({"cases": [case]}), encoding="utf-8")
+    return p
+
+
+def test_ページをまたぐ段落の続きの範囲を読む(tmp_path: Path) -> None:
+    case = {"id": "a", "mode": "text", "page": 1, "clip": [0, 0, 10, 10], "continuation": {"page": 2, "clip": [0, 0, 10, 5]}}
+    (c,) = score.load_cases(_bench(tmp_path, case), None)
+    assert c.continuation == (2, (0.0, 0.0, 10.0, 5.0))
+
+
+def test_text_でないケースの続きの範囲は断る(tmp_path: Path) -> None:
+    case = {"id": "a", "mode": "math", "page": 1, "clip": [0, 0, 10, 10], "continuation": {"page": 2, "clip": [0, 0, 10, 5]}}
+    with pytest.raises(ValueError, match="continuation"):
+        score.load_cases(_bench(tmp_path, case), None)
+
+
+def test_積んだ画像は幅の広いほうにそろえ高さは足す(tmp_path: Path) -> None:
+    import cv2
+
+    a = np.full((10, 20, 3), 0, np.uint8)
+    b = np.full((5, 30, 3), 0, np.uint8)
+    ok_a, ea = cv2.imencode(".png", a)
+    ok_b, eb = cv2.imencode(".png", b)
+    assert ok_a and ok_b
+    dst = tmp_path / "s.png"
+    score._stack_png([ea.tobytes(), eb.tobytes()], dst)
+    img = cv2.imread(str(dst))
+    assert img.shape[:2] == (15, 30)
+    assert int(img[0, 25].min()) == 255  # 狭い画像の右は白で埋める
 
 if __name__ == "__main__":
     sys.exit(pytest.main([__file__, "-q", "-p", "no:cacheprovider"]))

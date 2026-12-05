@@ -1,4 +1,4 @@
-// 見た目のベンチマークの撮影：viewer で論文を 1 回だけ開き、ケースごとに要素の render.png と render.json を書く（ADR-0016、rubric.md）。
+// 見た目のベンチマークの撮影：viewer で論文を 1 回だけ開き、ケースごとに要素の render.png と render.json を書く（ADR-0016、RUBRIC.md）。
 // 入口は run.ts（npm run bench:visual）で、値は環境変数（options.ts の ENV_*）で受け取る。拡張と PDF の配り方は e2e/fixtures.ts を使う。
 
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -214,7 +214,7 @@ async function captureCase(page: Page, c: Case): Promise<RenderInfo> {
 test(`${benchmark.name} の表示を撮る`, async ({ page, viewerUrl }) => {
   await page.goto(viewerUrl(PDF_NAME));
   await waitForConversion(page);
-  // PDF の 144 dpi の切り抜きと同じ大きさで比べるため、CSS px を画素にそのまま写す（rubric.md「画像の大きさをそろえる」）。
+  // PDF の 144 dpi の切り抜きと同じ大きさで比べるため、CSS px を画素にそのまま写す（RUBRIC.md「画像の大きさをそろえる」）。
   expect(await page.evaluate(() => window.devicePixelRatio)).toBe(1);
   await page.evaluate(() => document.fonts.ready.then(() => undefined));
   for (const c of selected) {

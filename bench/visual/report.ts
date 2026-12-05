@@ -1,4 +1,4 @@
-// 見た目のベンチマークの報告。ケースごとのルールの点と VLM の点から総合の点と評価を求め、results.csv と report.html を書く（ADR-0016、rubric.md「総合の点と評価」）。
+// 見た目のベンチマークの報告。ケースごとのルールの点と VLM の点から総合の点と評価を求め、results.csv と report.html を書く（ADR-0016、RUBRIC.md「総合の点と評価」）。
 // 使い方：node bench/visual/report.ts --out <出力先> --benchmark <benchmarks/*.json のパス>
 
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
@@ -33,7 +33,7 @@ export interface CaseRow {
   notes: string[];
 }
 
-/** 指標の列の順（rubric.md の表の順）。ここにない指標は、名前の順で後ろに足す。 */
+/** 指標の列の順（RUBRIC.md の表の順）。ここにない指標は、名前の順で後ろに足す。 */
 const METRIC_ORDER = [
   'text_sim',
   'word_f1',
@@ -59,14 +59,14 @@ const CRITERIA_LABELS = [
 /**
  * 表示と CSV のための、小数第 1 位への丸め。
  * 点の計算と評価は丸めない値で行い、丸めるのは書き出すときだけにする。
- * 途中で丸めると、たとえば 89.955 点が 90.0 点になって A に上がり、rubric.md の境目とずれるため。
+ * 途中で丸めると、たとえば 89.955 点が 90.0 点になって A に上がり、RUBRIC.md の境目とずれるため。
  * そのため、表示が 90.0 でも評価が B のことがある。
  */
 const round1 = (n: number | null): number | null => (n === null ? null : Math.round(n * 10) / 10);
 
 /**
- * 評価：90 点以上を A、75 点以上を B、60 点以上を C、それより下を D（rubric.md）。
- * rubric.md はケースの評価だけを定めるが、報告ではカテゴリの平均と全体の点にも同じ境目で評価を付ける。
+ * 評価：90 点以上を A、75 点以上を B、60 点以上を C、それより下を D（RUBRIC.md）。
+ * RUBRIC.md はケースの評価だけを定めるが、報告ではカテゴリの平均と全体の点にも同じ境目で評価を付ける。
  */
 export function gradeOf(score: number): Grade {
   if (score >= 90) return 'A';
@@ -76,7 +76,7 @@ export function gradeOf(score: number): Grade {
 }
 
 /**
- * 総合の点（rubric.md「総合の点と評価」）。表示で見つからなければ 0。
+ * 総合の点（RUBRIC.md「総合の点と評価」）。表示で見つからなければ 0。
  * VLM の点がなければ（--no-vlm、VLM の失敗）ルールの点だけを使う。
  */
 export function finalScoreOf(found: boolean, ruleScore: number, vlmScore: number | null): number {
@@ -103,7 +103,7 @@ export function categoryMeans(rows: readonly { category: string; finalScore: num
   return result;
 }
 
-/** ベンチマーク全体の点：カテゴリの平均の平均（ケースの多いカテゴリに偏らないため。rubric.md）。 */
+/** ベンチマーク全体の点：カテゴリの平均の平均（ケースの多いカテゴリに偏らないため。RUBRIC.md）。 */
 export function overallScore(means: readonly CategoryMean[]): number | null {
   if (means.length === 0) return null;
   return means.reduce((a, m) => a + m.mean, 0) / means.length;
@@ -181,7 +181,7 @@ export function buildRow(c: Case, metrics: Metrics | null, vlm: Vlm | null): Cas
     vlmScore = null;
     vlmStatus = `${vlm.status === 'ok' ? 'error' : vlm.status}: ${vlm.error ?? '理由が書かれていない'}`;
   }
-  // 表示で見つからないケースは VLM の点も 0 にする（rubric.md「ルールの採点」）。
+  // 表示で見つからないケースは VLM の点も 0 にする（RUBRIC.md「ルールの採点」）。
   if (!found) vlmScore = 0;
   const finalScore = finalScoreOf(found, ruleScore, vlmScore);
   return {

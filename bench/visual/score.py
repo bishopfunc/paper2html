@@ -8,7 +8,7 @@
 # ///
 """見た目のベンチマークの、PDF の切り抜き（prepare）とルールの採点（score）。
 
-採点の式と基準の正本は bench/visual/rubric.md、ファイルの受け渡しは bench/visual/README.md「出力」と case-types.ts（ADR-0016）。
+採点の式と基準の正本は bench/visual/RUBRIC.md、ファイルの受け渡しは bench/visual/README.md「出力」と case-types.ts（ADR-0016）。
 """
 
 from __future__ import annotations
@@ -37,7 +37,7 @@ Bgr = NDArray[np.uint8]
 Mask = NDArray[np.uint8]
 Box = tuple[float, float, float, float]
 
-# PDF を描く拡大率。viewer は 1 pt を 2 CSS px で表示するので、表示と同じ大きさになる（rubric.md「画像の大きさをそろえる」）。
+# PDF を描く拡大率。viewer は 1 pt を 2 CSS px で表示するので、表示と同じ大きさになる（RUBRIC.md「画像の大きさをそろえる」）。
 ZOOM = 2.0
 # インクとみなすグレースケールの上限。
 INK_THRESHOLD = 200
@@ -53,7 +53,7 @@ CASE_ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
 CAPTION_RE = re.compile(r"^(Figure|Table)\s+\d+:")
 MODES = ("text", "math", "table", "raster")
 
-# BGR の色（rubric.md「違う部分の印」）。
+# BGR の色（RUBRIC.md「違う部分の印」）。
 RED = (0, 0, 255)
 ORANGE = (0, 140, 255)
 PURPLE = (200, 0, 160)
@@ -85,6 +85,8 @@ class Case:
     page: int
     clip: Box
     visual_clip: Box | None
+    # 次のページへ続く段落の、続きの部分（ページ、範囲）。PDF の切り抜きは、clip の下に続きを積んで 1 枚にする。
+    continuation: tuple[int, Box] | None = None
 
 
 @dataclass
@@ -150,6 +152,17 @@ def load_cases(benchmark: Path, only: list[str] | None) -> list[Case]:
         if not isinstance(page, int) or isinstance(page, bool) or page < 1:
             raise ValueError(f"{cid}：page が不正")
         vc = c.get("visualClip")
+        cont = c.get("continuation")
+        continuation: tuple[int, Box] | None = None
+        if cont is not None:
+            if not isinstance(cont, dict):
+                raise ValueError(f"{cid}：continuation が不正")
+            cpage = cast(dict[str, object], cont).get("page")
+            if not isinstance(cpage, int) or isinstance(cpage, bool) or cpage < 1:
+                raise ValueError(f"{cid}：continuation.page が不正")
+            if mode != "text":
+                raise ValueError(f"{cid}：continuation は mode が text のケースにしか書けない")
+            continuation = (cpage, _box(cast(dict[str, object], cont).get("clip"), f"{cid}.continuation.clip"))
         cases.append(
             Case(
                 id=cid,
@@ -158,6 +171,7 @@ def load_cases(benchmark: Path, only: list[str] | None) -> list[Case]:
                 page=page,
                 clip=_box(c.get("clip"), f"{cid}.clip"),
                 visual_clip=_box(vc, f"{cid}.visualClip") if vc is not None else None,
+                continuation=continuation,
             )
         )
     if len({c.id for c in cases}) != len(cases):
@@ -191,7 +205,7 @@ def nfkc(s: str) -> str:
 
 
 def normalize_text(s: str) -> str:
-    """rubric.md の正規化：NFKC（ﬁ、ﬂ などの合字も展開する）、ハイフンの統一、空白の詰め。大文字と小文字、句読点、ダイアクリティカルマークは残す。"""
+    """RUBRIC.md の正規化：NFKC（ﬁ、ﬂ などの合字も展開する）、ハイフンの統一、空白の詰め。大文字と小文字、句読点、ダイアクリティカルマークは残す。"""
     s = nfkc(s)
     # NFKC は U+00AD（ソフトハイフン）と幅のない文字を残すので、ここで除く。
     s = re.sub("[­​‌‍⁠﻿]", "", s)
@@ -618,7 +632,7 @@ def body_bbox(g: Gray) -> Box | None:
     """別行数式の本体のインクの外接矩形。右端に式の番号「(n)」があれば除く。インクがなければ None。
 
     viewer は式を段の中央に、番号を段の右端に置くので、本体から番号までの隙間は段の幅で変わる。
-    隙間を含めて比べると、同じ式でも縦横比と形がずれるので、番号を切り分けて本体どうしで比べる（rubric.md「mode ごとの重み」）。
+    隙間を含めて比べると、同じ式でも縦横比と形がずれるので、番号を切り分けて本体どうしで比べる（RUBRIC.md「mode ごとの重み」）。
     外接矩形の中でいちばん広いインクのない列の幅がインクの高さの 2 倍を超え、その右のインクの幅がインクの高さの 1.5 倍より狭いとき、番号とみなす。
     """
     bb = ink_bbox(g)
@@ -655,7 +669,7 @@ def crop_ink_scaled(
 
     pa と ra を渡せば、インクの外接矩形の代わりにその矩形で切る（式の番号を除いた本体など）。
     別行数式のインクの高さは 20〜80 px と低く、外接矩形の 1 px の丸めで倍率が数 % ずれ、横に長い式では右端で十数 px ずれる。
-    そのため、高さから求めた倍率の ±4% を 1% 刻みで試し、SSIM のいちばん高い倍率を使う（rubric.md の shape_sim）。
+    そのため、高さから求めた倍率の ±4% を 1% 刻みで試し、SSIM のいちばん高い倍率を使う（RUBRIC.md の shape_sim）。
     """
     if pa is None:
         pa = ink_bbox(pdf)
@@ -770,20 +784,13 @@ def _weighted_median(pairs: list[tuple[float, int]]) -> float | None:
     return pairs[-1][0]
 
 
-def prepare_case(doc: Any, case: Case, out: Path, hyphen_words: set[str]) -> None:
+def _extract_segment(
+    page: Any, clip_box: Box, hyphen_words: set[str], y_offset: float
+) -> tuple[list[list[tuple[str, Box]]], list[tuple[WordJson, Box]], list[tuple[float, int]]]:
+    """1 つの範囲の、ブロックごとの行、語（px の座標と PDF の pt の矩形）、字の大きさを読む。y_offset は積んだ画像の中での上端（px）。"""
     import pymupdf
 
-    if case.page > doc.page_count:
-        raise ValueError(f"page {case.page} が PDF のページ数 {doc.page_count} を超える")
-    page = doc[case.page - 1]
-    d = out / "cases" / case.id
-    d.mkdir(parents=True, exist_ok=True)
-    clip = pymupdf.Rect(*case.clip)
-    mat = pymupdf.Matrix(ZOOM, ZOOM)
-    page.get_pixmap(matrix=mat, clip=clip, alpha=False).save(str(d / "pdf.png"))
-    if case.visual_clip is not None:
-        page.get_pixmap(matrix=mat, clip=pymupdf.Rect(*case.visual_clip), alpha=False).save(str(d / "pdf-visual.png"))
-
+    clip = pymupdf.Rect(*clip_box)
     info = page.get_text("dict", clip=clip)
     blocks_lines: list[list[tuple[str, Box]]] = []
     sizes: list[tuple[float, int]] = []
@@ -800,23 +807,11 @@ def prepare_case(doc: Any, case: Case, out: Path, hyphen_words: set[str]) -> Non
         if lines:
             blocks_lines.append(lines)
 
-    text = "\n".join(join_lines([t for t, _ in ls], hyphen_words) for ls in blocks_lines)
-
-    captions: list[str] = []
-    caption_boxes: list[Box] = []
-    for ls in blocks_lines:
-        start = next((i for i, (t, _) in enumerate(ls) if CAPTION_RE.match(t.strip())), None)
-        if start is None:
-            continue
-        captions.append(join_lines([t for t, _ in ls[start:]], hyphen_words))
-        caption_boxes.extend(bx for _, bx in ls[start:])
-
     def to_px(x: float, y: float) -> tuple[float, float]:
-        return (round((x - clip.x0) * ZOOM, 1), round((y - clip.y0) * ZOOM, 1))
+        return (round((x - clip.x0) * ZOOM, 1), round((y - clip.y0) * ZOOM + y_offset, 1))
 
     raw_words = page.get_text("words", clip=clip, sort=False)
-    words: list[WordJson] = []
-    caption_idx: list[int] = []
+    words: list[tuple[WordJson, Box]] = []
     for i, w in enumerate(raw_words):
         x0, y0, x1, y1, t = float(w[0]), float(w[1]), float(w[2]), float(w[3]), str(w[4])
         px0, py0 = to_px(x0, y0)
@@ -830,6 +825,64 @@ def prepare_case(doc: Any, case: Case, out: Path, hyphen_words: set[str]) -> Non
                 how = hyphen_join(t, str(n[4]), hyphen_words)
                 if how is not None:
                     word["hyphen"] = how
+        words.append((word, (x0, y0, x1, y1)))
+    return blocks_lines, words, sizes
+
+
+def _stack_png(parts: list[bytes], dst: Path) -> None:
+    """PNG を上から順に積み、幅の足りないものは右を白で埋めて 1 枚にする。"""
+    imgs = [cv2.imdecode(np.frombuffer(b, np.uint8), cv2.IMREAD_COLOR) for b in parts]
+    w = max(i.shape[1] for i in imgs)
+    padded = [cv2.copyMakeBorder(i, 0, 0, 0, w - i.shape[1], cv2.BORDER_CONSTANT, value=(255, 255, 255)) for i in imgs]
+    cv2.imwrite(str(dst), np.vstack(padded))
+
+
+def prepare_case(doc: Any, case: Case, out: Path, hyphen_words: set[str]) -> None:
+    import pymupdf
+
+    pages = [case.page] + ([case.continuation[0]] if case.continuation is not None else [])
+    for pn in pages:
+        if pn > doc.page_count:
+            raise ValueError(f"page {pn} が PDF のページ数 {doc.page_count} を超える")
+    page = doc[case.page - 1]
+    d = out / "cases" / case.id
+    d.mkdir(parents=True, exist_ok=True)
+    mat = pymupdf.Matrix(ZOOM, ZOOM)
+    main_pix = page.get_pixmap(matrix=mat, clip=pymupdf.Rect(*case.clip), alpha=False)
+    if case.visual_clip is not None:
+        page.get_pixmap(matrix=mat, clip=pymupdf.Rect(*case.visual_clip), alpha=False).save(str(d / "pdf-visual.png"))
+
+    blocks_lines, seg_words, sizes = _extract_segment(page, case.clip, hyphen_words, 0.0)
+    if case.continuation is not None:
+        cpage = doc[case.continuation[0] - 1]
+        cont_pix = cpage.get_pixmap(matrix=mat, clip=pymupdf.Rect(*case.continuation[1]), alpha=False)
+        _stack_png([main_pix.tobytes("png"), cont_pix.tobytes("png")], d / "pdf.png")
+        c_lines, c_words, c_sizes = _extract_segment(cpage, case.continuation[1], hyphen_words, float(main_pix.height))
+        # ページをまたぐ段落は、前のページの最後のブロックと次のページの最初のブロックを 1 つの段落としてつなぐ。
+        if blocks_lines and c_lines:
+            blocks_lines[-1] = blocks_lines[-1] + c_lines[0]
+            c_lines = c_lines[1:]
+        blocks_lines += c_lines
+        # 続きの部分の語の矩形は、キャプションの判定（前のページの pt の座標）に使わないよう、遠くに置く。
+        seg_words += [(w, (-1e9, -1e9, -1e9, -1e9)) for w, _ in c_words]
+        sizes += c_sizes
+    else:
+        main_pix.save(str(d / "pdf.png"))
+
+    text = "\n".join(join_lines([t for t, _ in ls], hyphen_words) for ls in blocks_lines)
+
+    captions: list[str] = []
+    caption_boxes: list[Box] = []
+    for ls in blocks_lines:
+        start = next((i for i, (t, _) in enumerate(ls) if CAPTION_RE.match(t.strip())), None)
+        if start is None:
+            continue
+        captions.append(join_lines([t for t, _ in ls[start:]], hyphen_words))
+        caption_boxes.extend(bx for _, bx in ls[start:])
+
+    words: list[WordJson] = []
+    caption_idx: list[int] = []
+    for word, (x0, y0, x1, y1) in seg_words:
         cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
         if any(b[0] <= cx <= b[2] and b[1] <= cy <= b[3] for b in caption_boxes):
             caption_idx.append(len(words))
@@ -877,7 +930,7 @@ METRIC_KEYS: dict[str, tuple[str, ...]] = {
 
 
 def rule_score(mode: str, m: dict[str, float]) -> float:
-    """rubric.md「mode ごとの重み」。"""
+    """RUBRIC.md「mode ごとの重み」。"""
     if mode == "text":
         s = 0.60 * m["text_sim"] + 0.25 * m["word_f1"] + 0.15 * m["font_score"]
     elif mode == "math":
@@ -892,7 +945,7 @@ def rule_score(mode: str, m: dict[str, float]) -> float:
 
 
 def round_half_up_1(x: float) -> float:
-    """小数第 1 位への四捨五入。report.ts の round1（Math.round(10x) / 10）と同じ丸め方にする（rubric.md「総合の点と評価」）。"""
+    """小数第 1 位への四捨五入。report.ts の round1（Math.round(10x) / 10）と同じ丸め方にする（RUBRIC.md「総合の点と評価」）。"""
     return math.floor(x * 10 + 0.5) / 10
 
 
@@ -1061,7 +1114,7 @@ def score_case(case: Case, out: Path) -> dict[str, Any]:
             notes.append(f"横の罫線：PDF {hp} 本、表示 {hr} 本")
             h, w = pg.shape
             # 表の画像は PDF の切り抜きと表示で余白とキャプションの位置が違うので、大きさを合わせて伸ばすと右と下でずれる。
-            # 表示は PDF と同じ倍率で描かれる（rubric.md「画像の大きさをそろえる」）ので、大きさの差が 15% 以内なら伸ばさずに白で埋める。
+            # 表示は PDF と同じ倍率で描かれる（RUBRIC.md「画像の大きさをそろえる」）ので、大きさの差が 15% 以内なら伸ばさずに白で埋める。
             if abs(rg.shape[1] / w - 1) <= 0.15 and abs(rg.shape[0] / h - 1) <= 0.15:
                 rs = fit_canvas(rg, w, h)
                 sx = sy = 1.0
@@ -1203,7 +1256,7 @@ def cmd_score(args: argparse.Namespace) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(
-        description="見た目のベンチマークの PDF の切り抜きとルールの採点（bench/visual/rubric.md）"
+        description="見た目のベンチマークの PDF の切り抜きとルールの採点（bench/visual/RUBRIC.md）"
     )
     sub = ap.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("prepare", help="PDF の切り抜きを描き、pdf.json を書く")

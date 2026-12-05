@@ -1,7 +1,7 @@
 # bench/visual
 
 実在の論文の PDF の切り抜きと、拡張の viewer の表示のスクリーンショットを、ケースごとに並べて採点する（見た目のベンチマーク）。
-何を確かめるかは設計書 14 章「見た目」が、なぜこの作りにしたかは [ADR-0016](../../docs/adr/0016-visual-benchmark.md) が、採点の式と基準は [rubric.md](rubric.md) が決める。
+何を確かめるかは設計書 14 章「見た目」が、なぜこの作りにしたかは [ADR-0016](../../docs/adr/0016-visual-benchmark.md) が、採点の式と基準は [RUBRIC.md](RUBRIC.md) が決める。
 
 ## 流し方
 
@@ -19,7 +19,7 @@ npm run bench:visual -- --model opus --concurrency 4   # VLM のモデルと、�
 | `--benchmark <名前>` | `attention` | 使うベンチマーク（`benchmarks/<名前>.json`） |
 | `--no-vlm` | （VLM で採点する） | VLM で採点せず、ルールの点だけを総合の点にする |
 | `--model <別名>` | `sonnet` | `claude -p` の `--model` に渡すモデル（英小文字、数字、`.`、`-` だけ） |
-| `--concurrency <数>` | `8` | VLM を同時に呼ぶ数（1〜16） |
+| `--concurrency <数>` | `16` | VLM を同時に呼ぶ数（1〜16） |
 | `--cases <ID,...>` | （全部） | 流すケースの ID。ベンチマークにない ID を渡すと止まる |
 | `--out <ディレクトリ>` | リポジトリの `outputs/` | 報告のディレクトリを作る親のディレクトリ。相対パスは今のディレクトリから解決する |
 
@@ -50,9 +50,9 @@ PDF の切り抜き（`score.py prepare`）と viewer の撮影（`capture.spec.
 画像は同じディレクトリの `cases/` を相対パスで指すので、ディレクトリごと動かせば別の場所でも開ける。
 
 - 先頭に、ベンチマーク全体の点と、カテゴリ（文字、数式、表、図）ごとの点を出す。
-  全体の点の求め方は rubric.md「総合の点と評価」に書く。
+  全体の点の求め方は RUBRIC.md「総合の点と評価」に書く。
 - ケースごとに、左に PDF、右に表示を並べ、違う部分に印を付けた画像と付けない画像を切り替えられる。
-  印の色は rubric.md「違う部分の印」に書く。
+  印の色は RUBRIC.md「違う部分の印」に書く。
 - 「表示に見つからない」のケースは、変換が壊れたか、ロケーターが変換の結果と合わなくなったかのどちらかで、点は 0 になる。
 - VLM の点は同じ入力でも実行のたびに変わりうるので、変更の前後で比べるときは、まずルールの点の差を見る（[docs/dev/testing.md](../../docs/dev/testing.md)「見た目のベンチマーク」）。
 
@@ -98,7 +98,9 @@ JSON の座標は、どれもその PNG の左上からの px で、各 JSON の
 | [judge.ts](judge.ts) | `claude -p` で VLM の点を求め、`vlm.json` を書く |
 | [report.ts](report.ts) | `results.csv`、`report.html`、`summary.md` を書く |
 | [report.test.ts](report.test.ts) | 総合の点、等級、`results.csv`、`summary.md` と、`judge.ts` の VLM の出力の読み取り（`parseJudgement`、`parseStreamOutput`）の単体テスト（`npm run check` の Vitest が流す） |
-| [rubric.md](rubric.md) | 採点の式と基準の正本と、その版 |
+| [RUBRIC.md](RUBRIC.md) | 採点の式と基準の正本と、その版 |
+| [BENCHMARK.md](BENCHMARK.md) | ベンチマークの説明。評価の流れと方法、ケースごとに確かめること、基準の点 |
+| [benchmark-doc.test.ts](benchmark-doc.test.ts) | BENCHMARK.md のケースの表と attention.json が食い違わないことと、ケースの検査の単体テスト（`npm run check` の Vitest が流す） |
 | [benchmarks/](benchmarks/) | ベンチマークごとの論文の URL と sha256、viewport、ケースの一覧 |
 
 `score.py` の単体テストは `npm run check` に入っていないので、`score.py` を変えたら手で流す。
@@ -115,10 +117,13 @@ uv run bench/visual/test_score.py
 2. viewer の表示で同じ要素を指すロケーターを決める。
    `selector` は CSS セレクターで、当たった要素のうち `hasText` の文字を含む最初の要素を使う。
    図は、キャプションを除いた図の部分を `visualClip`（PDF の側）と `visualSelector`（表示の側）でも指す。
+   次のページへ続く段落は、続きの部分を `continuation`（`page` と `clip`）に書く（`mode` が `text` のときだけ）。
 3. `benchmarks/<名前>.json` の `cases` に 1 行足す。
-   `category`（`text`、`math`、`table`、`figure`）と `mode`（`text`、`math`、`table`、`raster`）の選び方は rubric.md「ケースの分け方」に従う。
+   `category`（`text`、`math`、`table`、`figure`）と `mode`（`text`、`math`、`table`、`raster`）の選び方は RUBRIC.md「ケースの分け方」に従う。
    インライン数式を含む段落は、行を組み直すので `category` が `math` でも `mode` は `text` にする。
-4. `npm run bench:visual -- --no-vlm --cases <足した ID>` で流し、`report.html` で切り抜きと表示が同じ部分を指しているかを目で確かめる。
+4. [BENCHMARK.md](BENCHMARK.md)「ケース」の表と、カテゴリの節の表に行を足し、ケースの数を直す。
+   表が attention.json とずれると `benchmark-doc.test.ts` が落ちる。
+5. `npm run bench:visual -- --no-vlm --cases <足した ID>` で流し、`report.html` で切り抜きと表示が同じ部分を指しているかを目で確かめる。
 
 ## ベンチマークを足す
 
@@ -130,5 +135,5 @@ uv run bench/visual/test_score.py
 3. `npm run bench:visual -- --benchmark <名前>` で流す。
    CI は既定のベンチマークだけを流すので、CI でも流すなら `.github/workflows/visual-bench.yml` を直す。
 
-採点の式か基準を変えるときは、rubric.md を先に直して版を 1 つ上げる。
+採点の式か基準を変えるときは、RUBRIC.md を先に直して版を 1 つ上げる。
 版は `run.json` に残るので、版の違う 2 回の点は比べない。

@@ -1,4 +1,4 @@
-// npm run bench:visual の引数の検査と、入口（run.ts）から capture.spec.ts へ渡す環境変数の検査（ADR-0016、rubric.md）。
+// npm run bench:visual の引数の検査と、入口（run.ts）から capture.spec.ts へ渡す環境変数の検査（ADR-0016、RUBRIC.md）。
 // 入口は Playwright を別のプロセスで起こすので、値は環境変数で渡し、受け取る側でもう一度確かめる。
 
 import { isAbsolute, join, resolve } from 'node:path';
@@ -9,7 +9,7 @@ export { printable };
 
 export const DEFAULT_BENCHMARK = 'attention';
 export const DEFAULT_MODEL = 'sonnet';
-export const DEFAULT_CONCURRENCY = 8;
+export const DEFAULT_CONCURRENCY = 16;
 export const MAX_CONCURRENCY = 16;
 export const DEFAULT_OUT = 'outputs';
 

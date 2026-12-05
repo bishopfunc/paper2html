@@ -1,4 +1,4 @@
-// 見た目のベンチマークの報告と VLM の採点の、純粋な部分の単体テスト（rubric.md「総合の点と評価」「VLM の採点」、ADR-0016）。
+// 見た目のベンチマークの報告と VLM の採点の、純粋な部分の単体テスト（RUBRIC.md「総合の点と評価」「VLM の採点」、ADR-0016）。
 
 import { describe, expect, it } from 'vitest';
 import type { Case, Metrics, Vlm } from './case-types.ts';
@@ -105,7 +105,7 @@ describe('CSV', () => {
     expect(csvText('=1+1')).toBe("'=1+1");
     expect(csvText('-x')).toBe("'-x");
   });
-  it('BOM で始まり、行末を CRLF にし、指標の列を rubric.md の順に並べる', () => {
+  it('BOM で始まり、行末を CRLF にし、指標の列を RUBRIC.md の順に並べる', () => {
     const csv = buildCsv([buildRow(baseCase, metrics(true, 80), null)]);
     expect(csv.startsWith('﻿id,category,subcategory,mode,found,rule_score,vlm_score,final_score,grade,vlm_status,text_sim,vlm_content')).toBe(true);
     expect(csv.split('\r\n')[1]).toBe('text-title,text,題名,text,true,80,,80,B,skipped: VLM を流していない,0.9,,,,,');
@@ -161,7 +161,7 @@ describe('VLM の採点', () => {
     const out = JSON.stringify({ type: 'result', subtype: 'error_during_execution', is_error: true, result: 'rate limited' });
     expect(() => parseStreamOutput(out, 'sonnet')).toThrow(/rate limited/);
   });
-  it('rubric.md から VLM の採点の節だけを切り出す', () => {
+  it('RUBRIC.md から VLM の採点の節だけを切り出す', () => {
     const md = '# x\n## ルール\nA\n## VLM の採点（VLM as a Judge）\n基準\n## 総合\nB';
     expect(rubricVlmSection(md)).toBe('## VLM の採点（VLM as a Judge）\n基準');
   });

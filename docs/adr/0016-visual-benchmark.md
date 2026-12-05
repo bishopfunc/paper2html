@@ -21,16 +21,16 @@ issue #41 で、変換の前後を比べた点数と、違う部分に印を付�
   PDF は初回に `.cache/bench-visual/` に取得し、sha256 が合わなければ止める。
   PDF も報告もコミットしない（`.cache/` と `outputs/` は `.gitignore` に入れる）。
   sha256 で固定するのは、arXiv の同じ URL の中身が差し替わったときに、点数の変化が変換の変化か PDF の変化かを区別できなくなるためである。
-- **ケースごとの比較**：論文の中から、文字、数式、表、図のケース（27 件）を選び、ケースごとに PDF の切り抜く範囲（ページと pt の矩形）と、viewer の表示で同じ要素を指す DOM のロケーター（CSS セレクターと含む文字）を、benchmark の JSON に手で書く。
+- **ケースごとの比較**：論文の中から、文字、数式、表、図のケースを選び（図、表、数式はすべて、文章は主要な内容だけ。一覧は bench/visual/BENCHMARK.md）、ケースごとに PDF の切り抜く範囲（ページと pt の矩形）と、viewer の表示で同じ要素を指す DOM のロケーター（CSS セレクターと含む文字）を、benchmark の JSON に手で書く。
   PDF の側は PyMuPDF で 144 dpi に描いて切り抜き、表示の側は Playwright で viewer の要素のスクリーンショットを撮る。
   viewer は 1 pt を 2 CSS px で表示する（ADR-0014）ので、`deviceScaleFactor` 1 で撮れば、PDF の切り抜きと同じ縮尺になる。
   範囲とロケーターを手で書くので、コアに、ブロックと PDF の座標の対応を出す仕組みを足さずに済む。
 - **ルールの点**：文字列の一致、語の F1、字の大きさの比、インクの縦横比、SSIM、画素の差の面積から、mode ごとの重みで 0〜100 点を求める。
-  式と重みの正本は [bench/visual/rubric.md](../../bench/visual/rubric.md) に置く。
+  式と重みの正本は [bench/visual/RUBRIC.md](../../bench/visual/RUBRIC.md) に置く。
   この採点は Python のスクリプト（`bench/visual/score.py`）で書き、PyMuPDF と OpenCV に頼る。
   依存は PEP 723 のインラインの宣言で版を固定し、`uv run` で動かす。
   リポジトリのほかのスクリプトは TypeScript だが、PDF の切り抜きと画像の比較の道具が揃っているのは Python なので、ここだけ Python にする。
-- **VLM の点**：ローカルの `claude -p` に、左に PDF、右に表示を並べた 1 枚の画像を渡し、rubric.md の 4 つの観点を 1〜5 で採点させる。
+- **VLM の点**：ローカルの `claude -p` に、左に PDF、右に表示を並べた 1 枚の画像を渡し、RUBRIC.md の 4 つの観点を 1〜5 で採点させる。
   ケースごとに 1 回ずつ呼び、並列に流す。
   API キーは使わず、開発者が login 済みの Claude Code を使う。
 - **CI**：コア、拡張のコード、ベンチマーク自身と、表示を変えうる依存を変える PR では（条件は `.github/workflows/visual-bench.yml` の `paths`）、`--no-vlm` でルールの点だけを求め、報告（`report.html`、ケースの画像、`results.csv`）を GitHub Actions の artifact として残す。
