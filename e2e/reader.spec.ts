@@ -196,6 +196,13 @@ test.describe('reader（Web ページとして開く）', () => {
     // reader を開くのは図をすべて描き終えた後なので、viewer の図の幅はこの時点で決まっている。
     const viewerWidths = await figureWidths(page, 'viewer-article');
     const viewerToc = await page.locator('[data-testid="viewer-toc"] .toc-link').allTextContents();
+    const fontSizes = (p: Page, prefix: 'viewer' | 'reader'): Promise<string[]> =>
+      p.evaluate((pre) => {
+        const article = document.querySelector(`[data-testid="${pre}-article"]`);
+        if (article === null) throw new Error('本文がない');
+        return ['p', 'figcaption', 'td'].map((sel) => getComputedStyle(article.querySelector(sel) ?? article).fontSize);
+      }, prefix);
+    const viewerFontSizes = await fontSizes(page, 'viewer');
     const reader = await openAndShow(context, page);
     const article = reader.getByTestId('reader-article');
 
@@ -223,6 +230,9 @@ test.describe('reader（Web ページとして開く）', () => {
     const readerWidths = await figureWidths(reader, 'reader-article');
     expect(Object.keys(readerWidths).length).toBeGreaterThan(0);
     expect(readerWidths).toEqual(viewerWidths);
+
+    // 本文、キャプション、表の字は、viewer が決めた大きさ（ReaderDocument の sizes）にする（設計書 9 章「字と図の大きさ」）。
+    expect(await fontSizes(reader, 'reader')).toEqual(viewerFontSizes);
 
     // 目次は viewer と同じ項目を並べ、どのリンクも本文にある節を指す。
     const links = reader.locator('[data-testid="reader-toc"] .toc-link');

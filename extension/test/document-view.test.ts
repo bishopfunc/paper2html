@@ -39,8 +39,8 @@ describe('buildArticle', () => {
     const article = buildArticle(fakeOutput(), document, () => undefined);
     const frame = article?.targets[0]?.frame;
     expect(frame?.style.aspectRatio).toBe('19200 / 9600');
-    // 19200 / 64 pt = 300 pt = 400 px
-    expect(frame?.style.maxWidth).toBe('400px');
+    // 19200 / 64 pt = 300 pt。PDF を 125% で見たときの 1 pt = 1.25 × 96/72 px で 500 px（設計書 9 章「字と図の大きさ」）
+    expect(frame?.style.maxWidth).toBe('500px');
   });
 
   it('data-ratio がなければ、図の範囲の幅と高さから縦横の比を決める', () => {

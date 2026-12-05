@@ -22,13 +22,22 @@ export function katexOptions(display: boolean): katex.KatexOptions {
   };
 }
 
-/** 本文のフォントサイズを 1000 とした整数を em に直す係数（設計書 5 章「変換の出力」の math）。 */
+/** 本文のフォントサイズを 1000 とした整数を、本文の字の大きさを 1 とした値に直す係数（設計書 5 章「変換の出力」の math）。 */
 const EM_PER_UNIT = 1 / 1000;
 
 /**
+ * 本文の字の大きさを 1 とした値を CSS の長さにする。
+ * 周りの字（キャプションや表では本文より小さい）ではなく、本文の字の大きさ（shared/dom/paper-sizes.ts の
+ * --paper-font-size）を基準にする（設計書 7 章「KaTeX での描画とコピー」）。変数がなければ周りの字の大きさにする。
+ */
+function bodyLength(v: number): string {
+  return `calc(var(--paper-font-size, 1em) * ${String(v)})`;
+}
+
+/**
  * 画像にする数式の枠の大きさを決める（設計書 7 章「KaTeX での描画とコピー」）。
- * インライン数式は inline-block にして幅と高さを em で決め、範囲の下端からベースラインまでの高さだけ下げる。
- * 別行数式は幅を em で決め、列より広ければ縦横の比を保って縮める。
+ * インライン数式は inline-block にして幅と高さを本文の字の大きさを基準に決め、範囲の下端からベースラインまでの高さだけ下げる。
+ * 別行数式は幅を同じく決め、列より広ければ縦横の比を保って縮める。
  * 空の要素のままでは幅と高さが 0 になり、本文のベースラインにもそろわないため。
  */
 export function sizeMathFrame(el: HTMLElement, item: MathOutput): void {
@@ -38,12 +47,12 @@ export function sizeMathFrame(el: HTMLElement, item: MathOutput): void {
   const ratio = item.w > 0 && item.h > 0 ? item.w / item.h : 1;
   const width = sized ? item.width * EM_PER_UNIT : ratio;
   const height = sized ? item.height * EM_PER_UNIT : 1;
-  el.style.width = `${String(width)}em`;
+  el.style.width = bodyLength(width);
   if (item.display) {
     el.style.aspectRatio = `${String(width)} / ${String(height)}`;
   } else {
-    el.style.height = `${String(height)}em`;
-    el.style.verticalAlign = `${String(-Math.max(0, item.depth) * EM_PER_UNIT)}em`;
+    el.style.height = bodyLength(height);
+    el.style.verticalAlign = bodyLength(-Math.max(0, item.depth) * EM_PER_UNIT);
   }
 }
 

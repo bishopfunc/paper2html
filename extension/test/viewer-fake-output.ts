@@ -59,6 +59,8 @@ export function fakeOutput(overrides: Partial<ConvertOutput> = {}): ConvertOutpu
       { id: 'sec-1', level: 1, number: '1', text: 'Introduction' },
       { id: 'sec-1-1', level: 2, number: '1.1', text: 'Setting' },
     ],
+    // 10 pt の本文と、9 pt のキャプションと表（1/64 pt）。
+    fontSizes: { body: 640, caption: 576, table: 576 },
     stats: {
       glyphs: 0,
       excluded: 0,

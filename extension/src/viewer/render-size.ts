@@ -2,9 +2,10 @@
 // 描く幅と高さは viewer が求めて renderRegion で送る。Worker も同じ範囲に収め直す。
 
 import { MAX_RENDER_PX } from '../shared/limits.ts';
+import { CSS_PX_PER_UNIT } from '../shared/paper-sizes.ts';
 
-/** 1/64 pt を CSS px に直す係数（1 pt = 96/72 CSS px）。 */
-const PX_PER_UNIT = 96 / 72 / 64;
+/** 1/64 pt を CSS px に直す係数（PDF を 125% で見たときの大きさ。設計書 9 章「字と図の大きさ」、ADR-0013）。 */
+const PX_PER_UNIT = CSS_PX_PER_UNIT;
 /** devicePixelRatio の頭打ち。 */
 const MAX_DEVICE_PIXEL_RATIO = 2;
 

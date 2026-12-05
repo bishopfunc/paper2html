@@ -130,6 +130,13 @@ fn output_js(out: &ConvertOutput) -> Result<JsValue, JsValue> {
         toc.push(&toc_js(t)?);
     }
     set(&obj, "toc", &toc)?;
+    let fs = &out.font_sizes;
+    let font_sizes = Object::new();
+    set(&font_sizes, "body", &num(fs.body))?;
+    let optional = |v: Option<i32>| v.map_or(JsValue::NULL, num);
+    set(&font_sizes, "caption", &optional(fs.caption))?;
+    set(&font_sizes, "table", &optional(fs.table))?;
+    set(&obj, "fontSizes", &font_sizes)?;
     let s = &out.stats;
     let stats = Object::new();
     // 数は字形の上限（300 万）以下なので、f64 で正確に表せる。

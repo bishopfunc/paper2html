@@ -216,6 +216,7 @@ describe('buildReaderView', () => {
     lang: 'en',
     toc: [{ id: 'sec-1', level: 1, number: '1', text: 'Intro' }],
     html: '<section id="sec-1"><p><span class="math-inline" data-math="0" data-tex="x"></span></p></section>',
+    sizes: { body: 16, caption: 0.9375, table: 0.875 },
     images: [],
   };
 
@@ -316,7 +317,15 @@ describe('notifyShown（ADR-0010）', () => {
 
 describe('receiveAndShow（設計書 13 章の reader の行、ADR-0010「閉じないとき」）', () => {
   const target = { ext: 'a'.repeat(32), key: '0'.repeat(32) };
-  const readerDoc: ReaderDocument = { title: 't', authors: '', lang: 'en', toc: [], html: '<p>x</p>', images: [] };
+  const readerDoc: ReaderDocument = {
+    title: 't',
+    authors: '',
+    lang: 'en',
+    toc: [],
+    html: '<p>x</p>',
+    sizes: { body: 16, caption: 0.9375, table: 0.875 },
+    images: [],
+  };
 
   function setup(response: unknown, shown: boolean, overrides: Partial<ReceiveDeps> = {}) {
     const send = vi.fn<SendMessage>().mockResolvedValue(response);

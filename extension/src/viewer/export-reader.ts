@@ -3,6 +3,7 @@
 // 渡す形の決まりは extension/src/shared/reader-messages.ts の先頭にある。
 
 import type { ConvertOutput } from '../shared/convert.ts';
+import { paperSizes } from '../shared/paper-sizes.ts';
 import {
   isImageWidth,
   MAX_READER_IMAGE_BYTES,
@@ -167,6 +168,7 @@ export async function buildReaderDocument(
       .filter((t) => SECTION_ID.test(t.id))
       .map((t) => ({ id: t.id, level: tocLevel(t.level), number: t.number, text: t.text })),
     html: box.innerHTML,
+    sizes: paperSizes(output.fontSizes),
     images: collector.images,
   };
   // reader と同じ検査を先に通し、通らない中身（大きすぎる、目次の形が違う）は渡さない。

@@ -22,6 +22,8 @@ import { FetchError, fetchPdf } from './fetch-pdf.ts';
 import { ConversionProgress, type ConversionStage } from './progress.ts';
 import { createViewportObserver, RegionRenderer, type RegionTarget } from './regions.ts';
 import { figureDisplayWidth } from './render-size.ts';
+import { paperSizes } from '../shared/paper-sizes.ts';
+import { applyPaperSizes } from '../shared/dom/paper-sizes.ts';
 import { withDisplayName } from './display-name.ts';
 import { ReaderBridge } from './reader-bridge.ts';
 import { buildReaderUrl } from '../shared/reader-messages.ts';
@@ -437,6 +439,8 @@ async function convertPdf(src: URL): Promise<void> {
       ui.tocToggle.hidden = false;
       setupTocToggle(ui.tocToggle, ui.toc);
     }
+    // 字の大きさは、図と画像にする数式の枠の幅を測る前に決める（設計書 9 章「字と図の大きさ」）。
+    applyPaperSizes(ui.layout, paperSizes(output.fontSizes));
     ui.article.replaceChildren(article.fragment);
     setProgress('done');
     hideProgress();

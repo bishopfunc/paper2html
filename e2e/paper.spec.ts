@@ -107,6 +107,33 @@ test.describe('viewer（2 段組みの論文）', () => {
     expect(narrow.toc.right).toBeLessThanOrEqual(narrow.main.left);
   });
 
+  test('本文の字を PDF を 125% で見たときの大きさにし、キャプション、HTML の表、KaTeX の数式を PDF と同じく本文と同じ大きさにする', async ({
+    page,
+    viewerUrl,
+  }) => {
+    await openPaper(page, viewerUrl);
+
+    // 設計書 9 章「字と図の大きさ」、ADR-0013。paper.tex は article の 10pt（cmr10 は 9.9626 pt）で、
+    // \caption と tabular は \normalsize のままなので、キャプションと表の字も本文と同じ大きさになる。
+    const sizes = await page.evaluate(() => {
+      const px = (selector: string): number => {
+        const el = document.querySelector(selector);
+        if (el === null) throw new Error(`${selector} がない`);
+        return Number.parseFloat(getComputedStyle(el).fontSize);
+      };
+      return {
+        body: px('[data-testid="viewer-paragraph"]'),
+        caption: px('figcaption'),
+        table: px('.article table td'),
+        katex: px('[data-testid="viewer-paragraph"] .katex'),
+      };
+    });
+    expect(sizes.body).toBeCloseTo((9.9626 * 1.25 * 96) / 72, 1);
+    expect(sizes.caption).toBeCloseTo(sizes.body, 1);
+    expect(sizes.table).toBeCloseTo(sizes.body, 1);
+    expect(sizes.katex).toBeCloseTo(sizes.body, 1);
+  });
+
   test('2 段組みのページでは、左の段の段落を右の段の段落より先に、ページの順に表示する', async ({
     page,
     viewerUrl,

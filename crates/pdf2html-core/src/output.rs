@@ -27,6 +27,17 @@ pub struct MathOut {
     pub depth: i32,
 }
 
+/// 本文、キャプション、HTML の表のフォントサイズ（設計書 5 章「変換の出力」の `fontSizes`、ADR-0013）。単位は 1/64 pt。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FontSizes {
+    /// 本文のフォントサイズ（最も多い字形のフォントサイズ）。
+    pub body: i32,
+    /// キャプションの行のフォントサイズ。キャプションの行がなければ `None`。
+    pub caption: Option<i32>,
+    /// HTML の表のセルの行のフォントサイズ。HTML の表のセルの行がなければ `None`。
+    pub table: Option<i32>,
+}
+
 /// 図と、画像にする表ごとの出力（設計書 5 章「変換の出力」の `figures`）。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FigureOut {
@@ -95,6 +106,8 @@ pub struct ConvertOutput {
     pub figures: Vec<FigureOut>,
     /// 目次。
     pub toc: Vec<TocEntry>,
+    /// 本文、キャプション、HTML の表のフォントサイズ。
+    pub font_sizes: FontSizes,
     /// 統計。
     pub stats: Stats,
 }
@@ -111,7 +124,12 @@ fn count(n: usize) -> u64 {
 }
 
 /// Document と HTML から ConvertOutput を作る。文字列の合計が上限を超えたら [`LimitItem::Output`] のエラーを返す。
-pub fn build(doc: &Document, html: Vec<u8>, body_size: i32) -> Result<ConvertOutput, ConvertError> {
+pub fn build(
+    doc: &Document,
+    html: Vec<u8>,
+    font_sizes: FontSizes,
+) -> Result<ConvertOutput, ConvertError> {
+    let body_size = font_sizes.body;
     let mut stats = Stats {
         glyphs: doc.glyph_count,
         excluded: doc.excluded.total(),
@@ -182,6 +200,7 @@ pub fn build(doc: &Document, html: Vec<u8>, body_size: i32) -> Result<ConvertOut
         math,
         figures,
         toc,
+        font_sizes,
         stats,
     };
     if total_bytes(&out) > limits::MAX_OUTPUT_BYTES {
@@ -245,7 +264,16 @@ mod tests {
             excluded: ExcludedCounts::default(),
         };
         assert_eq!(
-            build(&doc, Vec::new(), 640).map(|o| o.stats.paragraphs),
+            build(
+                &doc,
+                Vec::new(),
+                FontSizes {
+                    body: 640,
+                    caption: None,
+                    table: None
+                }
+            )
+            .map(|o| o.stats.paragraphs),
             Ok(3)
         );
     }

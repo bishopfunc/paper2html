@@ -348,8 +348,11 @@ body {
 
 /* ---- 本文 ---- */
 
+/* 本文の字は、PDF の本文を 125% で見たときの大きさにする（設計書 9 章「字と図の大きさ」、ADR-0013）。
+ * 大きさは shared/dom/paper-sizes.ts が本文の列を包む .layout の --paper-font-size に入れる。題名と見出しは rem のトークンのまま。 */
 .article {
   min-width: 0;
+  font-size: var(--paper-font-size, var(--font-size-body));
   overflow-wrap: break-word;
   hyphens: auto;
 }
@@ -439,6 +442,12 @@ body {
 
 .math-display .katex-display {
   margin: 0;
+}
+
+/* KaTeX の既定（font-size: 1.21em）は、本文と同じフォントサイズで組まれた PDF の数式より約 2 割大きいので、
+ * 周りの字と同じ大きさにする（設計書 9 章「字と図の大きさ」、ADR-0013）。 */
+.article .katex {
+  font-size: 1em;
 }
 
 /* KaTeX は添字の縦の並び（.vlist-t2）の右に幅 2px の空のセル（.vlist-s）を置き、右のマージン -2px で打ち消す。
@@ -533,9 +542,11 @@ figure {
   font-size: var(--font-size-small);
 }
 
+/* キャプションの字は、PDF のキャプションの字の本文に対する比にする（設計書 9 章「字と図の大きさ」）。
+ * 比は shared/dom/paper-sizes.ts が --paper-caption-ratio に入れる。em は figure の字（本文の字）を指す。 */
 figcaption {
   margin-top: var(--space-2);
-  font-size: var(--font-size-caption);
+  font-size: calc(var(--paper-caption-ratio, 0.9375) * 1em);
   line-height: var(--line-height-body);
   text-align: justify;
   /* 1 行に収まる短いキャプションは中央の図の下で中央に、複数行なら最後の行だけを中央にそろえる。 */
@@ -559,7 +570,8 @@ figure:has(> table) figcaption {
   border-collapse: collapse;
   border-top: var(--rule-heavy) solid var(--color-rule);
   border-bottom: var(--rule-heavy) solid var(--color-rule);
-  font-size: var(--font-size-small);
+  /* PDF の表の字の本文に対する比（設計書 9 章「字と図の大きさ」）。em は figure の字（本文の字）を指す。 */
+  font-size: calc(var(--paper-table-ratio, 0.875) * 1em);
   font-variant-numeric: tabular-nums;
   line-height: var(--line-height-tight);
 }

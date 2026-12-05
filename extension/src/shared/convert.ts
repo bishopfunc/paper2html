@@ -44,6 +44,13 @@ export interface TocOutput {
   text: string;
 }
 
+/** 本文、キャプション、HTML の表のフォントサイズ（1/64 pt）。キャプションか HTML の表がなければ null（設計書 5 章「変換の出力」）。 */
+export interface FontSizesOutput {
+  body: number;
+  caption: number | null;
+  table: number | null;
+}
+
 /** 変換の統計。 */
 export interface ConvertStats {
   glyphs: number;
@@ -66,6 +73,7 @@ export interface ConvertOutput {
   math: MathOutput[];
   figures: FigureOutput[];
   toc: TocOutput[];
+  fontSizes: FontSizesOutput;
   stats: ConvertStats;
 }
 
