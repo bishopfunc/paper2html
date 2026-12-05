@@ -56,7 +56,7 @@ cargo test -p pdf2html-core <name>  # Rust のテストを名前で絞って流�
 npm run e2e                  # E2E（npm run build と npm run build:site の後に Playwright）
 npm run e2e:real -- <PDF のパス>  # 手元の実在の論文の PDF で表示の崩れを確かめる（npm run build と npm run build:site の後に Playwright。CI では流さない）
 npm run bench                # fixtures/pdf/ の各 PDF の変換時間を測り、PDF の取得を終えてから 1 秒を超えたら失敗する（設計書 15 章 U16）
-npm run bench:quality         # 実在の論文の切り抜きと viewer の表示をケースごとに採点し、outputs/ に報告を書く（uv と login 済みの claude が要る。--no-vlm でルールの点だけ）
+npm run bench:quality         # 実在の論文の切り抜きと viewer の表示をケースごとに採点し、outputs/ に報告を書く（uv と login 済みの agy が要る。--judge claude なら claude を使う。--no-vlm でルールの点だけ）
 npm run fixtures             # fixtures/tex/ から fixtures/pdf/ を作り直す（pdflatex）
 npm run icons                # extension/public/icons/icon.svg から拡張のアイコンの PNG（16、32、48、128 px）を作り直す（@resvg/resvg-js）
 npm run build                # dist/ に拡張を作る（wasm-pack build、vite build）
@@ -99,7 +99,7 @@ PATH で Homebrew の `rustc` が rustup の代理（`~/.cargo/bin`）より先�
    画面を変えたら `npm run e2e` も通し、[ui.md](docs/dev/ui.md) のチェックリストを確かめる。
    変換時間に関わる変更なら `npm run bench` を流し、結果を機種と日付とともに PR の本文に書く（[testing.md](docs/dev/testing.md)）。
    コアか viewer の表示を変えたら `npm run bench:quality` を手元で流し、点の変化を PR の本文に書く。
-   CI はルールの点だけで流し、報告の HTML を artifact に残す（[testing.md](docs/dev/testing.md)「見た目のベンチマーク」）。
+   CI は GitHub のランナーでルールの点だけを、PR の作者の Mac のセルフホストのランナーで agy の VLM の点までを流し、報告の HTML を artifact に残す（[testing.md](docs/dev/testing.md)「見た目のベンチマーク」）。
 6. 機能を足す、変える、消したら [docs/features.md](docs/features.md) を直す。
    利用者に見えるものが変われば、利用者向けの文書と README も直す。
 7. 配布物に入るものを変えたら、ビルドして手元に入れ直す。

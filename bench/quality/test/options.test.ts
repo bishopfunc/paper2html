@@ -5,13 +5,12 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { caseDir, parseBenchmark } from '../shared/case-types.ts';
 import {
-  DEFAULT_CONCURRENCY,
-  DEFAULT_MODEL,
   ENV_BENCHMARK,
   ENV_CASES,
   ENV_OUT,
   ENV_PDF,
   benchmarksDir,
+  JUDGE_DEFAULTS,
   checkCases,
   parseArgs,
   readCaptureEnv,
@@ -23,13 +22,14 @@ const root = '/repo';
 const attention = parseBenchmark(JSON.parse(readFileSync(join(benchmarksDir, 'attention.json'), 'utf8')));
 
 describe('parseArgs', () => {
-  it('引数がなければ、attention を VLM ありの既定のモデル、並列数で流し、リポジトリの outputs に書く', () => {
+  it('引数がなければ、attention を agy の既定のモデル、並列数で採点し、リポジトリの outputs に書く', () => {
     expect(parseArgs([], cwd, root)).toEqual({
       benchmark: 'attention',
       benchmarkPath: join(benchmarksDir, 'attention.json'),
       vlm: true,
-      model: DEFAULT_MODEL,
-      concurrency: DEFAULT_CONCURRENCY,
+      judge: 'agy',
+      model: JUDGE_DEFAULTS.agy.model,
+      concurrency: JUDGE_DEFAULTS.agy.concurrency,
       cases: null,
       out: '/repo/outputs',
     });
@@ -46,11 +46,23 @@ describe('parseArgs', () => {
       benchmark: 'my-paper',
       benchmarkPath: join(benchmarksDir, 'my-paper.json'),
       vlm: false,
+      judge: 'agy',
       model: 'claude-opus-4.5',
       concurrency: 16,
       cases: ['a', 'b-1'],
       out: '/work/here/res',
     });
+  });
+
+  it('--judge claude なら claude の既定のモデルと並列数にし、明示した値はそのまま使う', () => {
+    const c = parseArgs(['--judge', 'claude'], cwd, root);
+    expect([c.judge, c.model, c.concurrency]).toEqual(['claude', JUDGE_DEFAULTS.claude.model, JUDGE_DEFAULTS.claude.concurrency]);
+    const d = parseArgs(['--judge', 'claude', '--model', 'opus', '--concurrency', '4'], cwd, root);
+    expect([d.model, d.concurrency]).toEqual(['opus', 4]);
+  });
+
+  it('--judge は agy と claude だけを受け付ける', () => {
+    for (const v of ['gemini', 'AGY', '', '../agy']) expect(() => parseArgs(['--judge', v], cwd, root), v).toThrow('--judge');
   });
 
   it('--benchmark の名前は英小文字、数字、- だけを受け付け、パスにならない', () => {
@@ -59,10 +71,11 @@ describe('parseArgs', () => {
     }
   });
 
-  it('--concurrency は 1〜16 の整数だけを受け付ける', () => {
+  it('--concurrency は 1〜64 の整数だけを受け付ける', () => {
     expect(parseArgs(['--concurrency', '1'], cwd, root).concurrency).toBe(1);
-    for (const v of ['0', '17', '2.5', '-1', 'x']) {
-      expect(() => parseArgs(['--concurrency', v], cwd, root), v).toThrow(/1〜16 の整数/);
+    expect(parseArgs(['--concurrency', '64'], cwd, root).concurrency).toBe(64);
+    for (const v of ['0', '65', '2.5', '-1', 'x']) {
+      expect(() => parseArgs(['--concurrency', v], cwd, root), v).toThrow(/1〜64 の整数/);
     }
   });
 

@@ -25,7 +25,7 @@ bench/
     shared/            段の間で共有する型と引数の検査
     capture/           1. 表示の撮影（Playwright）
     rule/              2. PDF の切り抜きとルールの採点（Python、OpenCV）
-    vlm/               3. VLM の採点（claude -p）
+    vlm/               3. VLM の採点（agy -p か claude -p）
     report/            4. CSV と HTML の報告
     test/              TypeScript の単体テスト
 ```

@@ -8,12 +8,24 @@ import { printable } from '../../speed/options.ts';
 export { printable };
 
 export const DEFAULT_BENCHMARK = 'attention';
-export const DEFAULT_MODEL = 'sonnet';
-export const DEFAULT_CONCURRENCY = 16;
-export const MAX_CONCURRENCY = 16;
+/** VLM の採点に使う CLI。agy は Antigravity CLI（利用者のサブスクで login したもの）、claude は Claude Code。 */
+export const JUDGES = ['agy', 'claude'] as const;
+export type Judge = (typeof JUDGES)[number];
+export const DEFAULT_JUDGE: Judge = 'agy';
+/**
+ * 採点の CLI ごとの既定のモデルと同時に呼ぶ数（2026-12-06 に手元の Mac で実測、ADR-0016）。
+ * - agy：1 回 18〜24 秒かかるが、53 ケースを同時に呼んでも 26 秒で全部返ったので、全ケースを同時に呼ぶ。
+ *   1 回の呼び出しは約 420 MB を使うので、メモリーの少ない機械では --concurrency で減らす。
+ * - claude：1 回 4〜6 秒。同時 16 で 53 ケースが 30 秒。
+ */
+export const JUDGE_DEFAULTS: Readonly<Record<Judge, { model: string; concurrency: number }>> = {
+  agy: { model: 'gemini-4-hydrogen-low', concurrency: 64 },
+  claude: { model: 'sonnet', concurrency: 16 },
+};
+export const MAX_CONCURRENCY = 64;
 export const DEFAULT_OUT = 'outputs';
 
-/** モデルの別名の形（claude -p の --model に渡す）。 */
+/** モデルの名前の形（agy と claude の --model に渡す）。 */
 const MODEL_PATTERN = /^[a-z0-9.-]+$/;
 
 export const ENV_BENCHMARK = 'BENCH_QUALITY_BENCHMARK';
@@ -28,6 +40,8 @@ export interface QualityOptions {
   benchmarkPath: string;
   /** VLM で採点するか（--no-vlm で false）。 */
   vlm: boolean;
+  /** VLM の採点に使う CLI。 */
+  judge: Judge;
   model: string;
   concurrency: number;
   /** 流すケースの ID。null なら全部。 */
@@ -43,6 +57,14 @@ function value(args: readonly string[], i: number, name: string): string {
   const v = args[i + 1];
   if (v === undefined || v.startsWith('--')) throw new Error(`${name} の後ろに値を渡してください`);
   return v;
+}
+
+/** --judge の値。agy か claude だけを受け付ける。 */
+export function parseJudge(text: string): Judge {
+  if (!(JUDGES as readonly string[]).includes(text)) {
+    throw new Error(`--judge には ${JUDGES.join(' か ')} を渡してください: ${printable(text)}`);
+  }
+  return text as Judge;
 }
 
 /** カンマ区切りのケースの ID。空の要素と重なりを拒む。 */
@@ -64,8 +86,9 @@ export function parseCaseList(text: string): string[] {
 export function parseArgs(args: readonly string[], cwd: string, repoRoot: string): QualityOptions {
   let benchmark = DEFAULT_BENCHMARK;
   let vlm = true;
-  let model = DEFAULT_MODEL;
-  let concurrency = DEFAULT_CONCURRENCY;
+  let judge: Judge = DEFAULT_JUDGE;
+  let model: string | null = null;
+  let concurrency: number | null = null;
   let cases: string[] | null = null;
   let out = join(repoRoot, DEFAULT_OUT);
   for (let i = 0; i < args.length; i += 1) {
@@ -76,6 +99,9 @@ export function parseArgs(args: readonly string[], cwd: string, repoRoot: string
       i += 1;
     } else if (arg === '--no-vlm') {
       vlm = false;
+    } else if (arg === '--judge') {
+      judge = parseJudge(value(args, i, arg));
+      i += 1;
     } else if (arg === '--model') {
       model = value(args, i, arg);
       if (!MODEL_PATTERN.test(model)) throw new Error(`--model の形が違います: ${printable(model)}`);
@@ -98,7 +124,16 @@ export function parseArgs(args: readonly string[], cwd: string, repoRoot: string
       throw new Error(`知らない引数です: ${printable(arg)}`);
     }
   }
-  return { benchmark, benchmarkPath: join(benchmarksDir, `${benchmark}.json`), vlm, model, concurrency, cases, out };
+  return {
+    benchmark,
+    benchmarkPath: join(benchmarksDir, `${benchmark}.json`),
+    vlm,
+    judge,
+    model: model ?? JUDGE_DEFAULTS[judge].model,
+    concurrency: concurrency ?? JUDGE_DEFAULTS[judge].concurrency,
+    cases,
+    out,
+  };
 }
 
 /** 指定したケースの ID がすべてベンチマークにあることを確かめる。 */

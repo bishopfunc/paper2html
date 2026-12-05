@@ -7,9 +7,10 @@
 
 ```sh
 npm run bench:quality                                   # attention の全ケースを、ルールの点と VLM の点で採点する
-npm run bench:quality -- --no-vlm                       # ルールの点だけ（CI と同じ。claude を呼ばない）
+npm run bench:quality -- --no-vlm                       # ルールの点だけ（CI の quality-bench と同じ。VLM の CLI を呼ばない）
 npm run bench:quality -- --cases math-display-pe,table-2 # ケースを絞る（カンマ区切りの ID）
-npm run bench:quality -- --model opus --concurrency 4   # VLM のモデルと、同時に呼ぶ数を変える
+npm run bench:quality -- --judge claude                 # VLM に agy ではなく claude -p を使う
+npm run bench:quality -- --judge claude --model opus --concurrency 4  # claude -p のモデルと、同時に呼ぶ数を変える
 ```
 
 `npm run bench:quality` は、`npm run build` で `dist/` に拡張を作ってから `node bench/quality/run.ts` を起こす。
@@ -19,8 +20,9 @@ npm run bench:quality -- --model opus --concurrency 4   # VLM のモデルと、
 |---|---|---|
 | `--benchmark <名前>` | `attention` | 使うベンチマーク（`benchmarks/<名前>.json`） |
 | `--no-vlm` | （VLM で採点する） | VLM で採点せず、ルールの点だけを総合の点にする |
-| `--model <別名>` | `sonnet` | `claude -p` の `--model` に渡すモデル（英小文字、数字、`.`、`-` だけ） |
-| `--concurrency <数>` | `16` | VLM を同時に呼ぶ数（1〜16） |
+| `--judge <CLI>` | `agy` | VLM の採点に使う CLI。`agy`（Antigravity CLI の `agy -p`）か `claude`（Claude Code の `claude -p`） |
+| `--model <名前>` | agy なら `gemini-4-hydrogen-low`、claude なら `sonnet` | CLI の `--model` に渡すモデル（英小文字、数字、`.`、`-` だけ） |
+| `--concurrency <数>` | agy なら `64`、claude なら `16` | VLM を同時に呼ぶ数（1〜64）。agy の既定は全ケース（53）を同時に呼ぶ |
 | `--cases <ID,...>` | （全部） | 流すケースの ID。ベンチマークにない ID を渡すと止まる |
 | `--out <ディレクトリ>` | リポジトリの `outputs/` | 報告のディレクトリを作る親のディレクトリ。相対パスは今のディレクトリから解決する |
 
@@ -28,12 +30,17 @@ npm run bench:quality -- --model opus --concurrency 4   # VLM のモデルと、
 
 - [uv](https://docs.astral.sh/uv/) を入れておく。
   採点のスクリプト（`score.py`）は PEP 723 のインラインの宣言で Python（3.13）と依存（PyMuPDF、OpenCV など）の版を固定しており、`uv run` が初回に取得して入れる。
-  uv 0.6.2（macOS）で動くことを確かめた（2026-12-06）。CI は uv 0.13.13 を使う。
-- VLM で採点するときは、Claude Code の CLI（`claude`）を入れて login しておく。
+  uv 0.6.2（macOS）で動くことを確かめた（2026-12-06）。
+  CI は uv 0.13.13 を使う。
+- VLM で採点するときは、`--judge` で選ぶ CLI を入れて login しておく。
+  既定の agy なら Antigravity CLI（`agy`）、`--judge claude` なら Claude Code の CLI（`claude`）である。
   API キーは使わない。
-  `claude` は `~/.local/bin/claude`、なければ PATH から探す。
-  別の場所のものを使うときは、環境変数 `CLAUDE_BIN` に絶対パスで渡す。
+  CLI は `~/.local/bin/<agy か claude>`、なければ PATH から探す。
+  別の場所のものを使うときは、環境変数 `AGY_BIN` か `CLAUDE_BIN` に絶対パスで渡す。
   `--no-vlm` なら要らない。
+- agy の 1 回の呼び出しは約 420 MB のメモリーを使う（2026-12-06 に手元の Mac で実測）。
+  既定の同時 64 では 53 ケースを一度に呼ぶので約 22 GB になる。
+  メモリーの少ない機械では `--concurrency` を下げる。
 - Playwright の Chromium を入れておく（`npm run setup`）。
 - 初回は、ベンチマークの JSON の URL から論文の PDF を `.cache/bench-quality/<fileName>` に取得する。
   2 回目からは取得せず、どちらの場合も sha256 が JSON の値と合わなければ止まる。
@@ -57,14 +64,20 @@ PDF の切り抜き（`score.py prepare`）と viewer の撮影（`capture.spec.
 - 「表示に見つからない」のケースは、変換が壊れたか、ロケーターが変換の結果と合わなくなったかのどちらかで、点は 0 になる。
 - VLM の点は同じ入力でも実行のたびに変わりうるので、変更の前後で比べるときは、まずルールの点の差を見る（[docs/dev/testing.md](../../docs/dev/testing.md)「見た目のベンチマーク」）。
 
-CI（`.github/workflows/quality-bench.yml`）は `--no-vlm` で流し、`outputs/` を artifact の `quality-bench-report` に残す（流す条件と、CI と手元の点を比べない理由は [docs/dev/testing.md](../../docs/dev/testing.md)「見た目のベンチマーク」）。
+CI（`.github/workflows/quality-bench.yml`）は 2 つのジョブで流す（流す条件と、CI と手元の点を比べない理由は [docs/dev/testing.md](../../docs/dev/testing.md)「見た目のベンチマーク」）。
+
+- `quality-bench`：GitHub のランナーで `--no-vlm` で流し、`outputs/` を artifact の `quality-bench-report` に残す。
+- `quality-bench-vlm`：PR の作者（手動の実行では実行した人）の Mac のセルフホストのランナー（下の「セルフホストのランナーを用意する」）で agy の VLM まで流し、artifact の `quality-bench-report-vlm` に残す。
+  手動の実行と、このリポジトリのブランチからの PR だけで動き、作者の Mac が起きていてランナーが動いている間しか進まない。
+  作者がランナーを登録していなければ、ジョブは待ち続け、GitHub が 24 時間で取り消す。
+
 PR の Checks の画面からその artifact を落とし、展開して `report.html` を開く。
 
 ### 出力のディレクトリ
 
 ```
 outputs/<YYYYMMDD_HHMMSS>_<benchmark>/
-  run.json                         run.ts：ベンチマーク、git の SHA と未コミットの変更の有無、PDF の sha256、VLM のモデル、rubric の版、段ごとの時間、Node と Chromium の版
+  run.json                         run.ts：ベンチマーク、git の SHA と未コミットの変更の有無、PDF の sha256、VLM の CLI とモデル（`agy：gemini-4-hydrogen-low` の形）、rubric の版、段ごとの時間、Node と Chromium の版
   results.csv                      report.ts：ケースごとの点と指標
   report.html                      report.ts：PDF と表示を並べた報告
   summary.md                       report.ts：全体の点とカテゴリごとの点の表（CI のジョブの要約に出す）
@@ -93,7 +106,7 @@ JSON の座標は、どれもその PNG の左上からの px で、各 JSON の
 | [quality/shared/](../quality/shared/) | 段の間で共有するもの。`case-types.ts`（`benchmarks/*.json` とケースごとの JSON の型と検査）と `options.ts`（引数と、入口から撮影へ渡す環境変数の検査） |
 | [quality/capture/](../quality/capture/) | 1. 表示の撮影。`capture.spec.ts` が Playwright で拡張を読み込んだ Chromium の viewer を開き、ケースごとに `render.png` と `render.json` を書く。設定は `playwright.config.ts` |
 | [quality/rule/](../quality/rule/) | 2. PDF の切り抜きとルールの採点（Python）。`score.py` の `prepare` が切り抜き、`score` が指標、印、`pair.png` を作る。PEP 723 で依存を固定し、`uv run` で動かす。単体テストは `test_score.py` |
-| [quality/vlm/](../quality/vlm/) | 3. VLM の採点。`judge.ts` が `claude -p` で VLM の点を求め、`vlm.json` を書く |
+| [quality/vlm/](../quality/vlm/) | 3. VLM の採点。`judge.ts` が `agy -p`（既定）か `claude -p` で VLM の点を求め、`vlm.json` を書く |
 | [quality/report/](../quality/report/) | 4. 報告。`report.ts` が `results.csv`、`report.html`、`summary.md` を書く |
 | [quality/test/](../quality/test/) | TypeScript の単体テスト（`npm run check` の Vitest が流す）。`options.test.ts`（引数と環境変数）、`report.test.ts`（総合の点、評価、CSV、`summary.md`、VLM の出力の読み取り）、`benchmark-doc.test.ts`（BENCHMARK.md のケースの表と attention.json の突き合わせ、ケースの検査） |
 | [RUBRIC.md](RUBRIC.md) | 採点の式と基準の正本と、その版 |
@@ -133,3 +146,38 @@ uv run bench/quality/rule/test_score.py
 
 採点の式か基準を変えるときは、RUBRIC.md を先に直して版を 1 つ上げる。
 版は `run.json` に残るので、版の違う 2 回の点は比べない。
+
+## セルフホストのランナーを用意する
+
+CI の `quality-bench-vlm` のジョブは、ラベル `self-hosted`、`macOS`、`agy` と、PR の作者（手動の実行では実行した人）の GitHub の login 名のラベルを持つランナーにだけ載る。
+agy の login を GitHub のランナーに持ち出せないので、各開発者が、agy に login した自分の Mac にランナーを置く（ADR-0016）。
+登録には、GitHub の画面に出る一時的なトークンを使う。
+トークンは、文書、コミット、ログに書かない。
+
+1. Mac に次を入れておく。
+   - Node 22.18 以上
+   - rustup（`rust-toolchain.toml` の版を入れる）
+   - uv
+   - agy（login しておく）
+   - Playwright の Chromium（`npm run setup`）
+2. リポジトリの Settings → Actions → Runners → New self-hosted runner を開き、macOS を選ぶ。
+3. 画面に出る手順でランナーを取得して展開し、ラベルに `agy` と自分の GitHub の login 名を付けて登録する。
+   `self-hosted` と `macOS` のラベルは自動で付く。
+
+   ```sh
+   ./config.sh --url https://github.com/bishopfunc/paper2html --token <画面に出るトークン> --labels agy,<自分の GitHub の login 名>
+   ```
+
+4. ランナーを起こす。
+   手で起こすなら `./run.sh` を流す。
+   login の間ずっと動かすなら、`./svc.sh install` と `./svc.sh start` で LaunchAgent として入れる。
+   LaunchAgent は利用者の login のセッションで動くので、キーチェーンにある agy の login を使える。
+5. リポジトリの Settings → Actions → General で「Require approval for all external contributors」を選ぶ。
+   ワークフローの条件でフォークからの PR を除いているが、外部の人の PR がワークフローを動かす前に、承認を挟むためである。
+
+ジョブは Mac の利用者の権限で動く。
+ランナーのサービスは login のシェルの設定を読まないので、ワークフローが `/opt/homebrew/bin`、`~/.local/bin`、`~/.cargo/bin` を PATH に足す。
+ツールをほかの場所に入れたときは、ワークフローのその手順を直す。
+actions/checkout は `.gitignore` で除いたファイルも消すので、実行のたびに論文の PDF を取得し直す。
+
+2026-12-06 の時点で、ランナーはまだ登録しておらず、登録したランナーでジョブを流すことは確かめていない。

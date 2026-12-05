@@ -21,19 +21,29 @@ issue #41 で、変換の前後を比べた点数と、違う部分に印を付�
   PDF は初回に `.cache/bench-quality/` に取得し、sha256 が合わなければ止める。
   PDF も報告もコミットしない（`.cache/` と `outputs/` は `.gitignore` に入れる）。
   sha256 で固定するのは、arXiv の同じ URL の中身が差し替わったときに、点数の変化が変換の変化か PDF の変化かを区別できなくなるためである。
-- **ケースごとの比較**：論文の中から、文字、数式、表、図のケースを選び（図、表、数式はすべて、文章は主要な内容だけ。一覧は bench/quality/BENCHMARK.md）、ケースごとに PDF の切り抜く範囲（ページと pt の矩形）と、viewer の表示で同じ要素を指す DOM のロケーター（CSS セレクターと含む文字）を、benchmark の JSON に手で書く。
+- **ケースごとの比較**：論文の中から、文字、数式、表、図のケースを選び（図、表、数式はすべて、文章は主要な内容だけ。一覧は [bench/docs/BENCHMARK.md](../../bench/docs/BENCHMARK.md)）、ケースごとに PDF の切り抜く範囲（ページと pt の矩形）と、viewer の表示で同じ要素を指す DOM のロケーター（CSS セレクターと含む文字）を、benchmark の JSON に手で書く。
   PDF の側は PyMuPDF で 144 dpi に描いて切り抜き、表示の側は Playwright で viewer の要素のスクリーンショットを撮る。
   viewer は 1 pt を 2 CSS px で表示する（ADR-0014）ので、`deviceScaleFactor` 1 で撮れば、PDF の切り抜きと同じ縮尺になる。
   範囲とロケーターを手で書くので、コアに、ブロックと PDF の座標の対応を出す仕組みを足さずに済む。
 - **ルールの点**：文字列の一致、語の F1、字の大きさの比、インクの縦横比、SSIM、画素の差の面積から、mode ごとの重みで 0〜100 点を求める。
-  式と重みの正本は [bench/quality/RUBRIC.md](../../bench/quality/RUBRIC.md) に置く。
-  この採点は Python のスクリプト（`bench/quality/score.py`）で書き、PyMuPDF と OpenCV に頼る。
+  式と重みの正本は [bench/docs/RUBRIC.md](../../bench/docs/RUBRIC.md) に置く。
+  この採点は Python のスクリプト（`bench/quality/rule/score.py`）で書き、PyMuPDF と OpenCV に頼る。
   依存は PEP 723 のインラインの宣言で版を固定し、`uv run` で動かす。
   リポジトリのほかのスクリプトは TypeScript だが、PDF の切り抜きと画像の比較の道具が揃っているのは Python なので、ここだけ Python にする。
-- **VLM の点**：ローカルの `claude -p` に、左に PDF、右に表示を並べた 1 枚の画像を渡し、RUBRIC.md の 4 つの観点を 1〜5 で採点させる。
+- **VLM の点**：手元の CLI に、左に PDF、右に表示を並べた 1 枚の画像（`pair.png`）を渡し、RUBRIC.md の 4 つの観点を 1〜5 で採点させる。
   ケースごとに 1 回ずつ呼び、並列に流す。
-  API キーは使わず、開発者が login 済みの Claude Code を使う。
-- **CI**：コア、拡張のコード、ベンチマーク自身と、表示を変えうる依存を変える PR では（条件は `.github/workflows/quality-bench.yml` の `paths`）、`--no-vlm` でルールの点だけを求め、報告（`report.html`、ケースの画像、`results.csv`）を GitHub Actions の artifact として残す。
+  既定の CLI は `agy -p`（Antigravity CLI）で、`--judge claude` で `claude -p`（Claude Code）に切り替えられる。
+  どちらも API キーは使わず、開発者が login 済みの CLI を使う。
+  agy を既定にするのは、利用者が評価を手持ちの agy のサブスクで流したいと求めたためである（2026-12-06）。
+  2026-12-06 に agy 1.5.25 で、53 ケースを同時に呼んでも 26 秒で全部が返ったので、agy の既定は全ケースを同時に呼ぶ（呼び方と既定の値は [bench/docs/BENCHMARK.md](../../bench/docs/BENCHMARK.md)「VLM の採点」）。
+- **CI**：コア、拡張のコード、ベンチマーク自身と、表示を変えうる依存を変える PR では（条件は `.github/workflows/quality-bench.yml` の `paths`）、2 つのジョブを流す。
+  - `quality-bench`：GitHub のランナー（ubuntu-latest）で、`--no-vlm` でルールの点だけを求め、報告（`report.html`、ケースの画像、`results.csv`）を artifact の `quality-bench-report` に残す。
+  - `quality-bench-vlm`：PR の作者の Mac に置いたセルフホストのランナーで、agy の VLM の点まで求め、報告を artifact の `quality-bench-report-vlm` に残す。
+    ジョブは、ラベル `self-hosted`、`macOS`、`agy` と、PR の作者（手動の実行では実行した人）の GitHub の login 名のラベルを持つランナーにだけ載る。
+    作者のコードを作者の Mac で、作者の agy のサブスクで動かし、ほかの人の機械で PR のコードを動かさないためである。
+  VLM のジョブをセルフホストのランナーに置くのは、agy の login を GitHub のランナーに持ち出せないためである。
+  agy には login の情報やトークンを書き出すコマンドがなく、認証情報は `~/.gemini` の下のファイルにもなかった（2026-12-06 に確かめた。macOS のキーチェーンにあると推測している）。
+  このリポジトリは公開で、GitHub は公開のリポジトリでセルフホストのランナーを使うことを勧めていないので、VLM のジョブは手動の実行（`workflow_dispatch`）と、このリポジトリのブランチからの PR に限り、フォークからの PR では動かさない。
   点数のしきい値で CI を失敗させることはしない。
 - **時間の目標**：1 回の実行（ビルドの後の、PDF の取得から報告まで）を 1 分以内にする。
   PDF の切り抜きと viewer のスクリーンショットを並列に流し、VLM の呼び出しも並列にする。
@@ -44,15 +54,23 @@ issue #41 で、変換の前後を比べた点数と、違う部分に印を付�
 - VLM の点は、同じ入力でも実行のたびに変わりうる。
   ルールの点を VLM の点と並べて出し、`run.json` に VLM のモデルと rubric の版を残すことで、点の変化が変換によるものかを見分ける手がかりにする。
   総合の点は、VLM の点が変わる分だけ揺れることを受け入れる。
-- CI は VLM を使わないので、CI の報告の点はルールの点だけで、手元で `npm run bench:quality` を流した総合の点とは一致しない。
+- `quality-bench` のジョブは VLM を使わないので、その報告の点はルールの点だけで、VLM ありで流した総合の点とは一致しない。
   ルールの点も、機械が違えば比べられない。
   viewer はフォントを同梱せず、機械に入っているフォントで組むので、CI（ubuntu-latest）と手元の macOS では本文のフォントが違い、折り返し、語の矩形、縦横比、画素の差が変わるためである。
   変更の前後は同じ機械で比べる。
+- `quality-bench-vlm` のジョブは、PR の作者の Mac が起きていてランナーが動いている間しか進まない。
+  作者がランナーを登録していなければ、ジョブは載る先がなく待ち続け、GitHub が 24 時間で取り消すので、必須のチェックにはしない。
+  ランナーのサービスは login のシェルの設定を読まないので、ワークフローで `/opt/homebrew/bin`、`~/.local/bin`、`~/.cargo/bin` を PATH に足す。
+  同じ ref の古い実行は新しい実行で止める。
+  1 回の agy の呼び出しは約 420 MB のメモリーを使い（2026-12-06 の実測）、全ケースを同時に呼ぶと約 22 GB になるので、メモリーの少ない機械では `--concurrency` を下げる。
+- Google のサブスクの規約が、agy をこのように自動で使うことを認めているかは確かめていない。
+  実際に登録したランナーで `quality-bench-vlm` のジョブを流すことも、まだ確かめていない（2026-12-06 の時点でランナーは未登録）。
 - 開発に uv と Python が要るようになる。
   `npm run check` はこのベンチマークを流さないので、uv がなくても `npm run check` は通る。
 - CI は arXiv から PDF を取得する。
   取得した PDF は benchmarks/*.json の内容を鍵に actions/cache に残すので、取得し直すのは、JSON を変えたとき、キャッシュを使えない PR の初回、キャッシュが消えたとき、キャッシュを保存する前にジョブが失敗したときに限る。
   どの場合も、run.ts が実行のたびに sha256 を確かめる。
+  `quality-bench-vlm` のジョブでは、actions/checkout が `.gitignore` で除いたファイルも消すので、Mac でも実行のたびに PDF を取得し直す。
   これまで設計書 14 章「E2E」で、第三者の論文の PDF は CI で取得しないと決めていたが、このベンチマークは arXiv の公開の URL から取得するので例外にする。
   artifact にはその論文の切り抜きが入るので、保存の期間を 14 日にする。
 - ケースの範囲とロケーターは手で書くので、変換の結果で見出しや図の ID が変わると、そのケースは「表示に見つからない」になり 0 点になる。
@@ -79,8 +97,14 @@ issue #41 で、変換の前後を比べた点数と、違う部分に印を付�
   PyMuPDF（MuPDF）は pdf.js と別の実装なので、PDF の基準として使う。
 - **Python の Playwright で、撮影まで全部を Python にする**：言語が 1 つで済む。
   ただし、拡張を読み込んだ Chromium の起動と viewer の開き方は、E2E と bench が TypeScript の Playwright で書いている（`e2e/fixtures.ts`）ので、撮影はそれに揃えて TypeScript にし、採点だけを Python にした。
-- **VLM を API キーで呼び、CI でも VLM の点を出す**：CI の点が手元の点と揃う。
+- **`claude -p` を既定の VLM にする**：1 回の呼び出しが 4〜6 秒で、agy の 18〜24 秒より速い（2026-12-06 の実測）。
+  ただし、利用者は評価を agy のサブスクで流すことを求めたので、既定を agy にし、`claude -p` は `--judge claude` で選べるように残した。
+- **VLM を API キーで呼び、GitHub のランナーで VLM の点を出す**：開発者の Mac を使わずに済む。
   ただし、リポジトリの秘密の値に API キーを置くことになり、外部からの PR でも秘密の値が使われうる形にするか、外部からの PR では動かさない形にするかを決める必要がある。
-  費用もかかるので、今は CI ではルールの点だけにした。
+  費用もかかり、利用者の求めた agy のサブスクも使えないので採らなかった。
+- **VPS にセルフホストのランナーを置く**：Mac が起きていなくてもジョブが進む。
+  試したところ、ランナーそのものは動いた。
+  ただし、画面のない機械で agy に login できるかは確かめられず、1 回の呼び出しが約 420 MB のメモリーを使うので、全ケースを同時に呼ぶには大きな VPS が要る。
+  そのため、PR の作者の Mac に置くことにした。
 - **VLM を使わず、ルールの点だけにする**：結果が決定的になる。
   ただし、ルールの点は、分数の線の欠け、上付きの位置、図の細部の崩れのような、人が見ればすぐ分かる違いを捉えにくいので、VLM の点を並べる。

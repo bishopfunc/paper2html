@@ -1,19 +1,19 @@
-// 見た目のベンチマークの VLM の採点。ケースごとの pair.png を claude -p に渡し、RUBRIC.md「VLM の採点」の 4 つの観点で採点させて vlm.json に書く（ADR-0016、RUBRIC.md）。
-// 使い方：node bench/quality/vlm/judge.ts --out <出力先> [--model sonnet] [--concurrency 16] [--cases id1,id2]
+// 見た目のベンチマークの VLM の採点。ケースごとの pair.png を agy -p（既定）か claude -p に渡し、RUBRIC.md「VLM の採点」の 4 つの観点で採点させて vlm.json に書く（ADR-0016、RUBRIC.md）。
+// 使い方：node bench/quality/vlm/judge.ts --out <出力先> [--judge agy|claude] [--model <名前>] [--concurrency <数>] [--cases id1,id2]
 
 import { spawn } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { isAbsolute, join, resolve } from 'node:path';
+import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { which } from '../../../scripts/tools.ts';
 import { ID_PATTERN, caseDir, type Metrics, type Vlm } from '../shared/case-types.ts';
-import { DEFAULT_CONCURRENCY, DEFAULT_MODEL, MAX_CONCURRENCY, parseCaseList, printable } from '../shared/options.ts';
+import { JUDGE_DEFAULTS, MAX_CONCURRENCY, parseCaseList, parseJudge, printable, type Judge } from '../shared/options.ts';
 
 /**
- * 1 回の呼び出しの上限。
- * 2026-12-06 に Claude Code 2.1.332 で実測すると、1 回は数秒（53 ケースを並列 16 で約 30 秒）で返るので、詰まったときだけ切る（ADR-0016）。
+ * 1 回の呼び出しの上限。詰まったときだけ切る（ADR-0016）。
+ * 2026-12-06 の実測：claude -p（Claude Code 2.1.332）は 1 回 4〜6 秒、agy -p（1.5.25）は 1 回 18〜24 秒で、53 ケースを同時に呼んでも 26 秒。
  */
-const CALL_TIMEOUT_MS = 45_000;
+const CALL_TIMEOUT_MS: Readonly<Record<Judge, number>> = { claude: 45_000, agy: 90_000 };
 /** 失敗したときに呼び直す回数。 */
 const RETRIES = 1;
 /** VLM の講評の長さの上限（報告に出すので、長すぎる応答は切る）。 */
@@ -31,6 +31,7 @@ export const CRITERIA = ['content', 'structure', 'typography', 'fidelity'] as co
 
 export interface JudgeOptions {
   out: string;
+  judge: Judge;
   model: string;
   concurrency: number;
   cases: string[] | null;
@@ -44,13 +45,17 @@ function value(args: readonly string[], i: number, name: string): string {
 
 export function parseJudgeArgs(args: readonly string[], cwd: string): JudgeOptions {
   let out: string | null = null;
-  let model = DEFAULT_MODEL;
-  let concurrency = DEFAULT_CONCURRENCY;
+  let judge: Judge = 'agy';
+  let model: string | null = null;
+  let concurrency: number | null = null;
   let cases: string[] | null = null;
   for (let i = 0; i < args.length; i += 1) {
     const arg = args[i] ?? '';
     if (arg === '--out') {
       out = resolve(cwd, value(args, i, arg));
+      i += 1;
+    } else if (arg === '--judge') {
+      judge = parseJudge(value(args, i, arg));
       i += 1;
     } else if (arg === '--model') {
       model = value(args, i, arg);
@@ -72,7 +77,13 @@ export function parseJudgeArgs(args: readonly string[], cwd: string): JudgeOptio
     }
   }
   if (out === null) throw new Error('--out に出力先を渡してください');
-  return { out, model, concurrency, cases };
+  return {
+    out,
+    judge,
+    model: model ?? JUDGE_DEFAULTS[judge].model,
+    concurrency: concurrency ?? JUDGE_DEFAULTS[judge].concurrency,
+    cases,
+  };
 }
 
 /**
@@ -104,7 +115,7 @@ export function buildSystemPrompt(rubricSection: string): string {
     rubricSection,
     '',
     'comment には、減点した理由を日本語で 1〜2 文で書いてください（満点なら一致している点を 1 文で）。',
-    '結果は StructuredOutput で返してください。',
+    '結果は、指定した JSON の形（content、structure、typography、fidelity、comment）で返してください。',
   ].join('\n');
 }
 
@@ -154,8 +165,42 @@ export function parseJudgement(value: unknown): { scores: Scores; comment: strin
 interface CallResult {
   scores: Scores;
   comment: string;
-  /** init の行が報告したモデルの名前（claude-sonnet-… など）。取れなければ別名のまま。 */
+  /** init の行が報告したモデルの名前（claude-sonnet-… など）。取れなければ渡した名前のまま。 */
   model: string;
+}
+
+/** 本文の中の最初の { から最後の } までを JSON として読む。読めなければ undefined。 */
+function jsonInText(text: string): unknown {
+  const first = text.indexOf('{');
+  const last = text.lastIndexOf('}');
+  if (first < 0 || last <= first) return undefined;
+  try {
+    return JSON.parse(text.slice(first, last + 1)) as unknown;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * agy -p --output-format json の出力（1 つの JSON）から結果を取り出す。
+ * 形は 2026-12-06 に agy 1.5.25 で確かめた：{ status: 'SUCCESS', response, structured_output, ... }。
+ */
+export function parseAgyOutput(stdout: string, model: string): CallResult {
+  let out: unknown;
+  try {
+    out = JSON.parse(stdout.trim());
+  } catch {
+    throw new Error('agy -p の出力が JSON ではない');
+  }
+  if (typeof out !== 'object' || out === null || Array.isArray(out)) throw new Error('agy -p の出力がオブジェクトではない');
+  const o = out as Record<string, unknown>;
+  if (o['status'] !== 'SUCCESS') {
+    const detail = typeof o['error'] === 'string' ? o['error'] : String(o['status']);
+    throw new Error(`agy -p が失敗した: ${detail.slice(0, 200)}`);
+  }
+  let structured: unknown = o['structured_output'];
+  if ((structured === undefined || structured === null) && typeof o['response'] === 'string') structured = jsonInText(o['response']);
+  return { ...parseJudgement(structured), model };
 }
 
 /** stream-json の出力の行から、結果を取り出す。 */
@@ -182,18 +227,7 @@ export function parseStreamOutput(stdout: string, alias: string): CallResult {
   }
   let structured: unknown = result['structured_output'];
   // structured_output がないときは、本文の JSON を読む。
-  if (structured === undefined && typeof result['result'] === 'string') {
-    const text = result['result'];
-    const first = text.indexOf('{');
-    const last = text.lastIndexOf('}');
-    if (first >= 0 && last > first) {
-      try {
-        structured = JSON.parse(text.slice(first, last + 1));
-      } catch {
-        structured = undefined;
-      }
-    }
-  }
+  if (structured === undefined && typeof result['result'] === 'string') structured = jsonInText(result['result']);
   return { ...parseJudgement(structured), model };
 }
 
@@ -206,26 +240,27 @@ function isRegularFile(path: string): boolean {
 }
 
 /**
- * claude の実行ファイルの絶対パス。CLAUDE_BIN、~/.local/bin/claude、PATH の絶対パスのディレクトリの順に探す。
- * 起動した claude には利用者の login した認証情報と PDF の切り抜きが渡るので、名前だけで PATH に探させず、
+ * 採点の CLI（agy か claude）の実行ファイルの絶対パス。AGY_BIN か CLAUDE_BIN、~/.local/bin/<名前>、PATH の絶対パスのディレクトリの順に探す。
+ * 起動した CLI には利用者の login した認証情報と PDF の切り抜きが渡るので、名前だけで PATH に探させず、
  * 絶対パスの普通のファイルに限る（docs/dev/security.md「プロセスとビルド」）。
  */
-export function claudeBin(): string {
-  const env = process.env['CLAUDE_BIN'];
+export function judgeBin(judge: Judge): string {
+  const envName = judge === 'agy' ? 'AGY_BIN' : 'CLAUDE_BIN';
+  const env = process.env[envName];
   if (env !== undefined && env !== '') {
     if (!isAbsolute(env) || !isRegularFile(env)) {
-      throw new Error(`CLAUDE_BIN は claude の実行ファイルの絶対パスにしてください: ${printable(env)}`);
+      throw new Error(`${envName} は ${judge} の実行ファイルの絶対パスにしてください: ${printable(env)}`);
     }
     return env;
   }
   const home = process.env['HOME'];
   if (home !== undefined && isAbsolute(home)) {
-    const local = join(home, '.local', 'bin', 'claude');
+    const local = join(home, '.local', 'bin', judge);
     if (isRegularFile(local)) return local;
   }
-  const found = which('claude');
+  const found = which(judge);
   if (found !== null) return found;
-  throw new Error('claude が見つかりません。CLAUDE_BIN に claude の絶対パスを渡すか、--no-vlm で流してください');
+  throw new Error(`${judge} が見つかりません。${envName} に ${judge} の絶対パスを渡すか、--no-vlm で流してください`);
 }
 
 /**
@@ -281,8 +316,8 @@ function callClaude(
     };
     const timer = setTimeout(() => {
       child.kill('SIGKILL');
-      finish(new Error(`${String(CALL_TIMEOUT_MS / 1000)} 秒で返らなかった`));
-    }, CALL_TIMEOUT_MS);
+      finish(new Error(`${String(CALL_TIMEOUT_MS.claude / 1000)} 秒で返らなかった`));
+    }, CALL_TIMEOUT_MS.claude);
     child.stdout.setEncoding('utf8');
     child.stderr.setEncoding('utf8');
     child.stdout.on('data', (chunk: string) => {
@@ -312,6 +347,72 @@ function callClaude(
   });
 }
 
+/**
+ * agy -p を 1 回呼ぶ（2026-12-06 に agy 1.5.25 で確かめた）。
+ * - agy の stream-json の入力は claude と形が違うので、画像は埋めず、pair.png のパスをプロンプトに書き、
+ *   --add-dir でそのケースのディレクトリだけを見せて、agy のファイルを読む道具で読ませる。
+ * - agy には --system-prompt がないので、採点の基準はプロンプトの先頭に置く。
+ * - --sandbox でコマンドの実行を制限し、cwd をリポジトリの外の空のディレクトリにして、リポジトリの AGENTS.md を読ませない。
+ */
+function callAgy(bin: string, pairPath: string, hint: string, systemPrompt: string, model: string, cwd: string): Promise<CallResult> {
+  const prompt = [
+    systemPrompt,
+    '',
+    hint,
+    `採点する画像：${pairPath}`,
+    'この画像ファイルを開いて、左の PDF と右の表示を見比べて採点してください。ファイルの書き換えとコマンドの実行はしないでください。',
+  ].join('\n');
+  const args = [
+    '--model', model,
+    '--print-timeout', `${String(CALL_TIMEOUT_MS.agy / 1000 - 5)}s`,
+    '--output-format', 'json',
+    '--json-schema', JSON.stringify(SCHEMA),
+    '--add-dir', dirname(pairPath),
+    '--sandbox',
+    '--disable-slash-commands',
+    `-p=${prompt}`,
+  ];
+  return new Promise((resolvePromise, reject) => {
+    const child = spawn(bin, args, { cwd, stdio: ['ignore', 'pipe', 'pipe'] });
+    let stdout = '';
+    let stderr = '';
+    let settled = false;
+    const finish = (err: Error | null, value?: CallResult): void => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (err !== null) reject(err);
+      else if (value !== undefined) resolvePromise(value);
+    };
+    const timer = setTimeout(() => {
+      child.kill('SIGKILL');
+      finish(new Error(`${String(CALL_TIMEOUT_MS.agy / 1000)} 秒で返らなかった`));
+    }, CALL_TIMEOUT_MS.agy);
+    child.stdout.setEncoding('utf8');
+    child.stderr.setEncoding('utf8');
+    child.stdout.on('data', (chunk: string) => {
+      stdout += chunk;
+      if (stdout.length > MAX_STDOUT) {
+        child.kill('SIGKILL');
+        finish(new Error('agy -p の出力が大きすぎる'));
+      }
+    });
+    child.stderr.on('data', (chunk: string) => {
+      if (stderr.length < 4000) stderr += chunk;
+    });
+    child.on('error', (err) => finish(new Error(`agy を起動できない: ${err.message}`)));
+    child.on('close', (code) => {
+      try {
+        finish(null, parseAgyOutput(stdout, model));
+      } catch (err) {
+        const reason = err instanceof Error ? err.message : String(err);
+        const tail = stderr.trim().split('\n').slice(-2).join(' ').slice(0, 200);
+        finish(new Error(`${reason}（終了コード ${String(code)}${tail === '' ? '' : `、${tail}`}）`));
+      }
+    });
+  });
+}
+
 function readMetrics(dir: string): Metrics | null {
   const path = join(dir, 'metrics.json');
   if (!existsSync(path)) return null;
@@ -323,6 +424,7 @@ function readMetrics(dir: string): Metrics | null {
 }
 
 async function judgeCase(
+  judge: Judge,
   bin: string,
   out: string,
   id: string,
@@ -349,7 +451,10 @@ async function judgeCase(
   let lastError = '';
   for (let attempt = 0; attempt <= RETRIES; attempt += 1) {
     try {
-      const r = await callClaude(bin, image, hint, systemPrompt, model, cwd);
+      const r =
+        judge === 'agy'
+          ? await callAgy(bin, pairPath, hint, systemPrompt, model, cwd)
+          : await callClaude(bin, image, hint, systemPrompt, model, cwd);
       return {
         id,
         status: 'ok',
@@ -398,7 +503,7 @@ export async function judge(options: JudgeOptions): Promise<Vlm[]> {
     }
   }
   // ケースごとに探すと、見つからないときに全ケースが同じ理由で失敗するので、始めに 1 度だけ決める。
-  const bin = claudeBin();
+  const bin = judgeBin(options.judge);
   const cwd = mkdtempSync(join(tmpdir(), 'bench-quality-judge-'));
   try {
     // 1 ケースの失敗はそのケースの vlm.json に閉じ込め、pool を途中で止めない。
@@ -406,7 +511,7 @@ export async function judge(options: JudgeOptions): Promise<Vlm[]> {
     return await pool(ids, options.concurrency, async (id) => {
       let vlm: Vlm;
       try {
-        vlm = await judgeCase(bin, options.out, id, systemPrompt, options.model, cwd);
+        vlm = await judgeCase(options.judge, bin, options.out, id, systemPrompt, options.model, cwd);
       } catch (err) {
         vlm = { id, status: 'error', error: err instanceof Error ? err.message : String(err) };
       }
@@ -416,7 +521,7 @@ export async function judge(options: JudgeOptions): Promise<Vlm[]> {
         process.stderr.write(`judge: ${id} の vlm.json を書けない: ${printable(err instanceof Error ? err.message : String(err))}\n`);
         vlm = { ...vlm, status: 'error', error: 'vlm.json を書けない' };
       }
-      // 講評と claude の stderr は外から来る文字列なので、文字の向きを変える制御文字を除いて端末に出す（docs/dev/security.md）。
+      // 講評と CLI の stderr は外から来る文字列なので、文字の向きを変える制御文字を除いて端末に出す（docs/dev/security.md）。
       const detail =
         vlm.status === 'ok'
           ? `${String(vlm.vlmScore)} 点（${String(vlm.durationMs)} ms）`
@@ -436,7 +541,7 @@ if (import.meta.main) {
     const results = await judge(options);
     const ok = results.filter((r) => r.status === 'ok').length;
     process.stdout.write(
-      `judge: ${String(ok)}/${String(results.length)} 件を採点した（${String(Date.now() - started)} ms、${options.model}、同時 ${String(options.concurrency)}）\n`,
+      `judge: ${String(ok)}/${String(results.length)} 件を採点した（${String(Date.now() - started)} ms、${options.judge}：${options.model}、同時 ${String(options.concurrency)}）\n`,
     );
   } catch (err) {
     process.stderr.write(`judge: ${printable(err instanceof Error ? err.message : String(err))}\n`);

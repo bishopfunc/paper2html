@@ -87,7 +87,7 @@ viewer は 1 pt を 2 CSS px で表示する（ADR-0014）。
 
 ## VLM の採点（VLM as a Judge）
 
-`claude -p` に、左に PDF、右に表示を並べた 1 枚の画像（`pair.png`）を渡し、次の 4 つの観点を 1〜5 の整数で採点させる。
+VLM の CLI（既定は `agy -p`、`--judge claude` で `claude -p`）に、左に PDF、右に表示を並べた 1 枚の画像（`pair.png`）を渡し、次の 4 つの観点を 1〜5 の整数で採点させる。
 VLM には、表示が HTML であるため、行の折り返し位置や段の幅が PDF と異なっていても減点しないよう伝える。
 
 | 観点 | 5 | 3 | 1 |

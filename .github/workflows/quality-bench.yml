@@ -1,4 +1,7 @@
-# 見た目のベンチマーク（npm run bench:quality）を、VLM を使わずにルールの点だけで流し、報告を artifact に残す（ADR-0016、docs/dev/testing.md「見た目のベンチマーク」）。
+# 見た目のベンチマーク（npm run bench:quality）を流し、報告を artifact に残す（ADR-0016、docs/dev/testing.md「見た目のベンチマーク」）。
+# - quality-bench：GitHub のランナーで、VLM を使わずにルールの点だけを求める。
+# - quality-bench-vlm：PR の作者の Mac のセルフホストのランナーで、agy -p（作者のサブスクで login したもの）の VLM の点も求める。
+#   agy の login は Mac のキーチェーンにあり、GitHub のランナーには持ち出せないため（ADR-0016）。
 # 点数のしきい値では失敗させず、報告の HTML を PR の作者と査読者が見て判断する。
 # 外部の Action はコミットの SHA で固定し、checkout は認証情報を残さない（docs/dev/security.md「プロセスとビルド」）。
 # このワークフローは秘密の値を使わないので、依存パッケージの install スクリプトを動かしてよい。
@@ -89,6 +92,60 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: quality-bench-report
+          path: outputs/
+          retention-days: 14
+          if-no-files-found: warn
+
+  # PR の作者の Mac で、agy -p の VLM の点まで求める。
+  # 各開発者は自分の Mac を、ラベル agy と自分の GitHub の login 名を付けたセルフホストのランナーとして登録し、
+  # ジョブは PR の作者（手動の実行では実行した人）の login 名のラベルを持つランナーにだけ載る。
+  # 作者のコードを作者の Mac で、作者の agy のサブスクで動かすので、ほかの人の機械で PR のコードを動かさない。
+  # このリポジトリは公開なので、フォークからの PR は対象にしない（同じリポジトリのブランチからの PR と手動の実行だけ）。
+  # 作者がランナーを登録していなければ、ジョブは載る先がなく待ち続け、GitHub が 24 時間で取り消す（必須のチェックにはしない）。
+  # ジョブは Mac の利用者の権限で動き、agy の login と手元のツール（Node、rustup、uv、Playwright の Chromium）をそのまま使う。
+  quality-bench-vlm:
+    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: [self-hosted, macOS, agy, '${{ github.event.pull_request.user.login || github.actor }}']
+    timeout-minutes: 20
+    # 作者のランナーは 1 台なので、同じ PR の古い実行は新しい実行で止める。
+    concurrency:
+      group: quality-bench-vlm-${{ github.ref }}
+      cancel-in-progress: true
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      # ランナーのサービスは login のシェルの設定を読まないので、手元のツールの場所を PATH に足す（AGENTS.md「コマンド」の rustup の代理を先に置く）。
+      - name: 手元のツールを PATH に足す
+        run: |
+          echo "/opt/homebrew/bin" >> "$GITHUB_PATH"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+      - name: wasm-pack を入れる
+        run: node scripts/install-tools.ts
+      - run: npm ci
+      - name: Playwright の Chromium を入れる（入っていれば何もしない）
+        run: npx playwright install chromium
+      - run: npm run bench:quality
+        env:
+          CI: 'true'
+      - name: 全体の点とカテゴリごとの点をジョブの要約に書く
+        if: always()
+        run: |
+          shopt -s nullglob
+          files=(outputs/*/summary.md)
+          if [ ${#files[@]} -eq 0 ]; then
+            echo '見た目のベンチマークの要約（summary.md）がありません。ログを確かめてください。' >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          for f in "${files[@]}"; do
+            cat "$f" >> "$GITHUB_STEP_SUMMARY"
+          done
+      - name: 報告（report.html、ケースの画像、results.csv）を残す
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: quality-bench-report-vlm
           path: outputs/
           retention-days: 14
           if-no-files-found: warn

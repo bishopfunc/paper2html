@@ -2,7 +2,7 @@
 
 import { describe, expect, it } from 'vitest';
 import type { Case, Metrics, Vlm } from '../shared/case-types.ts';
-import { parseJudgement, parseStreamOutput, rubricVlmSection, vlmScoreOf } from '../vlm/judge.ts';
+import { parseAgyOutput, parseJudgement, parseStreamOutput, rubricVlmSection, vlmScoreOf } from '../vlm/judge.ts';
 import {
   buildCsv,
   buildRow,
@@ -164,5 +164,30 @@ describe('VLM の採点', () => {
   it('RUBRIC.md から VLM の採点の節だけを切り出す', () => {
     const md = '# x\n## ルール\nA\n## VLM の採点（VLM as a Judge）\n基準\n## 総合\nB';
     expect(rubricVlmSection(md)).toBe('## VLM の採点（VLM as a Judge）\n基準');
+  });
+});
+
+describe('parseAgyOutput', () => {
+  const ok = { content: 4, structure: 5, typography: 3, fidelity: 4, comment: '根号が崩れている。' };
+
+  it('structured_output から点と講評を読む', () => {
+    const r = parseAgyOutput(JSON.stringify({ status: 'SUCCESS', response: '', structured_output: ok }), 'gemini-x');
+    expect(r).toEqual({ scores: { content: 4, structure: 5, typography: 3, fidelity: 4 }, comment: '根号が崩れている。', model: 'gemini-x' });
+  });
+
+  it('structured_output がなければ、response の中の JSON を読む', () => {
+    const r = parseAgyOutput(JSON.stringify({ status: 'SUCCESS', response: `結果：${JSON.stringify(ok)}` }), 'm');
+    expect(r.scores.typography).toBe(3);
+  });
+
+  it('status が SUCCESS でなければ、error の文言で失敗する', () => {
+    expect(() => parseAgyOutput(JSON.stringify({ status: 'ERROR', error: 'quota exceeded' }), 'm')).toThrow('quota exceeded');
+  });
+
+  it('JSON でない出力と、範囲の外の点を断る', () => {
+    expect(() => parseAgyOutput('not json', 'm')).toThrow('JSON');
+    expect(() =>
+      parseAgyOutput(JSON.stringify({ status: 'SUCCESS', structured_output: { ...ok, content: 6 } }), 'm'),
+    ).toThrow('content');
   });
 });
