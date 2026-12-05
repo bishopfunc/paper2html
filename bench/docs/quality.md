@@ -171,7 +171,16 @@ agy の login を GitHub のランナーに持ち出せないので、各開発�
 4. ランナーを起こす。
    手で起こすなら `./run.sh` を流す。
    login の間ずっと動かすなら、`./svc.sh install` と `./svc.sh start` で LaunchAgent として入れる。
-   LaunchAgent は利用者の login のセッションで動くので、キーチェーンにある agy の login を使える。
+   `svc.sh install` が作る plist（`~/Library/LaunchAgents/actions.runner.<リポジトリ>.<名前>.plist`）には `SessionCreate` が入っており、このままではサービスが新しいセキュリティのセッションで動いて、キーチェーンにある agy の login を読めない。
+   2026-12-06 に、この設定のまま流したジョブでは、53 件すべての agy -p が `authentication failed or timed out` で失敗した。
+   そのため、入れたあとに `SessionCreate` を消してから起こす。
+   `./svc.sh install` をやり直したときも、同じように消す。
+
+   ```sh
+   ./svc.sh stop
+   /usr/libexec/PlistBuddy -c "Delete :SessionCreate" ~/Library/LaunchAgents/actions.runner.bishopfunc-paper2html.<ランナーの名前>.plist
+   ./svc.sh start
+   ```
 5. リポジトリの Settings → Actions → General で「Require approval for all external contributors」を選ぶ。
    ワークフローの条件でフォークからの PR を除いているが、外部の人の PR がワークフローを動かす前に、承認を挟むためである。
 

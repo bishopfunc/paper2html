@@ -242,6 +242,8 @@ async function main(options: QualityOptions): Promise<boolean> {
     timings.score = r.ms;
     ok = r.ok;
   }
+  // VLM の段が失敗しても、ルールの点の報告は書いてから失敗させる。報告がないと、何が起きたかを artifact で確かめられないため。
+  let judgeOk = true;
   if (ok && options.vlm) {
     const r = await runPhase('judge', process.execPath, [
       join('bench', 'quality', 'vlm', 'judge.ts'),
@@ -256,7 +258,7 @@ async function main(options: QualityOptions): Promise<boolean> {
       ...casesArgs,
     ]);
     timings.judge = r.ms;
-    ok = r.ok;
+    judgeOk = r.ok;
   }
   // report は run.json を読むので、先に書いておく。
   // このときの total は報告の段を含まず、report.html にはそう書く。報告の段の後でもう一度書き、run.json の total は報告を含む。
@@ -285,7 +287,8 @@ async function main(options: QualityOptions): Promise<boolean> {
     console.log(`results.csv：${join(out, 'results.csv')}`);
     console.log(`report.html：${join(out, 'report.html')}`);
   }
-  return ok;
+  if (!judgeOk) console.error('bench:quality: VLM の段が失敗した（報告はルールの点だけで書いた）');
+  return ok && judgeOk;
 }
 
 let options: QualityOptions;

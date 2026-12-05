@@ -540,9 +540,16 @@ if (import.meta.main) {
     const started = Date.now();
     const results = await judge(options);
     const ok = results.filter((r) => r.status === 'ok').length;
+    const failed = results.filter((r) => r.status === 'error').length;
     process.stdout.write(
       `judge: ${String(ok)}/${String(results.length)} 件を採点した（${String(Date.now() - started)} ms、${options.judge}：${options.model}、同時 ${String(options.concurrency)}）\n`,
     );
+    // 採点を試みたケースがすべて失敗したら、CLI の login が切れたなどの全体の問題なので、段を失敗させる。
+    // 一部の失敗は、そのケースの vlm_status に残してルールの点で総合の点を決める（RUBRIC.md「総合の点と評価」）。
+    if (failed > 0 && ok === 0) {
+      process.stderr.write(`judge: 採点を試みた ${String(failed)} 件がすべて失敗した。${options.judge} の login と、vlm.json の error を確かめてください\n`);
+      process.exitCode = 1;
+    }
   } catch (err) {
     process.stderr.write(`judge: ${printable(err instanceof Error ? err.message : String(err))}\n`);
     process.exitCode = 1;
