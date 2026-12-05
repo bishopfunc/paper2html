@@ -26,9 +26,10 @@ The extension handles the following two kinds of data.
 
 All conversion happens in your browser.
 The extension does not send the PDF, its contents, the tab's URL, or usage statistics to the developer's servers or to any third party.
+The only exception is when you click "Google Scholar で検索" (Search on Google Scholar), described below: the text of the one reference you clicked reaches Google.
 The developer does not operate any server that the extension sends data to.
 
-The extension communicates over the network only in the following two cases.
+The extension communicates over the network only in the following three cases.
 
 - **When fetching the PDF**: The browser sends a request to the server that hosts the PDF (the same location the PDF was opened from in your tab).
   This request does not include the URL of the page that shows the converted paper.
@@ -40,6 +41,12 @@ The extension communicates over the network only in the following two cases.
   The display page is configured so that it cannot send the contents it receives anywhere.
   GitHub's handling of the requests is governed by the GitHub Privacy Statement.
   Because the display page opens after every conversion, GitHub receives these requests each time you convert a PDF.
+- **When you click "Google Scholar で検索" (Search on Google Scholar)**: The reference card that appears from a citation in the text has a "Google Scholar で検索" link.
+  When you click it, the browser opens Google Scholar's search results page (`https://scholar.google.com/`) in a new tab.
+  The text of the one reference you clicked (without its number and equations, cut to 256 characters) then reaches Google as the search query.
+  Opening the card alone sends nothing, and the extension does not send any other reference or any other part of the paper.
+  This request does not include the URL of the page that shows the converted paper (which contains the URL of the original PDF).
+  Google's handling of the search is governed by the Google Privacy Policy.
 
 #### Data storage
 

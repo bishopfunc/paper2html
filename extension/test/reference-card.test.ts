@@ -12,6 +12,10 @@ import {
   placeCard,
   REFERENCE_CARD_JUMP,
   REFERENCE_CARD_LABEL,
+  SCHOLAR_QUERY_MAX,
+  SCHOLAR_SEARCH_LABEL,
+  scholarQuery,
+  scholarSearchUrl,
   setupReferenceCards,
 } from '../src/shared/dom/reference-card.ts';
 
@@ -20,7 +24,7 @@ const ARTICLE = `
 see <a href="#fig-1" id="fig-ref">Figure 1</a> and <a href="#bib-9" id="cite-missing">[9]</a>.</p>
 <ol class="references">
   <li id="bib-1" data-testid="viewer-reference"><span class="reference-label">[1]</span>A. Example. Averaging readings over a fixed window. 2020.</li>
-  <li id="bib-2" data-testid="viewer-reference"><span class="reference-label">[2]</span>B. Example. Exponential weights <span class="math-inline" data-testid="viewer-math" id="x">x</span>.<button>TeX をコピー</button></li>
+  <li id="bib-2" data-testid="viewer-reference"><span class="reference-label">[2]</span>B. Example. Exponential weights <span class="math-inline" data-math="1" data-testid="viewer-math" id="x">x</span>.<button>TeX をコピー</button></li>
 </ol>`;
 
 let dispose: (() => void) | null = null;
@@ -104,6 +108,44 @@ describe('citationLink と copyReferenceItem', () => {
   });
 });
 
+describe('scholarQuery と scholarSearchUrl', () => {
+  afterEach(() => {
+    document.body.innerHTML = '';
+  });
+
+  it('検索語は、番号と数式とボタンを除き、空白の続きを 1 つにした項目の文にする', () => {
+    document.body.innerHTML = ARTICLE;
+    expect(scholarQuery(document.getElementById('bib-1') as Element)).toBe(
+      'A. Example. Averaging readings over a fixed window. 2020.',
+    );
+    expect(scholarQuery(document.getElementById('bib-2') as Element)).toBe('B. Example. Exponential weights .');
+  });
+
+  it('検索語は 256 文字（サロゲートペアは 1 文字）までに切り詰め、切った後ろの空白を除く', () => {
+    const li = document.createElement('li');
+    li.textContent = `${'𝛼'.repeat(SCHOLAR_QUERY_MAX - 1)} tail`;
+    const query = scholarQuery(li);
+    expect(Array.from(query)).toHaveLength(SCHOLAR_QUERY_MAX - 1);
+    expect(query.endsWith('𝛼')).toBe(true);
+  });
+
+  it('番号と数式のほかに文がない項目では、検索語を空にする', () => {
+    const li = document.createElement('li');
+    li.innerHTML = '<span class="reference-label">[3]</span> <span data-math="1">x</span>';
+    expect(scholarQuery(li)).toBe('');
+  });
+
+  it('検索の URL は Google Scholar のオリジンとパスに固定し、項目の文は q の値の中だけに入れる', () => {
+    const query = 'A & B #frag ?x=1 https://evil.example/ 日本語';
+    const url = new URL(scholarSearchUrl(query));
+    expect(url.origin).toBe('https://scholar.google.com');
+    expect(url.pathname).toBe('/scholar');
+    expect(url.hash).toBe('');
+    expect([...url.searchParams.keys()]).toEqual(['q']);
+    expect(url.searchParams.get('q')).toBe(query);
+  });
+});
+
 describe('setupReferenceCards', () => {
   beforeEach(() => {
     vi.useFakeTimers();
@@ -131,6 +173,12 @@ describe('setupReferenceCards', () => {
     expect(jump?.getAttribute('href')).toBe('#bib-1');
     expect(squash(jump?.textContent ?? null)).toBe(`↳ ${REFERENCE_CARD_JUMP}`);
     expect(card.querySelector('.reference-card-icon svg')).not.toBeNull();
+    const search = card.querySelector<HTMLAnchorElement>('.reference-card-search');
+    expect(search?.textContent).toBe(SCHOLAR_SEARCH_LABEL);
+    expect(search?.hidden).toBe(false);
+    expect(search?.href).toBe(scholarSearchUrl('A. Example. Averaging readings over a fixed window. 2020.'));
+    expect(search?.target).toBe('_blank');
+    expect(search?.rel).toBe('noopener noreferrer');
     expect(link('cite-1').getAttribute('aria-describedby')).toBe(card.id);
     expect(card.id).toBe('viewer-reference-card');
   });
@@ -307,6 +355,44 @@ describe('setupReferenceCards', () => {
     expect(card.hidden).toBe(true);
   });
 
+  it('開いたカードには、引用から Tab で入り、最後のリンクから Tab で引用の次へ出て、最初のリンクから Shift+Tab で引用に戻る', () => {
+    const { card, link } = setup();
+    const jump = card.querySelector('.reference-card-jump') as HTMLAnchorElement;
+    const search = card.querySelector('.reference-card-search') as HTMLAnchorElement;
+    const tab = (el: Element, shiftKey = false): boolean => {
+      const e = new KeyboardEvent('keydown', { key: 'Tab', shiftKey, bubbles: true, cancelable: true });
+      el.dispatchEvent(e);
+      return e.defaultPrevented;
+    };
+    link('cite-1').focus();
+    expect(tab(link('cite-1'))).toBe(true);
+    expect(document.activeElement).toBe(jump);
+    expect(card.hidden).toBe(false);
+
+    expect(tab(jump, true)).toBe(true);
+    expect(document.activeElement).toBe(link('cite-1'));
+
+    // 「項目へ移動」から「Google Scholar で検索」へは、カードの中の並びのとおりブラウザが移す。
+    search.focus();
+    expect(card.hidden).toBe(false);
+    expect(tab(search)).toBe(true);
+    expect(document.activeElement).toBe(link('cite-2'));
+    expect(card.querySelector('.reference-card-jump')?.getAttribute('href')).toBe('#bib-2');
+  });
+
+  it('Shift+Tab で引用から離れるときと、カードを開いていないときは、Tab の既定の動作を止めない', () => {
+    const { card, link } = setup();
+    const tab = (el: Element, shiftKey = false): boolean => {
+      const e = new KeyboardEvent('keydown', { key: 'Tab', shiftKey, bubbles: true, cancelable: true });
+      el.dispatchEvent(e);
+      return e.defaultPrevented;
+    };
+    expect(tab(link('fig-ref'))).toBe(false);
+    link('cite-1').focus();
+    expect(tab(link('cite-1'), true)).toBe(false);
+    expect(card.hidden).toBe(false);
+  });
+
   it('Esc キーで閉じ、カードの中にフォーカスがあればリンクに戻す', () => {
     const { card, link } = setup();
     link('cite-1').focus();
@@ -343,6 +429,25 @@ describe('setupReferenceCards', () => {
     const jump = card.querySelector('.reference-card-jump') as HTMLAnchorElement;
     expect(tap(jump, 'touch')).toBe(false);
     expect(card.hidden).toBe(true);
+  });
+
+  it('「Google Scholar で検索」を押すとカードを閉じ、検索語が空の項目ではリンクを出さない', () => {
+    document.body.innerHTML = `<article id="article"><a href="#bib-1" id="c1">[1]</a><a href="#bib-2" id="c2">[2]</a>
+<ol><li id="bib-1"><span class="reference-label">[1]</span>Some title.</li>
+<li id="bib-2"><span class="reference-label">[2]</span><span data-math="1">x</span></li></ol></article>`;
+    dispose = setupReferenceCards(document.getElementById('article') as HTMLElement, { prefix: 'reader' });
+    const card = document.querySelector('.reference-card') as HTMLElement;
+    const search = card.querySelector('.reference-card-search') as HTMLAnchorElement;
+    (document.getElementById('c1') as HTMLAnchorElement).focus();
+    search.addEventListener('click', (e) => {
+      e.preventDefault();
+    });
+    search.click();
+    expect(card.hidden).toBe(true);
+    (document.getElementById('c2') as HTMLAnchorElement).focus();
+    expect(card.hidden).toBe(false);
+    expect(search.hidden).toBe(true);
+    expect(search.hasAttribute('href')).toBe(false);
   });
 
   it('指す項目が文書にないリンクでは、カードを出さず、タッチでも既定の動作を止めない', () => {

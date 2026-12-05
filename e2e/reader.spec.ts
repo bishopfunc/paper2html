@@ -248,7 +248,7 @@ test.describe('reader（Web ページとして開く）', () => {
     await expectReadableText(reader, 'reader');
   });
 
-  test('reader でも、本文の引用で参考文献のカードが出て、「項目へ移動」で項目へ移る', async ({ context, page, viewerUrl }) => {
+  test('reader でも、本文の引用で参考文献のカードが出て、「Google Scholar で検索」で検索のページを開き、「項目へ移動」で項目へ移る', async ({ context, page, viewerUrl }) => {
     test.setTimeout(60_000);
     await convert(page, viewerUrl, 'paper.pdf');
     const reader = await openAndShow(context, page);
