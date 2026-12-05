@@ -145,7 +145,7 @@ E2E の表示の崩れの検査は、どの PDF にも当てはまる条件（�
   手で確かめるときだけ手元に置く（下の「実在の論文で確かめる」）。
   例外として、ベンチマークに使う論文は sha256 で固定し、リポジトリの外の `~/.cache/paper2html/papers/` に置く（`bench/shared/pinned-pdf.ts`）。
   arXiv の 1706.03762v7 は URL から自動で取得する（上の「見た目のベンチマーク」、ADR-0016）。
-  変換の速さに使う StrokeStyles（ACM TOG 2022）は出版社の PDF なので取得せず、手元の PDF を置く（[bench/docs/speed.md](../../bench/docs/speed.md)「論文ごとの総合」）。
+  変換の速さに使う StrokeStyles（ACM TOG 2022）は出版社の PDF なので、非公開のリポジトリ `bishopfunc/paper2html-papers` に置き、`gh` で取得する（[bench/docs/speed.md](../../bench/docs/speed.md)「論文ごとの総合」、ADR-0018）。
 - 細工したデータ：コミットせず、テストの中で作る。
 - 個人情報、社外秘の文言、実在のメールアドレスを入れない（メールアドレスは `example.com` を使う）。
 

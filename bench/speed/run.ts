@@ -65,6 +65,9 @@ async function paperPdfs(): Promise<LocalPdf[]> {
   for (const [i, item] of (list as Record<string, unknown>[]).entries()) {
     const title = item['title'];
     if (typeof title !== 'string' || title === '' || title.length > 200) throw new Error(`papers.json の papers[${String(i)}].title の形が違います`);
+    const link = item['link'];
+    // link は文書と報告に出すだけだが、外から来る値なので https の URL に限る。
+    if (typeof link !== 'string' || !link.startsWith('https://')) throw new Error(`papers.json の papers[${String(i)}].link は https の URL にしてください`);
     const pinned = checkPinnedPdf({ fileName: item['fileName'], sha256: item['sha256'], url: item['url'] ?? null }, `papers[${String(i)}]`);
     pdfs.push({ name: `local-${String(i + 1)}.pdf`, label: title, path: await ensurePinnedPdf(pinned) });
   }
