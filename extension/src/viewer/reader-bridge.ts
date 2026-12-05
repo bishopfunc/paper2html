@@ -47,7 +47,7 @@ function toHex(bytes: Uint8Array): string {
 
 /**
  * 送り手が reader か。オリジンと、URL のオリジンとパスを確かめる。
- * externally_connectable で受け付けるのも reader のパスの下（/pdf2html_chrome_extension/reader/*）だけだが、
+ * externally_connectable で受け付けるのも reader のパスの下（/paper2html/reader/*）だけだが、
  * manifest の誤りや Chrome の照合の違いに備えて、ここでも reader のパスの外のページには渡さない。
  */
 export function isReaderSender(sender: ReaderSender): boolean {

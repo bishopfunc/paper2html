@@ -25,7 +25,7 @@
   "permissions": ["activeTab"],
   "optional_host_permissions": ["file:///*"],
   "externally_connectable": {
-    "matches": ["https://bishopfunc.github.io/pdf2html_chrome_extension/reader/*"]
+    "matches": ["https://bishopfunc.github.io/paper2html/reader/*"]
   },
   "content_security_policy": {
     "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'"

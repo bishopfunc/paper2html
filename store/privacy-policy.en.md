@@ -32,7 +32,7 @@ The extension communicates over the network only in the following two cases.
 
 - **When fetching the PDF**: The browser sends a request to the server that hosts the PDF (the same location the PDF was opened from in your tab).
   This request does not include the URL of the page that shows the converted paper.
-- **When a conversion finishes**: The extension automatically opens, in a new tab, a display page from GitHub Pages (`https://bishopfunc.github.io/pdf2html_chrome_extension/reader/`) that shows the converted paper as an ordinary web page.
+- **When a conversion finishes**: The extension automatically opens, in a new tab, a display page from GitHub Pages (`https://bishopfunc.github.io/paper2html/reader/`) that shows the converted paper as an ordinary web page.
   It loads the page in the same way when you click "Web ページとして開く" (Open as a web page) to open it again.
   The browser then sends GitHub's servers requests for the display page's files (HTML, scripts, CSS, and fonts), and GitHub receives those requests (including your IP address and browser type) as it does for any web page.
   These requests do not contain the paper's contents or the URL of the original PDF.

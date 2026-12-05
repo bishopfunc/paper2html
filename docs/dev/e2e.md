@@ -175,7 +175,7 @@ npm run e2e:real -- ~/Downloads/3505246.pdf   # https://dl.acm.org/doi/pdf/10.11
 `e2e/reader.spec.ts` は、viewer で変換を終えたときに自動で開く GitHub Pages の reader（ADR-0008、ADR-0009）と、「Web ページとして開く」で開き直した reader と、reader が表示し終えたら viewer のタブが閉じること（ADR-0010）を確かめる。
 
 - `npm run e2e` は、`npm run build` のあとに `npm run build:site` で `dist-site/` を作ってから Playwright を流す。
-- `e2e/fixtures.ts` は、`https://bishopfunc.github.io/pdf2html_chrome_extension/reader/` の下の要求に、`dist-site/reader/` のファイルを `route.fulfill` で返す。
+- `e2e/fixtures.ts` は、`https://bishopfunc.github.io/paper2html/reader/` の下の要求に、`dist-site/reader/` のファイルを `route.fulfill` で返す。
   `dist-site/reader/` にないファイルへの要求と、ほかの外への要求は、これまでどおり遮断して記録する。
   ページの URL は本物と同じなので、manifest の `externally_connectable` と reader の CSP（パスに絞った `script-src`）が本物と同じ形で効く。
 - 2026-12-04 に Playwright 1.65.2 の Chromium で、`route.fulfill` で返した reader に `chrome.runtime.sendMessage` があり、viewer から中身を受け取れることを確かめた。

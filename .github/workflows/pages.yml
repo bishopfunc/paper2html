@@ -1,5 +1,5 @@
 # reader（site/reader/）をビルドし、GitHub Pages に公開する（ADR-0008）。
-# 公開先は https://bishopfunc.github.io/pdf2html_chrome_extension/reader/。
+# 公開先は https://bishopfunc.github.io/paper2html/reader/。
 # リポジトリの Settings → Pages の Source を「GitHub Actions」にしておく必要がある（利用者が行う操作）。
 # 外部の Action はコミットの SHA で固定し、checkout は認証情報を残さない（docs/dev/security.md「プロセスとビルド」）。
 # 手順と Action の版は GitHub の文書「Using custom workflows with GitHub Pages」に合わせた

@@ -29,9 +29,9 @@ describe('manifest の権限', () => {
     expect(readManifest()['web_accessible_resources']).toBeUndefined();
   });
 
-  it('externally_connectable は、GitHub Pages の reader のパス（/pdf2html_chrome_extension/reader/*）だけを受け付け、ほかの拡張の ID を書かない（ADR-0008）', () => {
+  it('externally_connectable は、GitHub Pages の reader のパス（/paper2html/reader/*）だけを受け付け、ほかの拡張の ID を書かない（ADR-0008）', () => {
     expect(readManifest()['externally_connectable']).toEqual({
-      matches: ['https://bishopfunc.github.io/pdf2html_chrome_extension/reader/*'],
+      matches: ['https://bishopfunc.github.io/paper2html/reader/*'],
     });
   });
 
