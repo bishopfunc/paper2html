@@ -48,15 +48,19 @@ function png(): Blob {
 }
 
 describe('変換の結果 → buildReaderDocument → reader の検査', () => {
-  for (const name of ['math-cm', 'acm-figures']) {
+  // math-cm は TeX にする数式を、acm-figures は図を確かめる。
+  for (const [name, has] of [
+    ['math-cm', 'tex'],
+    ['acm-figures', 'figure'],
+  ] as const) {
     it(`${name} の変換の結果から組み立てた中身が、parseReaderDocumentResponse と buildReaderView を通る`, async () => {
       const output = run(loadExtracted(name));
       const regions: RenderedRegion[] = [
-        // math-cm は数式を、acm-figures は図を確かめる。
         ...output.figures.map((f) => ({ kind: 'figure' as const, index: f.index, blob: png(), displayWidth: 300 })),
         ...output.math.filter((m) => m.tex === null).map((m) => ({ kind: 'math' as const, index: m.index, blob: png(), displayWidth: 40 })),
       ];
-      expect(regions.length + output.math.length).toBeGreaterThan(0);
+      if (has === 'tex') expect(output.math.some((m) => m.tex !== null)).toBe(true);
+      else expect(output.figures.length).toBeGreaterThan(0);
       const result = await buildReaderDocument(output, regions, document);
       if (!result.ok) throw new Error(result.reason);
       // chrome のメッセージは JSON にして渡すので、同じ形にしてから確かめる。

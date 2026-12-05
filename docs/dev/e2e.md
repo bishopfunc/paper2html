@@ -180,8 +180,10 @@ E2E のどのテストでも、変換を終えると reader のタブが開く�
   `dist-site/reader/` にないファイルへの要求と、ほかの外への要求は、これまでどおり遮断して記録する。
   ページの URL は本物と同じなので、manifest の `externally_connectable` と reader の CSP（パスに絞った `script-src`）が本物と同じ形で効く。
 - 2026-12-04 に Playwright 1.65.2 の Chromium で、`route.fulfill` で返した reader に `chrome.runtime.sendMessage` があり、viewer から中身を受け取れることを確かめた。
-- 開いた URL のフラグメントの鍵は、reader が読んだらすぐ消すので、テストは viewer の `chrome.tabs.create` を包んで、開いた URL と開いた場所を記録する。
+- 開いた URL のフラグメントの鍵は、reader が読んだらすぐ消すので、テストは viewer の `chrome.tabs.create` を包んで、開こうとした URL と開く場所を記録する。
   reader は変換を終えるとすぐ自動で開くので、viewer を開く前に `addInitScript` で包む。
+- 包んだ `chrome.tabs.create` はタブを開かず、記録した URL をテストの側で新しいタブに開く。
+  拡張が開いたタブは、`context.route` が付く前に読み込みを始めることがあり、そのときは reader の要求が `dist-site/` に応答されずに外に出る（2026-12-05、Playwright 1.65.2 で、全体の実行で 77 件中 2 件が落ちた）。
 - reader の表示の崩れも `expectReadableLayout` と `expectReadableText` で確かめる。
   本文の HTML はコアの出力なので本文の中のテスト用の ID は viewer と同じで、ページの要素のテスト用の ID の接頭辞（`reader-`）だけを引数で渡す。
 - 2026-12-04 に Playwright 1.65.2 の Chromium で、viewer のタブがない（受け手がいない）ときも、拡張の ID が違うときも、`chrome.runtime.lastError` は同じ「Could not establish connection. Receiving end does not exist.」だった。

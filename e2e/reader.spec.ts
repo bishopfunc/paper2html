@@ -24,24 +24,22 @@ test.beforeAll(() => {
 });
 
 /**
- * viewer の chrome.tabs.create を包み、開いた URL（フラグメントの鍵を含む）と、開く場所の指定を記録する。
+ * viewer の chrome.tabs.create を包み、タブを開かずに、開こうとした URL（フラグメントの鍵を含む）と開く場所の指定を記録する。
  * reader はフラグメントを読んだらすぐ消すので、開いた後のタブの URL からは鍵を読めないため。
+ * reader のタブは openRecordedUrl でテストの側から開く。鍵を使わずに残せば、期限切れや viewer を閉じた後も確かめられる。
  * viewer は変換を終えるとすぐに reader を自動で開く（ADR-0009）ので、viewer を開く前に初期化のスクリプトとして入れる。
- * open が false なら、タブを開かずに記録だけする（鍵を使わずに残し、期限切れや viewer を閉じた後を確かめるため）。
  * viewer のコードにテスト用の分岐を入れず（docs/dev/e2e.md「しくみ」）、テストの側で包む。
  */
-async function recordOpenedUrl(viewer: Page, open = true): Promise<void> {
-  await viewer.addInitScript((openTab) => {
+async function recordOpenedUrl(viewer: Page): Promise<void> {
+  await viewer.addInitScript(() => {
     // 初期化のスクリプトは、viewer 以外の文書（reader の枠など）でも動くので、拡張のページだけで包む。
     if (location.protocol !== 'chrome-extension:') return;
-    const tabs = chrome.tabs;
-    const create = tabs.create.bind(tabs);
-    Reflect.set(tabs, 'create', (props: chrome.tabs.CreateProperties) => {
+    Reflect.set(chrome.tabs, 'create', (props: chrome.tabs.CreateProperties) => {
       const opened: unknown = Reflect.get(globalThis, 'pdf2htmlOpened');
       Reflect.set(globalThis, 'pdf2htmlOpened', [...(Array.isArray(opened) ? opened : []), props]);
-      return openTab ? create(props) : Promise.resolve({});
+      return Promise.resolve({});
     });
-  }, open);
+  });
 }
 
 /** viewer が開いた reader の URL の数。 */
@@ -68,7 +66,19 @@ async function openedUrl(viewer: Page): Promise<string> {
   return url;
 }
 
-/** PDF を viewer で変換し、変換を終えて自動で開いた reader のタブが本文を出すまで待つ（ADR-0009）。 */
+/**
+ * viewer が最後に開こうとした reader の URL を、テストの側で新しいタブに開く。
+ * 拡張が chrome.tabs.create で開いたタブは、Playwright の route が付く前に読み込みを始めることがあり、
+ * そのときは reader の要求が dist-site/ に応答されず外に出て失敗する（Playwright 1.65.2、2026-12-05 の実測。33 回中 0 回、負荷の高い全体の実行で 2 回）。
+ * 開く場所の指定は lastOpened で確かめる。
+ */
+async function openRecordedUrl(context: BrowserContext, viewer: Page): Promise<Page> {
+  const reader = await context.newPage();
+  await reader.goto(await openedUrl(viewer));
+  return reader;
+}
+
+/** PDF を viewer で変換し、変換を終えて自動で開こうとした reader の URL を開き、本文を出すまで待つ（ADR-0009）。 */
 async function openReader(
   context: BrowserContext,
   viewer: Page,
@@ -76,10 +86,10 @@ async function openReader(
   pdfName: string,
 ): Promise<Page> {
   await recordOpenedUrl(viewer);
-  const opened = context.waitForEvent('page');
   await viewer.goto(viewerUrl(pdfName));
   await waitForConversion(viewer);
-  const reader = await opened;
+  await expect.poll(() => openedCount(viewer)).toBe(1);
+  const reader = await openRecordedUrl(context, viewer);
   await expect(reader.getByTestId('reader-article').getByTestId('viewer-paragraph').first()).toBeVisible();
   expect(await openedCount(viewer)).toBe(1);
   // 開いた後は、ボタンを「Web ページとして開く」にして開き直せるようにし、ボタンの右に文言を出さない（設計書 9 章「Web ページとして開く」）。
@@ -100,7 +110,7 @@ async function issueReaderUrl(
   pdfName: string,
   afterConversion?: () => Promise<void>,
 ): Promise<string> {
-  await recordOpenedUrl(viewer, false);
+  await recordOpenedUrl(viewer);
   await viewer.goto(viewerUrl(pdfName));
   await waitForConversion(viewer);
   await expect.poll(() => openedCount(viewer)).toBe(1);
@@ -229,11 +239,10 @@ test.describe('reader（Web ページとして開く）', () => {
     await first.reload();
     await expect(first.getByTestId('reader-error')).toHaveText(UNAVAILABLE);
 
-    const opened = context.waitForEvent('page');
     await page.getByTestId('viewer-open-reader').click();
-    const second = await opened;
+    await expect.poll(() => openedCount(page)).toBe(2);
+    const second = await openRecordedUrl(context, page);
     await expect(second.getByTestId('reader-article').getByTestId('viewer-paragraph').first()).toBeVisible();
-    expect(await openedCount(page)).toBe(2);
     expect(await openedUrl(page)).not.toBe(firstUrl);
   });
 
