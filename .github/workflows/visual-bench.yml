@@ -1,0 +1,94 @@
+# 見た目のベンチマーク（npm run bench:visual）を、VLM を使わずにルールの点だけで流し、報告を artifact に残す（ADR-0016、docs/dev/testing.md「見た目のベンチマーク」）。
+# 点数のしきい値では失敗させず、報告の HTML を PR の作者と査読者が見て判断する。
+# 外部の Action はコミットの SHA で固定し、checkout は認証情報を残さない（docs/dev/security.md「プロセスとビルド」）。
+# このワークフローは秘密の値を使わないので、依存パッケージの install スクリプトを動かしてよい。
+name: visual-bench
+
+on:
+  pull_request:
+    paths:
+      - 'crates/pdf2html-core/**'
+      - 'crates/pdf2html-wasm/**'
+      - 'extension/src/**'
+      - 'bench/visual/**'
+      # 撮影が import する E2E の部品と、表示を変えうる依存（pdf.js、KaTeX、Playwright の版）とビルドの設定。
+      - 'e2e/fixtures.ts'
+      - 'e2e/layout-checks.ts'
+      - 'package-lock.json'
+      - 'Cargo.lock'
+      - 'rust-toolchain.toml'
+      - 'vite.config.ts'
+      - 'extension/public/**'
+      - '.github/workflows/visual-bench.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  visual-bench:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+      - name: Rust のツールチェーンを入れる（rust-toolchain.toml の版）
+        run: rustup toolchain install
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+            .tools
+          key: cargo-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', 'scripts/tools.ts') }}
+      - name: wasm-pack を入れる
+        run: node scripts/install-tools.ts
+      - run: npm ci
+      - name: Playwright の Chromium を入れる
+        run: npx playwright install --with-deps chromium
+      # score.py の依存は PEP 723 のインラインの宣言で固定しているので、uv のキャッシュの鍵は score.py から作る。
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: '0.13.13'
+          # score.py の PEP 723 の requires-python（==3.13.*）とそろえる。
+          python-version: '3.13'
+          enable-cache: true
+          cache-dependency-glob: 'bench/visual/*.py'
+          cache-python: true
+      # 論文の PDF は benchmarks/*.json の URL と sha256 で固定しているので、JSON が変わらない限り取得し直さない。
+      # arXiv への要求を実行のたびに出さないため。中身は run.ts が sha256 で確かめる。
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .cache/bench-visual
+          key: bench-visual-pdf-${{ hashFiles('bench/visual/benchmarks/*.json') }}
+      - run: npm run bench:visual -- --no-vlm
+        env:
+          CI: 'true'
+      - name: 全体の点とカテゴリごとの点をジョブの要約に書く
+        if: always()
+        run: |
+          shopt -s nullglob
+          files=(outputs/*/summary.md)
+          if [ ${#files[@]} -eq 0 ]; then
+            echo '見た目のベンチマークの要約（summary.md）がありません。ログを確かめてください。' >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          for f in "${files[@]}"; do
+            cat "$f" >> "$GITHUB_STEP_SUMMARY"
+          done
+      # 失敗した実行でも、途中までの画像と run.json（report の段まで進んだなら報告も）を見られるように、always で残す。
+      # artifact には論文の切り抜きが入るので、残す期間を短くする（ADR-0016「結果」）。
+      - name: 報告（report.html、ケースの画像、results.csv）を残す
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: visual-bench-report
+          path: outputs/
+          retention-days: 14
+          if-no-files-found: warn

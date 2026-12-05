@@ -2,6 +2,7 @@
 
 変換の時間を、拡張を読み込んだ Chromium の viewer で測る。
 何を測るかは設計書 14 章「速さ」が決める。
+表示が元の PDF とどれだけ同じに見えるかを採点する見た目のベンチマーク（`npm run bench:visual`）は [visual/](visual/README.md) に置く。
 
 ```sh
 npm run bench                                   # fixtures/pdf/ の各 PDF を測る

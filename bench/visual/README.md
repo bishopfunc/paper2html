@@ -1,0 +1,134 @@
+# bench/visual
+
+実在の論文の PDF の切り抜きと、拡張の viewer の表示のスクリーンショットを、ケースごとに並べて採点する（見た目のベンチマーク）。
+何を確かめるかは設計書 14 章「見た目」が、なぜこの作りにしたかは [ADR-0016](../../docs/adr/0016-visual-benchmark.md) が、採点の式と基準は [rubric.md](rubric.md) が決める。
+
+## 流し方
+
+```sh
+npm run bench:visual                                   # attention の全ケースを、ルールの点と VLM の点で採点する
+npm run bench:visual -- --no-vlm                       # ルールの点だけ（CI と同じ。claude を呼ばない）
+npm run bench:visual -- --cases math-display-pe,table-2 # ケースを絞る（カンマ区切りの ID）
+npm run bench:visual -- --model opus --concurrency 4   # VLM のモデルと、同時に呼ぶ数を変える
+```
+
+`npm run bench:visual` は、`npm run build` で `dist/` に拡張を作ってから `node bench/visual/run.ts` を起こす。
+
+| 引数 | 既定 | 意味 |
+|---|---|---|
+| `--benchmark <名前>` | `attention` | 使うベンチマーク（`benchmarks/<名前>.json`） |
+| `--no-vlm` | （VLM で採点する） | VLM で採点せず、ルールの点だけを総合の点にする |
+| `--model <別名>` | `sonnet` | `claude -p` の `--model` に渡すモデル（英小文字、数字、`.`、`-` だけ） |
+| `--concurrency <数>` | `8` | VLM を同時に呼ぶ数（1〜16） |
+| `--cases <ID,...>` | （全部） | 流すケースの ID。ベンチマークにない ID を渡すと止まる |
+| `--out <ディレクトリ>` | リポジトリの `outputs/` | 報告のディレクトリを作る親のディレクトリ。相対パスは今のディレクトリから解決する |
+
+### 前提
+
+- [uv](https://docs.astral.sh/uv/) を入れておく。
+  採点のスクリプト（`score.py`）は PEP 723 のインラインの宣言で Python（3.13）と依存（PyMuPDF、OpenCV など）の版を固定しており、`uv run` が初回に取得して入れる。
+  uv 0.6.2（macOS）で動くことを確かめた（2026-12-06）。CI は uv 0.13.13 を使う。
+- VLM で採点するときは、Claude Code の CLI（`claude`）を入れて login しておく。
+  API キーは使わない。
+  `claude` は `~/.local/bin/claude`、なければ PATH から探す。
+  別の場所のものを使うときは、環境変数 `CLAUDE_BIN` に絶対パスで渡す。
+  `--no-vlm` なら要らない。
+- Playwright の Chromium を入れておく（`npm run setup`）。
+- 初回は、ベンチマークの JSON の URL から論文の PDF を `.cache/bench-visual/<fileName>` に取得する。
+  2 回目からは取得せず、どちらの場合も sha256 が JSON の値と合わなければ止まる。
+  PDF は第三者の著作物なので、コミットしない（`.cache/` は `.gitignore` に入れてある）。
+
+### 時間
+
+時間の目標は設計書 14 章「見た目」に書く。
+PDF の切り抜き（`score.py prepare`）と viewer の撮影（`capture.spec.ts`）を並列に流し、VLM はケースごとに `--concurrency` の数まで並列に呼ぶ。
+段ごとの時間は `run.json` の `timingsMs` に出る。
+
+## 報告の読み方
+
+`outputs/<YYYYMMDD_HHMMSS>_<benchmark>/report.html` をブラウザで開く。
+画像は同じディレクトリの `cases/` を相対パスで指すので、ディレクトリごと動かせば別の場所でも開ける。
+
+- 先頭に、ベンチマーク全体の点と、カテゴリ（文字、数式、表、図）ごとの点を出す。
+  全体の点の求め方は rubric.md「総合の点と評価」に書く。
+- ケースごとに、左に PDF、右に表示を並べ、違う部分に印を付けた画像と付けない画像を切り替えられる。
+  印の色は rubric.md「違う部分の印」に書く。
+- 「表示に見つからない」のケースは、変換が壊れたか、ロケーターが変換の結果と合わなくなったかのどちらかで、点は 0 になる。
+- VLM の点は同じ入力でも実行のたびに変わりうるので、変更の前後で比べるときは、まずルールの点の差を見る（[docs/dev/testing.md](../../docs/dev/testing.md)「見た目のベンチマーク」）。
+
+CI（`.github/workflows/visual-bench.yml`）は `--no-vlm` で流し、`outputs/` を artifact の `visual-bench-report` に残す（流す条件と、CI と手元の点を比べない理由は [docs/dev/testing.md](../../docs/dev/testing.md)「見た目のベンチマーク」）。
+PR の Checks の画面からその artifact を落とし、展開して `report.html` を開く。
+
+### 出力のディレクトリ
+
+```
+outputs/<YYYYMMDD_HHMMSS>_<benchmark>/
+  run.json                         run.ts：ベンチマーク、git の SHA と未コミットの変更の有無、PDF の sha256、VLM のモデル、rubric の版、段ごとの時間、Node と Chromium の版
+  results.csv                      report.ts：ケースごとの点と指標
+  report.html                      report.ts：PDF と表示を並べた報告
+  summary.md                       report.ts：全体の点とカテゴリごとの点の表（CI のジョブの要約に出す）
+  cases/<id>/pdf.png               score.py prepare：PDF の切り抜き（144 dpi）
+  cases/<id>/pdf-visual.png        score.py prepare：図の部分だけの切り抜き（visualClip があるときだけ）
+  cases/<id>/pdf.json              score.py prepare：文字、語の矩形、字の大きさ（pt）、キャプション
+  cases/<id>/render.png            capture.spec.ts：表示の要素のスクリーンショット（見つからなければ作らない）
+  cases/<id>/render-visual.png     capture.spec.ts：図の部分だけ（visualSelector があるときだけ）
+  cases/<id>/render.json           capture.spec.ts：見える文字、語の矩形、字の大きさ（px）、数式の MathML の文字、表のセル
+  cases/<id>/pdf-annotated.png     score.py score：印を付けた PDF の切り抜き
+  cases/<id>/render-annotated.png  score.py score：印を付けた表示（render.png があるときだけ）
+  cases/<id>/pair.png              score.py score：左に PDF、右に表示を並べた画像（VLM に渡す）
+  cases/<id>/metrics.json          score.py score：指標、ルールの点、違う部分の矩形、注記
+  cases/<id>/vlm.json              judge.ts：観点ごとの点、VLM の点、減点の理由、モデル
+```
+
+JSON の座標は、どれもその PNG の左上からの px で、各 JSON の型は [case-types.ts](case-types.ts) に書く。
+`results.csv` の列は `id,category,subcategory,mode,found,rule_score,vlm_score,final_score,grade,vlm_status`、指標の列、`vlm_content,vlm_structure,vlm_typography,vlm_fidelity,vlm_comment` の順。
+
+## ファイル
+
+| ファイル | 役割 |
+|---|---|
+| [run.ts](run.ts) | `npm run bench:visual` の入口。引数を確かめ、PDF を取得して sha256 を確かめ、出力先を作り、各段を起こして時間を `run.json` に書く |
+| [options.ts](options.ts) | 引数の検査と、入口から `capture.spec.ts` へ渡す環境変数の検査 |
+| [options.test.ts](options.test.ts) | 引数と環境変数の検査の単体テスト（`npm run check` の Vitest が流す） |
+| [case-types.ts](case-types.ts) | `benchmarks/*.json` と、ケースごとの JSON の型と検査 |
+| [capture.spec.ts](capture.spec.ts) | Playwright で拡張を読み込んだ Chromium の viewer を開き、ケースごとに `render.png` と `render.json` を書く |
+| [playwright.config.ts](playwright.config.ts) | 撮影の Playwright の設定 |
+| [score.py](score.py) | `prepare`（PDF の切り抜き）と `score`（ルールの採点、印、`pair.png`）。PEP 723 で依存を固定し、`uv run` で動かす |
+| [test_score.py](test_score.py) | `score.py` の指標と正規化の単体テスト |
+| [judge.ts](judge.ts) | `claude -p` で VLM の点を求め、`vlm.json` を書く |
+| [report.ts](report.ts) | `results.csv`、`report.html`、`summary.md` を書く |
+| [report.test.ts](report.test.ts) | 総合の点、等級、`results.csv`、`summary.md` と、`judge.ts` の VLM の出力の読み取り（`parseJudgement`、`parseStreamOutput`）の単体テスト（`npm run check` の Vitest が流す） |
+| [rubric.md](rubric.md) | 採点の式と基準の正本と、その版 |
+| [benchmarks/](benchmarks/) | ベンチマークごとの論文の URL と sha256、viewport、ケースの一覧 |
+
+`score.py` の単体テストは `npm run check` に入っていないので、`score.py` を変えたら手で流す。
+
+```sh
+uv run bench/visual/test_score.py
+```
+
+## ケースを足す
+
+1. 論文の PDF を開き、ケースにする範囲を決める。
+   範囲は PDF の pt で、左上を原点にした `[x0, y0, x1, y1]`（PyMuPDF と同じ）で書く。
+   PyMuPDF で `page.get_text("words")` を見るか、`--cases` でそのケースだけ流して `pdf.png` を見ながら詰める。
+2. viewer の表示で同じ要素を指すロケーターを決める。
+   `selector` は CSS セレクターで、当たった要素のうち `hasText` の文字を含む最初の要素を使う。
+   図は、キャプションを除いた図の部分を `visualClip`（PDF の側）と `visualSelector`（表示の側）でも指す。
+3. `benchmarks/<名前>.json` の `cases` に 1 行足す。
+   `category`（`text`、`math`、`table`、`figure`）と `mode`（`text`、`math`、`table`、`raster`）の選び方は rubric.md「ケースの分け方」に従う。
+   インライン数式を含む段落は、行を組み直すので `category` が `math` でも `mode` は `text` にする。
+4. `npm run bench:visual -- --no-vlm --cases <足した ID>` で流し、`report.html` で切り抜きと表示が同じ部分を指しているかを目で確かめる。
+
+## ベンチマークを足す
+
+1. 論文の PDF の URL を決め、取得して sha256 を求める（`shasum -a 256 <PDF>`）。
+   誰でも取得できる URL（arXiv など）にする。
+   CI でも取得するため。
+2. `benchmarks/attention.json` を写して `benchmarks/<名前>.json` を作り、`name`、`title`、`source`、`viewport`、`cases` を書き換える。
+   `name` はファイル名と同じにする。
+3. `npm run bench:visual -- --benchmark <名前>` で流す。
+   CI は既定のベンチマークだけを流すので、CI でも流すなら `.github/workflows/visual-bench.yml` を直す。
+
+採点の式か基準を変えるときは、rubric.md を先に直して版を 1 つ上げる。
+版は `run.json` に残るので、版の違う 2 回の点は比べない。
