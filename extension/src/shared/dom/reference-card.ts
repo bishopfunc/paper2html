@@ -375,6 +375,16 @@ export function setupReferenceCards(article: HTMLElement, options: ReferenceCard
     },
     { signal },
   );
+  // マウスで開いたカードの「項目へ移動」に、キーボードでフォーカスが来たときも、フォーカスが残る間は閉じない。
+  card.addEventListener(
+    'focusin',
+    () => {
+      if (pressing || current === null) return;
+      cancelClose();
+      heldByFocus = true;
+    },
+    { signal },
+  );
   // カードは本文の外にあるので、カードからフォーカスが出たときは本文の focusout に届かない。カードの側で受ける。
   card.addEventListener(
     'focusout',

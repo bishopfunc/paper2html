@@ -236,6 +236,19 @@ describe('setupReferenceCards', () => {
     expect(card.hidden).toBe(true);
   });
 
+  it('マウスで開いたカードの「項目へ移動」にキーボードでフォーカスすると、マウスが離れても閉じない', () => {
+    const { card, link } = setup();
+    const outside = document.getElementById('outside');
+    pointer(link('cite-1'), 'pointerover', 'mouse');
+    vi.advanceTimersByTime(OPEN_DELAY_MS);
+    pointer(link('cite-1'), 'pointerout', 'mouse', outside);
+    card.querySelector<HTMLAnchorElement>('.reference-card-jump')?.focus();
+    vi.advanceTimersByTime(CLOSE_DELAY_MS * 2);
+    expect(card.hidden).toBe(false);
+    link('fig-ref').focus();
+    expect(card.hidden).toBe(true);
+  });
+
   it('マウスで押してフォーカスが残ったリンクでは、載せて開いたカードを、離れたら閉じる', () => {
     const { card, link } = setup();
     const cite = link('cite-1');
