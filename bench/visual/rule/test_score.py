@@ -7,9 +7,9 @@
 #   "pytest==9.2.0",
 # ]
 # ///
-"""score.py の純粋な関数の単体テスト。`uv run --quiet bench/visual/test_score.py` で流す。
+"""score.py の純粋な関数の単体テスト。`uv run --quiet bench/visual/rule/test_score.py` で流す。
 
-期待値の根拠は bench/visual/RUBRIC.md の式（ADR-0016）。
+期待値の根拠は bench/docs/RUBRIC.md の式（ADR-0016）。
 """
 
 from __future__ import annotations

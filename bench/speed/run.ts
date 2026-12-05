@@ -1,5 +1,5 @@
 // npm run bench の入口（設計書 14 章「速さ」、2 章「速さの基準」）。
-// 機種と日付を出してから、Playwright で bench/convert.bench.ts を流す。
+// 機種と日付を出してから、Playwright で bench/speed/convert.bench.ts を流す。
 // 使い方：npm run bench -- [--runs <回数>] [手元の PDF のパス ...]
 // 手元の PDF（コミットしない第三者の論文など）は、fixtures/pdf/ の PDF に加えて測る。npm run build は npm run bench が先に流す。
 
@@ -9,7 +9,7 @@ import { arch, cpus, platform, release, totalmem } from 'node:os';
 import { join } from 'node:path';
 import { ENV_PDFS, ENV_RUNS, TARGET_MS, parseArgs, type BenchOptions } from './options.ts';
 
-const repoRoot = join(import.meta.dirname, '..');
+const repoRoot = join(import.meta.dirname, '..', '..');
 
 /** 今の時刻を、手元のタイムゾーンの ISO 8601（2026-12-04T16:10:00+09:00）で返す。 */
 function localIsoNow(): string {
@@ -56,7 +56,7 @@ if (options.pdfs.length > 0) console.log(`手元の PDF：${options.pdfs.map((p)
 console.log('');
 
 const cli = createRequire(import.meta.url).resolve('@playwright/test/cli');
-const result = spawnSync(process.execPath, [cli, 'test', '-c', join('bench', 'playwright.config.ts')], {
+const result = spawnSync(process.execPath, [cli, 'test', '-c', join('bench', 'speed', 'playwright.config.ts')], {
   cwd: repoRoot,
   stdio: 'inherit',
   env: { ...process.env, [ENV_RUNS]: String(options.runs), [ENV_PDFS]: JSON.stringify(options.pdfs) },

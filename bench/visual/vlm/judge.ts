@@ -1,13 +1,13 @@
 // 見た目のベンチマークの VLM の採点。ケースごとの pair.png を claude -p に渡し、RUBRIC.md「VLM の採点」の 4 つの観点で採点させて vlm.json に書く（ADR-0016、RUBRIC.md）。
-// 使い方：node bench/visual/judge.ts --out <出力先> [--model sonnet] [--concurrency 16] [--cases id1,id2]
+// 使い方：node bench/visual/vlm/judge.ts --out <出力先> [--model sonnet] [--concurrency 16] [--cases id1,id2]
 
 import { spawn } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { isAbsolute, join, resolve } from 'node:path';
-import { which } from '../../scripts/tools.ts';
-import { ID_PATTERN, caseDir, type Metrics, type Vlm } from './case-types.ts';
-import { DEFAULT_CONCURRENCY, DEFAULT_MODEL, MAX_CONCURRENCY, parseCaseList, printable } from './options.ts';
+import { which } from '../../../scripts/tools.ts';
+import { ID_PATTERN, caseDir, type Metrics, type Vlm } from '../shared/case-types.ts';
+import { DEFAULT_CONCURRENCY, DEFAULT_MODEL, MAX_CONCURRENCY, parseCaseList, printable } from '../shared/options.ts';
 
 /**
  * 1 回の呼び出しの上限。
@@ -24,7 +24,7 @@ const MAX_STDOUT = 4 * 1024 * 1024;
 const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
 const MODEL_PATTERN = /^[a-z0-9.-]+$/;
 
-const rubricPath = join(import.meta.dirname, 'RUBRIC.md');
+const rubricPath = join(import.meta.dirname, '..', '..', 'docs', 'RUBRIC.md');
 
 export type Scores = NonNullable<Vlm['scores']>;
 export const CRITERIA = ['content', 'structure', 'typography', 'fidelity'] as const;

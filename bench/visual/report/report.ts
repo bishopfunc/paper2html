@@ -1,5 +1,5 @@
 // 見た目のベンチマークの報告。ケースごとのルールの点と VLM の点から総合の点と評価を求め、results.csv と report.html を書く（ADR-0016、RUBRIC.md「総合の点と評価」）。
-// 使い方：node bench/visual/report.ts --out <出力先> --benchmark <benchmarks/*.json のパス>
+// 使い方：node bench/visual/report/report.ts --out <出力先> --benchmark <benchmarks/*.json のパス>
 
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -12,8 +12,8 @@ import {
   type Metrics,
   type RunInfo,
   type Vlm,
-} from './case-types.ts';
-import { printable } from './options.ts';
+} from '../shared/case-types.ts';
+import { printable } from '../shared/options.ts';
 
 export type Grade = 'A' | 'B' | 'C' | 'D';
 

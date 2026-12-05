@@ -164,7 +164,7 @@ npm run e2e:real -- ~/Downloads/3505246.pdf   # https://dl.acm.org/doi/pdf/10.11
   ボットの確認を避ける仕組みは作らない。
 - 第三者の論文なので、PDF をリポジトリに置かず、コミットしない（[testing.md](testing.md)「テスト用のデータ」）。
   ローカルの HTTP サーバーは、ファイル名ではなく `local-<番号>.pdf` のパスで配る。
-- 引数の検査（普通のファイル、100 MB 以下、先頭の 1024 バイトに `%PDF-`）は `npm run bench` と同じ `bench/options.ts` を使う。
+- 引数の検査（普通のファイル、100 MB 以下、先頭の 1024 バイトに `%PDF-`）は `npm run bench` と同じ `bench/speed/options.ts` を使う。
 - 報告とスクリーンショットは `playwright-report/real/` と `test-results/real/` に書く（どちらもコミットしない）。
 - 論文の URL、確かめた日付、結果は、PR の本文の「手動でしか確かめられないこと」に書く。
 - CI では流さない。

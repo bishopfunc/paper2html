@@ -8,7 +8,7 @@
 # ///
 """見た目のベンチマークの、PDF の切り抜き（prepare）とルールの採点（score）。
 
-採点の式と基準の正本は bench/visual/RUBRIC.md、ファイルの受け渡しは bench/visual/README.md「出力」と case-types.ts（ADR-0016）。
+採点の式と基準の正本は bench/docs/RUBRIC.md、ファイルの受け渡しは bench/docs/visual.md「出力のディレクトリ」と bench/visual/shared/case-types.ts（ADR-0016）。
 """
 
 from __future__ import annotations
@@ -1256,7 +1256,7 @@ def cmd_score(args: argparse.Namespace) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(
-        description="見た目のベンチマークの PDF の切り抜きとルールの採点（bench/visual/RUBRIC.md）"
+        description="見た目のベンチマークの PDF の切り抜きとルールの採点（bench/docs/RUBRIC.md）"
     )
     sub = ap.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("prepare", help="PDF の切り抜きを描き、pdf.json を書く")

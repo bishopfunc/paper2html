@@ -1,8 +1,8 @@
 // 見た目のベンチマークの報告と VLM の採点の、純粋な部分の単体テスト（RUBRIC.md「総合の点と評価」「VLM の採点」、ADR-0016）。
 
 import { describe, expect, it } from 'vitest';
-import type { Case, Metrics, Vlm } from './case-types.ts';
-import { parseJudgement, parseStreamOutput, rubricVlmSection, vlmScoreOf } from './judge.ts';
+import type { Case, Metrics, Vlm } from '../shared/case-types.ts';
+import { parseJudgement, parseStreamOutput, rubricVlmSection, vlmScoreOf } from '../vlm/judge.ts';
 import {
   buildCsv,
   buildRow,
@@ -14,7 +14,7 @@ import {
   finalScoreOf,
   gradeOf,
   overallScore,
-} from './report.ts';
+} from '../report/report.ts';
 
 const baseCase: Case = {
   id: 'text-title',

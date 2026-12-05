@@ -15,7 +15,7 @@
     "build:site": "vite build -c vite.site.config.ts",
     "e2e": "npm run build && npm run build:site && playwright test",
     "e2e:real": "npm run build && npm run build:site && node e2e/real/run.ts",
-    "bench": "npm run build && npm run build:site && node bench/run.ts",
+    "bench": "npm run build && npm run build:site && node bench/speed/run.ts",
     "bench:visual": "npm run build && node bench/visual/run.ts",
     "fixtures": "node scripts/fixtures.ts",
     "icons": "node scripts/make-icons.ts",

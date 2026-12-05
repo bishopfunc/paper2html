@@ -13,6 +13,7 @@ npm run bench:visual -- --model opus --concurrency 4   # VLM のモデルと、�
 ```
 
 `npm run bench:visual` は、`npm run build` で `dist/` に拡張を作ってから `node bench/visual/run.ts` を起こす。
+各段のコードは段ごとのディレクトリ（`capture/`、`rule/`、`vlm/`、`report/`）に分けてある（下の「ファイル」）。
 
 | 引数 | 既定 | 意味 |
 |---|---|---|
@@ -80,33 +81,28 @@ outputs/<YYYYMMDD_HHMMSS>_<benchmark>/
   cases/<id>/vlm.json              judge.ts：観点ごとの点、VLM の点、減点の理由、モデル
 ```
 
-JSON の座標は、どれもその PNG の左上からの px で、各 JSON の型は [case-types.ts](case-types.ts) に書く。
+JSON の座標は、どれもその PNG の左上からの px で、各 JSON の型は [shared/case-types.ts](../visual/shared/case-types.ts) に書く。
 `results.csv` の列は `id,category,subcategory,mode,found,rule_score,vlm_score,final_score,grade,vlm_status`、指標の列、`vlm_content,vlm_structure,vlm_typography,vlm_fidelity,vlm_comment` の順。
 
 ## ファイル
 
 | ファイル | 役割 |
 |---|---|
-| [run.ts](run.ts) | `npm run bench:visual` の入口。引数を確かめ、PDF を取得して sha256 を確かめ、出力先を作り、各段を起こして時間を `run.json` に書く |
-| [options.ts](options.ts) | 引数の検査と、入口から `capture.spec.ts` へ渡す環境変数の検査 |
-| [options.test.ts](options.test.ts) | 引数と環境変数の検査の単体テスト（`npm run check` の Vitest が流す） |
-| [case-types.ts](case-types.ts) | `benchmarks/*.json` と、ケースごとの JSON の型と検査 |
-| [capture.spec.ts](capture.spec.ts) | Playwright で拡張を読み込んだ Chromium の viewer を開き、ケースごとに `render.png` と `render.json` を書く |
-| [playwright.config.ts](playwright.config.ts) | 撮影の Playwright の設定 |
-| [score.py](score.py) | `prepare`（PDF の切り抜き）と `score`（ルールの採点、印、`pair.png`）。PEP 723 で依存を固定し、`uv run` で動かす |
-| [test_score.py](test_score.py) | `score.py` の指標と正規化の単体テスト |
-| [judge.ts](judge.ts) | `claude -p` で VLM の点を求め、`vlm.json` を書く |
-| [report.ts](report.ts) | `results.csv`、`report.html`、`summary.md` を書く |
-| [report.test.ts](report.test.ts) | 総合の点、等級、`results.csv`、`summary.md` と、`judge.ts` の VLM の出力の読み取り（`parseJudgement`、`parseStreamOutput`）の単体テスト（`npm run check` の Vitest が流す） |
+| [visual/run.ts](../visual/run.ts) | `npm run bench:visual` の入口。引数を確かめ、PDF を取得して sha256 を確かめ、出力先を作り、各段を起こして時間を `run.json` に書く |
+| [visual/benchmarks/](../visual/benchmarks/) | ベンチマークごとの論文の URL と sha256、viewport、ケースの一覧 |
+| [visual/shared/](../visual/shared/) | 段の間で共有するもの。`case-types.ts`（`benchmarks/*.json` とケースごとの JSON の型と検査）と `options.ts`（引数と、入口から撮影へ渡す環境変数の検査） |
+| [visual/capture/](../visual/capture/) | 1. 表示の撮影。`capture.spec.ts` が Playwright で拡張を読み込んだ Chromium の viewer を開き、ケースごとに `render.png` と `render.json` を書く。設定は `playwright.config.ts` |
+| [visual/rule/](../visual/rule/) | 2. PDF の切り抜きとルールの採点（Python）。`score.py` の `prepare` が切り抜き、`score` が指標、印、`pair.png` を作る。PEP 723 で依存を固定し、`uv run` で動かす。単体テストは `test_score.py` |
+| [visual/vlm/](../visual/vlm/) | 3. VLM の採点。`judge.ts` が `claude -p` で VLM の点を求め、`vlm.json` を書く |
+| [visual/report/](../visual/report/) | 4. 報告。`report.ts` が `results.csv`、`report.html`、`summary.md` を書く |
+| [visual/test/](../visual/test/) | TypeScript の単体テスト（`npm run check` の Vitest が流す）。`options.test.ts`（引数と環境変数）、`report.test.ts`（総合の点、評価、CSV、`summary.md`、VLM の出力の読み取り）、`benchmark-doc.test.ts`（BENCHMARK.md のケースの表と attention.json の突き合わせ、ケースの検査） |
 | [RUBRIC.md](RUBRIC.md) | 採点の式と基準の正本と、その版 |
 | [BENCHMARK.md](BENCHMARK.md) | ベンチマークの説明。評価の流れと方法、ケースごとに確かめること、基準の点 |
-| [benchmark-doc.test.ts](benchmark-doc.test.ts) | BENCHMARK.md のケースの表と attention.json が食い違わないことと、ケースの検査の単体テスト（`npm run check` の Vitest が流す） |
-| [benchmarks/](benchmarks/) | ベンチマークごとの論文の URL と sha256、viewport、ケースの一覧 |
 
 `score.py` の単体テストは `npm run check` に入っていないので、`score.py` を変えたら手で流す。
 
 ```sh
-uv run bench/visual/test_score.py
+uv run bench/visual/rule/test_score.py
 ```
 
 ## ケースを足す

@@ -4,11 +4,11 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, test } from 'vitest';
-import { parseBenchmark, type Benchmark } from './case-types.ts';
+import { parseBenchmark, type Benchmark } from '../shared/case-types.ts';
 
 const dir = import.meta.dirname;
-const benchmark: Benchmark = parseBenchmark(JSON.parse(readFileSync(join(dir, 'benchmarks', 'attention.json'), 'utf8')));
-const doc = readFileSync(join(dir, 'BENCHMARK.md'), 'utf8');
+const benchmark: Benchmark = parseBenchmark(JSON.parse(readFileSync(join(dir, '..', 'benchmarks', 'attention.json'), 'utf8')));
+const doc = readFileSync(join(dir, '..', '..', 'docs', 'BENCHMARK.md'), 'utf8');
 
 /** 「## ケース」の最初の表（ID、ページ、mode、確かめること）の行を読む。 */
 function caseTableRows(): { id: string; page: string; mode: string }[] {

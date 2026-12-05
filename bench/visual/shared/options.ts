@@ -3,7 +3,7 @@
 
 import { isAbsolute, join, resolve } from 'node:path';
 import { ID_PATTERN, type Benchmark } from './case-types.ts';
-import { printable } from '../options.ts';
+import { printable } from '../../speed/options.ts';
 
 export { printable };
 
@@ -37,7 +37,7 @@ export interface VisualOptions {
 }
 
 /** benchmarks/ のディレクトリ。 */
-export const benchmarksDir = join(import.meta.dirname, 'benchmarks');
+export const benchmarksDir = join(import.meta.dirname, '..', 'benchmarks');
 
 function value(args: readonly string[], i: number, name: string): string {
   const v = args[i + 1];

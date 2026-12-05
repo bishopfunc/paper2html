@@ -7,7 +7,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync 
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { chromium } from '@playwright/test';
-import { parseBenchmark, type Benchmark, type RunInfo, type Timings } from './case-types.ts';
+import { parseBenchmark, type Benchmark, type RunInfo, type Timings } from './shared/case-types.ts';
 import {
   ENV_BENCHMARK,
   ENV_CASES,
@@ -18,8 +18,8 @@ import {
   printable,
   runDirName,
   type VisualOptions,
-} from './options.ts';
-import { MAX_PDF_BYTES } from '../options.ts';
+} from './shared/options.ts';
+import { MAX_PDF_BYTES } from '../speed/options.ts';
 import { which } from '../../scripts/tools.ts';
 
 const repoRoot = join(import.meta.dirname, '..', '..');
@@ -135,7 +135,7 @@ function git(args: readonly string[]): string | null {
 /** RUBRIC.md の「- 版：N」の N。読めなければ null。 */
 function rubricVersion(): number | null {
   try {
-    const m = /^- 版：(\d+)\s*$/m.exec(readFileSync(join(visualDir, 'RUBRIC.md'), 'utf8'));
+    const m = /^- 版：(\d+)\s*$/m.exec(readFileSync(join(visualDir, '..', 'docs', 'RUBRIC.md'), 'utf8'));
     return m?.[1] === undefined ? null : Number(m[1]);
   } catch {
     return null;
@@ -211,7 +211,7 @@ async function main(options: VisualOptions): Promise<boolean> {
   const score = (sub: string, extra: readonly string[]): string[] => [
     'run',
     '--quiet',
-    join('bench', 'visual', 'score.py'),
+    join('bench', 'visual', 'rule', 'score.py'),
     sub,
     '--benchmark',
     options.benchmarkPath,
@@ -225,7 +225,7 @@ async function main(options: VisualOptions): Promise<boolean> {
   // PDF の切り抜きと viewer の撮影は互いに依らないので、並列に流す。
   const [prepare, capture] = await Promise.all([
     runPhase('prepare', uvBin, score('prepare', ['--pdf', pdf.path])),
-    runPhase('capture', process.execPath, [cli, 'test', '-c', join('bench', 'visual', 'playwright.config.ts')], {
+    runPhase('capture', process.execPath, [cli, 'test', '-c', join('bench', 'visual', 'capture', 'playwright.config.ts')], {
       ...process.env,
       [ENV_BENCHMARK]: options.benchmarkPath,
       [ENV_PDF]: pdf.path,
@@ -244,7 +244,7 @@ async function main(options: VisualOptions): Promise<boolean> {
   }
   if (ok && options.vlm) {
     const r = await runPhase('judge', process.execPath, [
-      join('bench', 'visual', 'judge.ts'),
+      join('bench', 'visual', 'vlm', 'judge.ts'),
       '--out',
       out,
       '--model',
@@ -261,7 +261,7 @@ async function main(options: VisualOptions): Promise<boolean> {
   save();
   if (ok) {
     const r = await runPhase('report', process.execPath, [
-      join('bench', 'visual', 'report.ts'),
+      join('bench', 'visual', 'report', 'report.ts'),
       '--out',
       out,
       '--benchmark',

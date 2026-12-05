@@ -59,7 +59,7 @@ jobs:
           # score.py の PEP 723 の requires-python（==3.13.*）とそろえる。
           python-version: '3.13'
           enable-cache: true
-          cache-dependency-glob: 'bench/visual/*.py'
+          cache-dependency-glob: 'bench/visual/rule/*.py'
           cache-python: true
       # 論文の PDF は benchmarks/*.json の URL と sha256 で固定しているので、JSON が変わらない限り取得し直さない。
       # arXiv への要求を実行のたびに出さないため。中身は run.ts が sha256 で確かめる。

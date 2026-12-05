@@ -5,10 +5,10 @@
 // 段階ごとの measure（Worker と pdf.js と WASM の読み込み、抽出、複製、変換、KaTeX、最初の描画）は、各段階の担当が viewer に足すと、ここに自動で出る。
 // reader に渡す前に図と画像にする数式をすべて描く時間（pdf2html:render-all）と、取得を終えてから reader に渡す文書ができるまで
 // （pdf2html:reader-document）も出す。1 秒の目標とは比べない（設計書 14 章「速さ」、ADR-0011）。
-// 入口は bench/run.ts（npm run bench）で、機種と日付はそちらが出す。結果は PR の本文に書く（docs/dev/testing.md）。
+// 入口は bench/speed/run.ts（npm run bench）で、機種と日付はそちらが出す。結果は PR の本文に書く（docs/dev/testing.md）。
 
 import type { CDPSession, Page } from '@playwright/test';
-import { expect, fixturePdfNames, test } from '../e2e/fixtures.ts';
+import { expect, fixturePdfNames, test } from '../../e2e/fixtures.ts';
 import { TARGET_MS, benchTitle, median, readEnv } from './options.ts';
 
 const { runs: RUNS, pdfs: localPdfs } = readEnv(process.env);

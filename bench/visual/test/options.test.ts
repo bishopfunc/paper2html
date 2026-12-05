@@ -3,7 +3,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { caseDir, parseBenchmark } from './case-types.ts';
+import { caseDir, parseBenchmark } from '../shared/case-types.ts';
 import {
   DEFAULT_CONCURRENCY,
   DEFAULT_MODEL,
@@ -16,7 +16,7 @@ import {
   parseArgs,
   readCaptureEnv,
   runDirName,
-} from './options.ts';
+} from '../shared/options.ts';
 
 const cwd = '/work/here';
 const root = '/repo';

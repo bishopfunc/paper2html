@@ -4,10 +4,10 @@
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Locator, Page } from '@playwright/test';
-import { expect, test } from '../../e2e/fixtures.ts';
-import { waitForConversion } from '../../e2e/layout-checks.ts';
-import { caseDir, parseBenchmark, type Case, type RenderInfo, type Word } from './case-types.ts';
-import { checkCases, readCaptureEnv } from './options.ts';
+import { expect, test } from '../../../e2e/fixtures.ts';
+import { waitForConversion } from '../../../e2e/layout-checks.ts';
+import { caseDir, parseBenchmark, type Case, type RenderInfo, type Word } from '../shared/case-types.ts';
+import { checkCases, readCaptureEnv } from '../shared/options.ts';
 
 const env = readCaptureEnv(process.env);
 const benchmark = parseBenchmark(JSON.parse(readFileSync(env.benchmarkPath, 'utf8')));
