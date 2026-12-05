@@ -107,6 +107,11 @@ jobs:
     if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: [self-hosted, macOS, agy, '${{ github.event.pull_request.user.login || github.actor }}']
     timeout-minutes: 20
+    # 結果を PR にコメントするので、このジョブだけ PR に書ける。
+    # ジョブは同じリポジトリのブランチからの PR だけで動き、その作者はもともとリポジトリに書けるので、権限は広がらない。
+    permissions:
+      contents: read
+      pull-requests: write
     # 作者のランナーは 1 台なので、同じ PR の古い実行は新しい実行で止める。
     concurrency:
       group: quality-bench-vlm-${{ github.ref }}
@@ -142,6 +147,7 @@ jobs:
             cat "$f" >> "$GITHUB_STEP_SUMMARY"
           done
       - name: 報告（report.html、ケースの画像、results.csv）を残す
+        id: upload
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -149,3 +155,47 @@ jobs:
           path: outputs/
           retention-days: 14
           if-no-files-found: warn
+      # PR の会話から報告にたどれるよう、要約と artifact のリンクを PR にコメントする。
+      # 同じ PR では、印（<!-- quality-bench-vlm -->）で始まる github-actions のコメントを書き換え、コメントを増やさない。
+      # 外から来る値（PR の番号、URL）は env で渡し、run の中に式で埋め込まない（docs/dev/security.md）。
+      - name: 結果を PR にコメントする
+        if: always() && github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          ARTIFACT_URL: ${{ steps.upload.outputs.artifact-url }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          JOB_STATUS: ${{ job.status }}
+        run: |
+          marker='<!-- quality-bench-vlm -->'
+          body="$RUNNER_TEMP/quality-bench-comment.md"
+          {
+            echo "$marker"
+            echo '## 見た目のベンチマーク（PR の作者の Mac で、agy で採点）'
+            echo
+            echo "コミット ${HEAD_SHA:0:7}、ジョブの結果：${JOB_STATUS}、[実行のログ](${RUN_URL})"
+            echo
+            if [ -n "$ARTIFACT_URL" ]; then
+              echo "報告（report.html、ケースの画像、results.csv）：[quality-bench-report-vlm](${ARTIFACT_URL})（14 日で消える）"
+            else
+              echo '報告の artifact はない。実行のログを確かめる。'
+            fi
+            echo
+            shopt -s nullglob
+            files=(outputs/*/summary.md)
+            if [ ${#files[@]} -gt 0 ]; then
+              # summary.md の見出しを、コメントの見出しより 1 段下げる。
+              sed -e '1s/^## /### /' "${files[@]}"
+            else
+              echo '要約（summary.md）はない。'
+            fi
+          } > "$body"
+          id=$(gh api "repos/$REPO/issues/$PR_NUMBER/comments" --paginate \
+            --jq ".[] | select(.user.login == \"github-actions[bot]\" and (.body | startswith(\"$marker\"))) | .id" | head -n 1)
+          if [ -n "$id" ]; then
+            gh api -X PATCH "repos/$REPO/issues/comments/$id" -F "body=@$body" > /dev/null
+          else
+            gh pr comment "$PR_NUMBER" --repo "$REPO" --body-file "$body"
+          fi
