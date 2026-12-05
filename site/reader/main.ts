@@ -5,9 +5,11 @@
 import 'katex/dist/katex.min.css';
 import '../../extension/src/viewer/tokens.css';
 import '../../extension/src/viewer/viewer.css';
+import '../../extension/src/viewer/reference-card.css';
 import './reader.css';
 import { createCopyTex } from '../../extension/src/shared/dom/copy-tex.ts';
 import { setupTocToggle } from '../../extension/src/shared/dom/toc-toggle.ts';
+import { setupReferenceCards } from '../../extension/src/shared/dom/reference-card.ts';
 import { applyPaperSizes } from '../../extension/src/shared/dom/paper-sizes.ts';
 import { parseReaderFragment, type ReaderDocument } from '../../extension/src/shared/reader-messages.ts';
 import { attachImages, buildReaderView } from './render.ts';
@@ -57,6 +59,7 @@ function showDocument(readerDoc: ReaderDocument): boolean {
   applyPaperSizes(els.layout, readerDoc.sizes);
   els.article.replaceChildren(view.article);
   attachImages(els.article, readerDoc.images, (blob) => URL.createObjectURL(blob));
+  setupReferenceCards(els.article, { prefix: 'reader' });
   if (view.toc !== null) {
     els.toc.replaceChildren(view.toc);
     els.toc.hidden = false;
