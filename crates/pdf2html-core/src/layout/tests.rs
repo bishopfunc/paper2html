@@ -147,6 +147,25 @@ fn 段の境を横切る行がなく左の段が_5_行に満たないページ�
 }
 
 #[test]
+fn 一段組みのページで左に寄った短い行が縦に並んでも段の境の候補にしない() {
+    // 1 段組み（本文は 50〜545 pt）の本文の行のあとに、表の行や別行数式のような短い行が 6 行続く（math-cm.tex、tables.tex）。
+    // 短い行の右端（330 pt）の右に、どの行も覆わない区間ができるが、短い行は左の段の幅いっぱいに広がらない。
+    let mut d = Doc::new();
+    d.page(595, 842);
+    for r in 0..3 {
+        d.text(&format!("{:x<99}", format!("body{r}")), 50, 100 + r * 12);
+    }
+    for r in 0..6 {
+        d.text(&format!("cell{r} 0.9 12"), 240, 150 + r * 12);
+    }
+    let lines = crate::lines::build_page_lines(&d.build(), 0).0;
+    assert_eq!(
+        column_gap_candidate(&lines, 595 * PT, 842 * PT, 10 * PT),
+        None
+    );
+}
+
+#[test]
 fn 段間が中央からずれたページでも段の境を見つける() {
     // 左の段は 30〜250 pt、右の段は 268〜488 pt（ページの幅 540 pt の中央は 270 pt）。
     let mut d = Doc::new();
@@ -333,6 +352,89 @@ fn 番号まで太字で直後が太字でないキャプションの始まり�
     let input = d.build();
     let (ls, _) = lines::build_page_lines(&input, 0);
     assert!(caption_start(&input, &ls[0]));
+}
+
+/// 左の段の途中に図（`top`〜`top + 50` pt）を置いたページ。左の段は図の上に 4 行、下に 4 行、
+/// 右の段は図の高さを含めて 13 行の本文が続く。図の外接矩形は呼び出し側が置く。
+fn figure_in_left_column(d: &mut Doc) {
+    for r in 0..4 {
+        d.text(&pad(&format!("L{}", r + 1)), 50, 100 + r * 12);
+        d.text(&pad(&format!("L{}", r + 5)), 50, 210 + r * 12);
+    }
+    for r in 0..13 {
+        d.text(&pad(&format!("R{}", r + 1)), 315, 100 + r * 12);
+    }
+}
+
+fn left_and_right(n_left: i32, n_right: i32) -> Vec<Vec<String>> {
+    vec![
+        (1..=n_left).map(|r| format!("L{r}")).collect(),
+        (1..=n_right).map(|r| format!("R{r}")).collect(),
+    ]
+}
+
+#[test]
+fn 段の中の図の_pathbox_が段間にはみ出しても右の段に入り込まなければ全幅の帯にしない() {
+    let mut d = Doc::new();
+    d.page(595, 842);
+    figure_in_left_column(&mut d);
+    // 段の境の候補（280〜315 pt）に 10 pt はみ出すが、右の段には入らない。
+    d.path(60, 145, 230, 50);
+    let input = d.build();
+    let order = test_flow::reading_order(&input);
+    assert_eq!(
+        first_words(column_texts(&input, &order)),
+        left_and_right(8, 13)
+    );
+}
+
+#[test]
+fn 隣の段の本文と縦に重なる_pathbox_と_imageref_は両方の段に入り込んでも全幅の帯にしない() {
+    for image in [false, true] {
+        let mut d = Doc::new();
+        d.page(595, 842);
+        figure_in_left_column(&mut d);
+        // クリップの外まで広がった外接矩形。右の段の本文の行に重なる。
+        if image {
+            d.image(40, 145, 360, 50);
+        } else {
+            d.path(40, 145, 360, 50);
+        }
+        let input = d.build();
+        let order = test_flow::reading_order(&input);
+        assert_eq!(
+            first_words(column_texts(&input, &order)),
+            left_and_right(8, 13),
+            "image: {image}"
+        );
+    }
+}
+
+#[test]
+fn 両方の段に段の幅の_4_分の_1_以上入り込み隣に本文のない_pathbox_と_imageref_は全幅の帯にする() {
+    for image in [false, true] {
+        let mut d = Doc::new();
+        d.page(595, 842);
+        two_columns(&mut d, 100, 6, "a");
+        // 2 段にわたる図。左右の段にそれぞれ 4 分の 1（57.5 pt）を少し超えて入り込み、中のラベルは段の境を横切らない。
+        if image {
+            d.image(220, 180, 155, 50);
+        } else {
+            d.path(220, 180, 155, 50);
+        }
+        d.text("left", 230, 210).text("right", 330, 210);
+        two_columns(&mut d, 260, 6, "b");
+        let input = d.build();
+        let order = test_flow::reading_order(&input);
+        let texts = first_words(column_texts(&input, &order));
+        assert_eq!(texts.len(), 5, "image: {image}");
+        assert_eq!(texts[0][0], "aL1");
+        assert_eq!(texts[1][0], "aR1");
+        assert_eq!(texts[2], vec!["left right"], "image: {image}");
+        assert!(order.columns[2].full_width);
+        assert_eq!(texts[3][0], "bL1");
+        assert_eq!(texts[4][0], "bR1");
+    }
 }
 
 proptest! {

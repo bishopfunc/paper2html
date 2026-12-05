@@ -215,6 +215,9 @@ mod tests {
     const ONECOL: &str = include_str!("../../../fixtures/extracted/onecol.json");
     const TWOCOL: &str = include_str!("../../../fixtures/extracted/twocol.json");
     const PAPER: &str = include_str!("../../../fixtures/extracted/paper.json");
+    const ACM_FRONT: &str = include_str!("../../../fixtures/extracted/acm-front.json");
+    const ACM_HYPHEN: &str = include_str!("../../../fixtures/extracted/acm-hyphen.json");
+    const ACM_COLUMNS: &str = include_str!("../../../fixtures/extracted/acm-columns.json");
 
     #[test]
     fn 一段組みの段落をソースの順に読む() {
@@ -388,6 +391,15 @@ mod tests {
     }
 
     #[test]
+    fn 段落の前のほうに数式がある行でも行末で分けた語のハイフンを除く() {
+        // paper.tex の `let $k$ be the window length` は、2 段組みで `win-` と `dow` の行に分かれる。
+        let out = run("paper", PAPER);
+        let text = all_text(&out);
+        assert!(text.contains("be the window length"), "{text}");
+        assert!(!text.contains("win- dow"), "{text}");
+    }
+
+    #[test]
     fn 横に並べた著者は左右の段に分けずに著者にする() {
         let out = run("paper", PAPER);
         assert_eq!(
@@ -398,5 +410,566 @@ mod tests {
             String::from_utf8_lossy(&out.authors),
             "Alice Example Bob Example"
         );
+    }
+
+    // acm-front.tex は acmart の journal 形式（acmtog）で、概要に見出しがなく、概要と最初の見出しの間に
+    // CCS Concepts、キーワード、助成の脚注、著作権の欄、ACM Reference Format がはさまる。期待値はソースから書いた。
+
+    /// HTML のうち、概要の節（`<section class="abstract">`）の中身。
+    fn abstract_section(out: &ConvertOutput) -> String {
+        let html = String::from_utf8(out.html.clone()).unwrap_or_default();
+        let open = "<section class=\"abstract\">";
+        let start = html.find(open).unwrap_or_else(|| panic!("概要の節がない"));
+        let rest = &html[start..];
+        let end = rest.find("</section>").unwrap_or(rest.len());
+        rest[..end].to_string()
+    }
+
+    #[test]
+    fn acmart_の見出しのない概要で著者は題名の直後の行だけにする() {
+        let out = run("acm-front", ACM_FRONT);
+        assert_eq!(
+            String::from_utf8_lossy(&out.title),
+            "Front Matter Without an Abstract Heading"
+        );
+        let authors = String::from_utf8_lossy(&out.authors).into_owned();
+        assert!(authors.starts_with("ALICE EXAMPLE"), "{authors}");
+        for s in [
+            "Abstract sentence one",
+            "CCS Concepts",
+            "Permission to make",
+        ] {
+            assert!(!authors.contains(s), "{s} が著者に入った：{authors}");
+        }
+    }
+
+    #[test]
+    fn acmart_の見出しのない概要は_ccs_concepts_の手前までにする() {
+        let out = run("acm-front", ACM_FRONT);
+        let html = String::from_utf8(out.html.clone()).unwrap_or_default();
+        assert!(
+            html.starts_with("<section class=\"abstract\"><p data-testid=\"viewer-paragraph\">Abstract sentence one begins the abstract."),
+            "{}",
+            &html[..html.len().min(300)]
+        );
+        let section = abstract_section(&out);
+        assert!(!section.contains("CCS Concepts"), "{section}");
+        assert!(!section.contains("ACM Reference Format"), "{section}");
+    }
+
+    #[test]
+    fn acmart_の_ccs_concepts_と著作権の欄は見出しのない節の段落に残す() {
+        let out = run("acm-front", ACM_FRONT);
+        let html = String::from_utf8(out.html.clone()).unwrap_or_default();
+        let paragraphs: Vec<String> = elements(&html)
+            .into_iter()
+            .filter(|(n, _)| n == "p")
+            .map(|(_, t)| t)
+            .collect();
+        for s in ["CCS Concepts", "Permission to make"] {
+            let n = paragraphs.iter().filter(|p| p.contains(s)).count();
+            assert_eq!(n, 1, "{s} を含む段落の数");
+        }
+        assert_eq!(
+            headings(&out),
+            vec![
+                h("h2", "1 Introduction"),
+                h("h3", "1.1 Motivation"),
+                h("h2", "2 Method"),
+            ]
+        );
+        assert_eq!(paragraph_starts(&out), expected_starts(3));
+    }
+
+    // acm-hyphen.tex は acmart の journal 形式（acmtog）で、題名と所属と本文の段落の行末に、
+    // 行末で分けた語（\newline と \linebreak で分ける位置を決めたもの）を置く。期待値はソースから書いた。
+
+    #[test]
+    fn acmart_の題名と著者の行末で分けた語のハイフンを除く() {
+        let out = run("acm-hyphen", ACM_HYPHEN);
+        let title = String::from_utf8_lossy(&out.title).into_owned();
+        assert_eq!(
+            title,
+            "Joining Words That Were Split at the End of a Line in a Long Hyphenated Title"
+        );
+        let authors = String::from_utf8_lossy(&out.authors).into_owned();
+        assert!(authors.contains("Department of Typography"), "{authors}");
+        assert!(!authors.contains("Depart-"), "{authors}");
+    }
+
+    #[test]
+    fn acmart_の段落で同じ行の前のほうに数式があっても行末で分けた語のハイフンを除く() {
+        let out = run("acm-hyphen", ACM_HYPHEN);
+        let text = all_text(&out);
+        for s in [
+            "be the number of samples in each window of the signal.",
+            "and then splits the word separately at the end of the line.",
+        ] {
+            assert!(text.contains(s), "{s} がない：{text}");
+        }
+        assert!(!text.contains("win- dow"), "{text}");
+        assert!(!text.contains("sepa- rately"), "{text}");
+    }
+
+    #[test]
+    fn acmart_の段落で行末のハイフンが数式の字形ならつなぎ直さない() {
+        // `$x$-` は、ハイフンを含めて 1 つのインライン数式になる。数式の後ろには空白を入れて次の行の語を続ける。
+        let out = run("acm-hyphen", ACM_HYPHEN);
+        let html = String::from_utf8(out.html.clone()).unwrap_or_default();
+        assert!(
+            html.contains("data-testid=\"viewer-math\"></span> axis and must stay as it is."),
+            "{html}"
+        );
+    }
+
+    // acm-columns.tex は acmart の journal 形式（acmtog）の 2 段組みで、段の中の図の外接矩形が段間や隣の段にはみ出す。
+    // ランニングヘッダーとフッターは上端と下端から 6% より内側にあり、1 ページ目の右の余白に論文番号の 42 を刷る。
+    // 期待値はソースから書いた。
+
+    /// HTML の `<figcaption>` の中身（タグを除いたもの）の列。
+    fn figcaptions(out: &ConvertOutput) -> Vec<String> {
+        let html = String::from_utf8(out.html.clone()).unwrap_or_default();
+        html.split("<figcaption>")
+            .skip(1)
+            .map(|rest| strip_tags(rest.split("</figcaption>").next().unwrap_or("")))
+            .collect()
+    }
+
+    #[test]
+    fn acmart_の段の中の図のパスが段間や隣の段にはみ出しても段落をソースの順に読む() {
+        let out = run("acm-columns", ACM_COLUMNS);
+        assert_eq!(paragraph_starts(&out), expected_starts(35));
+    }
+
+    #[test]
+    fn acmart_の見出しはソースの節と小節に一致し隣の段の図の高さにある見出しも落とさない() {
+        let out = run("acm-columns", ACM_COLUMNS);
+        assert_eq!(
+            headings(&out),
+            vec![
+                h("h2", "1 Introduction"),
+                h("h2", "2 Clipped Drawings"),
+                h("h3", "2.1 Spilling Frames"),
+                h("h3", "2.2 More Text"),
+                h("h2", "3 Side by Side"),
+                h("h2", "4 Conclusion"),
+            ]
+        );
+    }
+
+    #[test]
+    fn acmart_のランニングヘッダーとフッターと余白の論文番号を本文と見出しと目次に入れない() {
+        let out = run("acm-columns", ACM_COLUMNS);
+        let text = all_text(&out);
+        for s in [
+            "42:2 •",
+            "42:4 •",
+            "Spill Over • 42:3",
+            "Spill Over • 42:5",
+            "Publication date",
+        ] {
+            assert!(!text.contains(s), "{s} が本文に残った");
+        }
+        assert!(
+            headings(&out).iter().all(|(_, t)| t != "42"),
+            "{:?}",
+            headings(&out)
+        );
+        assert!(
+            out.toc
+                .iter()
+                .all(|t| t.number != b"42" && t.id != b"sec-42"),
+            "論文番号が目次に入った"
+        );
+    }
+
+    #[test]
+    fn acmart_の段の中の図と左右に並んだ図と_2_段にわたる図のキャプションはそれぞれの図になる() {
+        let out = run("acm-columns", ACM_COLUMNS);
+        assert_eq!(
+            figcaptions(&out),
+            vec![
+                "Fig. 1. A clipped curve whose path runs far into both columns.",
+                "Fig. 2. A wide drawing that spans both columns of the page.",
+                "Fig. 3. An ellipse that is one em wider than the column.",
+                "Fig. 4. The left drawing of a pair beside each other.",
+                "Fig. 5. The right drawing of a pair beside each other.",
+            ]
+        );
+    }
+
+    // memo.tex は、題名と著者の後ろに節の見出しのない両端揃えの段落だけが 2 ページ続く文書で、
+    // 1 ページ目の最も下の行に、下端から 6〜12% の範囲で 1 回だけ現れる数字だけの表の行（`2019 128 7`）を置く。
+    const MEMO: &str = include_str!("../../../fixtures/extracted/memo.json");
+
+    #[test]
+    fn 見出しのない文書では本文の段落を概要に入れない() {
+        let out = run("memo", MEMO);
+        let html = String::from_utf8(out.html.clone()).unwrap_or_default();
+        assert!(
+            !html.contains("<section class=\"abstract\">"),
+            "{}",
+            &html[..html.len().min(300)]
+        );
+        assert_eq!(paragraph_starts(&out), expected_starts(4));
+    }
+
+    #[test]
+    fn 下端から_6_から_12_パーセントの範囲で_1_回だけ現れる数字だけの最も下の行は除かない() {
+        let out = run("memo", MEMO);
+        let html = String::from_utf8(out.html.clone()).unwrap_or_default();
+        // 段落ごとに語に分けて探す。タグを除いただけの文字列では、隣の段落の語とつながるため。
+        let found = elements(&html).iter().any(|(_, t)| {
+            let words: Vec<&str> = t.split_whitespace().collect();
+            words.windows(3).any(|w| w == ["2019", "128", "7"])
+        });
+        assert!(found, "{}", all_text(&out));
+    }
+
+    // acm-figures.tex は acmart の journal 形式（acmtog）の 2 段組みで、図はどれもクリップした曲線だけで文字を含まない。
+    // 曲線の制御点はクリップの矩形の上下の遠くにあり、PathBox はランニングヘッダー、キャプション、左右の段の本文、上の見出しまで広がる。
+    // 期待値はソースから書いた。
+    const ACM_FIGURES: &str = include_str!("../../../fixtures/extracted/acm-figures.json");
+
+    /// 図ごとに、範囲の中に中心がある字形の文字列（図の番号の順）。
+    fn glyphs_in_figures(input: &Input, out: &ConvertOutput) -> Vec<String> {
+        out.figures
+            .iter()
+            .map(|f| {
+                let page = &input.pages[f.page as usize];
+                input.glyphs[page.glyphs.range()]
+                    .iter()
+                    .filter(|g| {
+                        let r = g.rect();
+                        f.rect.contains_point(r.x + r.w / 2, r.y + r.h / 2)
+                    })
+                    .map(|g| String::from_utf8_lossy(&input.text[g.text.range()]).into_owned())
+                    .collect()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn acmart_の図の外接矩形が図の外の文字まで広がっても段落と見出しを図に取り込まない() {
+        let out = run("acm-figures", ACM_FIGURES);
+        assert_eq!(paragraph_starts(&out), expected_starts(41));
+        let html = String::from_utf8(out.html.clone()).unwrap_or_default();
+        let els = elements(&html);
+        // 図のすぐ上の小節の見出しは、次のブロックが図なので見出しの候補にならない（設計書 7 章「見出しの候補」）。
+        // ここでは、見出しの行が図に取り込まれず、1 つのブロックとして残ることだけを確かめる。
+        assert!(
+            els.iter().any(|(_, t)| t == "2.1 A Figure Right Below"),
+            "{els:?}"
+        );
+        let h2: Vec<(String, String)> = headings(&out)
+            .into_iter()
+            .filter(|(n, _)| n == "h2")
+            .collect();
+        assert_eq!(
+            h2,
+            vec![
+                h("h2", "1 Introduction"),
+                h("h2", "2 Curves Under Headings"),
+                h("h2", "3 Conclusion"),
+            ]
+        );
+    }
+
+    #[test]
+    fn acmart_の図の範囲にはランニングヘッダーとキャプションと本文と見出しの字形を入れない() {
+        let input = decode(ACM_FIGURES);
+        let out = run("acm-figures", ACM_FIGURES);
+        assert_eq!(
+            figcaptions(&out),
+            vec![
+                "Fig. 1. A curve whose control points reach the text above and below.",
+                "Fig. 2. A wide curve whose control points reach the header and both columns.",
+                "Fig. 3. A curve whose control points reach above the heading.",
+            ]
+        );
+        assert_eq!(glyphs_in_figures(&input, &out), vec![String::new(); 3]);
+    }
+
+    #[test]
+    fn acmart_の段より少し広い図はキャプションの段の行の端で切り落とさない() {
+        // acm-columns.tex の図 3 は、段の幅より 1 em 広い楕円で、右の段間にはみ出す。
+        let input = decode(ACM_COLUMNS);
+        let out = run("acm-columns", ACM_COLUMNS);
+        let fig = out
+            .figures
+            .iter()
+            .find(|f| f.alt.starts_with(b"Fig. 3."))
+            .expect("図 3");
+        let page = &input.pages[fig.page as usize];
+        let paths: Vec<Rect> = input.paths[page.paths.range()]
+            .iter()
+            .map(|p| p.rect)
+            .filter(|r| fig.rect.contains_point(r.x + r.w / 2, r.y + r.h / 2))
+            .collect();
+        assert!(!paths.is_empty());
+        for r in paths {
+            assert!(
+                fig.rect.x <= r.x && fig.rect.right() >= r.right(),
+                "楕円 {r:?} が図の範囲 {:?} で欠けた",
+                fig.rect
+            );
+        }
+    }
+
+    // acm-float-refs.tex は acmart の journal 形式（acmtog）の 2 段組みで、結論の節の終わりに置いた 2 段にわたる図と段の中の図が、
+    // 参考文献が始まった後のページの上に刷られる。参考文献は架空の項目が 44 個ある。期待値はソースから書いた。
+    const ACM_FLOAT_REFS: &str = include_str!("../../../fixtures/extracted/acm-float-refs.json");
+
+    #[test]
+    fn acmart_の参考文献が始まった後のページの上の図は参考文献の見出しより前に出す() {
+        let out = run("acm-float-refs", ACM_FLOAT_REFS);
+        let html = String::from_utf8(out.html.clone()).unwrap_or_default();
+        let references = html
+            .find(">References</h2>")
+            .unwrap_or_else(|| panic!("参考文献の見出しがない：{html}"));
+        for id in ["fig-1", "fig-2"] {
+            let at = html
+                .find(&format!("<figure id=\"{id}\""))
+                .unwrap_or_else(|| panic!("{id} がない：{html}"));
+            assert!(at < references, "{id} が参考文献の見出しの後ろにある");
+        }
+        assert_eq!(html.matches("data-testid=\"viewer-reference\"").count(), 44);
+        assert!(!html.contains("<figure id=\"fig-3\""), "{html}");
+    }
+
+    // 以下の 4 つは、E2E の文字の並びの検査（e2e/layout-checks.ts の「断片の段落」）が落ちた fixtures。
+    // 期待値はどれもソースから書いた（設計書 7 章「段組みと読み順の復元」の 2、3、6、8、9、「題名、著者、概要」、「別行数式とインライン数式」）。
+    const TABLES: &str = include_str!("../../../fixtures/extracted/tables.json");
+    const MATH_CM: &str = include_str!("../../../fixtures/extracted/math-cm.json");
+    const MATH_PTM: &str = include_str!("../../../fixtures/extracted/math-ptm.json");
+    const LARGE: &str = include_str!("../../../fixtures/extracted/large.json");
+
+    /// 段落の文字列の列。
+    fn paragraphs(out: &ConvertOutput) -> Vec<String> {
+        let html = String::from_utf8(out.html.clone()).unwrap_or_default();
+        elements(&html)
+            .into_iter()
+            .filter(|(n, _)| n == "p")
+            .map(|(_, t)| t)
+            .collect()
+    }
+
+    /// 数字と空白だけの段落（ページ番号や添字が段落になったもの）。
+    fn digit_paragraphs(out: &ConvertOutput) -> Vec<String> {
+        paragraphs(out)
+            .into_iter()
+            .filter(|t| {
+                !t.trim().is_empty() && t.chars().all(|c| c.is_ascii_digit() || c.is_whitespace())
+            })
+            .collect()
+    }
+
+    /// 数式の TeX（読み順）と、別行数式か。組み立てに失敗した数式は `!` にする。
+    fn math_tex(out: &ConvertOutput) -> Vec<(bool, String)> {
+        out.math
+            .iter()
+            .map(|m| {
+                let tex = m
+                    .tex
+                    .as_ref()
+                    .map_or("!".to_string(), |t| String::from_utf8_lossy(t).to_string());
+                (m.display, tex)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn 概要のない_1_段組みの論文は著者を見つけ_1_段組みのページ番号を本文に入れない() {
+        let out = run("tables", TABLES);
+        assert_eq!(out.authors, b"Alice Example".to_vec());
+        assert_eq!(digit_paragraphs(&out), Vec::<String>::new());
+        // 1 段組みのページを 2 段組みと誤らないので、表の行が本文の段落にならず、5 つの表がどれも HTML の表になる。
+        let html = String::from_utf8(out.html.clone()).unwrap_or_default();
+        assert_eq!(
+            html.matches("data-testid=\"viewer-table\"").count(),
+            5,
+            "{html}"
+        );
+    }
+
+    #[test]
+    fn 一段組みのページの別行数式を段の左右の端で見つけ添字と式の番号を段落にしない() {
+        let out = run("math-cm", MATH_CM);
+        assert_eq!(
+            out.authors,
+            "Alice Example∗ Bob Example".as_bytes().to_vec()
+        );
+        assert_eq!(digit_paragraphs(&out), Vec::<String>::new());
+        let math = math_tex(&out);
+        // math-cm.tex の別行数式は 13 個（\[ \] が 11 個、equation、align*）。
+        assert_eq!(math.iter().filter(|(d, _)| *d).count(), 13, "{math:?}");
+        // 本文の字形と縦の範囲が半分も重ならない添字も、インライン数式に入る。
+        assert!(
+            math.contains(&(false, "e^{-x^{2}}".to_string())),
+            "{math:?}"
+        );
+        assert!(
+            math.contains(&(false, "\\int_{0}^{1}g".to_string())),
+            "{math:?}"
+        );
+        assert!(
+            math.contains(&(true, "y = \\frac{a + b}{c + d}".to_string())),
+            "{math:?}"
+        );
+    }
+
+    #[test]
+    fn 一ページだけの文書でもページの中央の_1_つの数字はページ番号として除く() {
+        let out = run("math-ptm", MATH_PTM);
+        assert_eq!(out.authors, b"Alice Example* Bob Example".to_vec());
+        // 別行数式の ∫ の下の添字の `0` は、まだ数式から漏れて段落に残る（mathptmx の別行数式の判定、設計書 15 章 U3）。
+        // ここではページ番号の `1` だけを確かめる。
+        let paras = paragraphs(&out);
+        assert!(!paras.iter().any(|p| p.trim() == "1"), "{paras:?}");
+    }
+
+    #[test]
+    fn 行と行の間の高さにある式の番号と本文の行の間の上付きの添字を段落にしない() {
+        let out = run("large", LARGE);
+        let html = String::from_utf8(out.html.clone()).unwrap_or_default();
+        let paras = paragraphs(&out);
+        // aligned の別行数式の式の番号（節ごとに 3 番目の式）。
+        assert!(!paras.iter().any(|p| p == "(3)"), "{paras:?}");
+        assert!(html.contains("id=\"eq-3\""), "{html}");
+        assert!(
+            html.contains("<span class=\"equation-number\">(3)</span>"),
+            "{html}"
+        );
+        // `e^{-x^2}` の `2`。
+        assert_eq!(digit_paragraphs(&out), Vec::<String>::new());
+        assert!(
+            paras.iter().any(
+                |p| p.contains("update simplifies, and the tail decays like")
+                    && p.starts_with("The cost of one update")
+            ),
+            "{paras:?}"
+        );
+    }
+
+    // acm-notes.tex は acmart の journal 形式（acmtog）の 2 段組みで、段をまたぐ段落の前半に脚注を付け、
+    // itemize の各項目を 2 行以上にする。期待値はソースから書いた（設計書 7 章「段組みと読み順の復元」の 8、9）。
+    const ACM_NOTES: &str = include_str!("../../../fixtures/extracted/acm-notes.json");
+
+    #[test]
+    fn acmart_の段の下端の脚注をはさんでも段をまたぐ段落をつなぎ脚注を段落の後ろに置く() {
+        let out = run("acm-notes", ACM_NOTES);
+        assert_eq!(paragraph_starts(&out), expected_starts(6));
+        let paras = paragraphs(&out);
+        let at = paras
+            .iter()
+            .position(|p| p.starts_with("Paragraph 3 begins"))
+            .unwrap_or_else(|| panic!("Paragraph 3 がない：{paras:?}"));
+        // \filler を 11 回続けた段落で、最後の \filler まで 1 つの段落に入る。
+        assert_eq!(
+            paras[at].matches("the words after the opening").count(),
+            11,
+            "{paras:?}"
+        );
+        assert!(
+            paras[at + 1].starts_with("1This footnote was written"),
+            "{paras:?}"
+        );
+        // 小文字で始まる段落（つながらなかった後半）がない。
+        assert!(
+            !paras.iter().any(|p| p.starts_with("the words")),
+            "{paras:?}"
+        );
+    }
+
+    #[test]
+    fn acmart_の箇条書きの項目はぶら下げの字下げの行も同じ項目の段落にまとめる() {
+        let out = run("acm-notes", ACM_NOTES);
+        let items: Vec<String> = paragraphs(&out)
+            .into_iter()
+            .filter(|p| p.starts_with("• "))
+            .collect();
+        assert_eq!(
+            items,
+            vec![
+                "• Rinse the rice in cold water: stir it by hand and pour off the cloudy water until it runs almost clear.",
+                "• Soak the rice for half an hour: leave it in a bowl of fresh water so that each grain softens evenly before it is cooked.",
+                "• Steam the rice under a tight lid: keep the heat low and do not lift the lid until the timer on the stove has rung.",
+            ]
+        );
+    }
+
+    // cgf-footer.tex は Computer Graphics Forum に似た組み方の 2 段組みで、どのページの下端にも丸で囲んだ c の著作権の行を重ねて刷る。
+    // 1 行目（`The Author(s)`）は中心が下端から 12% より内側にあり、最も下の行でもない。1 ページ目だけ 3 行で、2 行目と 3 行目は 1 ページ目にしか現れない。
+    // 1 ページ目の題名の上に学会の名前と巻と号のランニングヘッダーを刷り、Abstract の見出しの後ろに太字の CCS Concepts の札を置く。
+    // 期待値はソースから書いた。
+    const CGF_FOOTER: &str = include_str!("../../../fixtures/extracted/cgf-footer.json");
+
+    #[test]
+    fn 下端に重なった著作権の行は_12_パーセントより内側の行も_1_ページ目にだけ現れる行も本文に入れない()
+     {
+        let out = run("cgf-footer", CGF_FOOTER);
+        let text = all_text(&out);
+        for s in [
+            "The Author(s)",
+            "Example Graphics Journal",
+            "Published by Example Press",
+        ] {
+            assert!(!text.contains(s), "{s} が本文に残った：{text}");
+        }
+    }
+
+    #[test]
+    fn 下端の著作権の行をはさんでも段とページをまたぐ段落をつなぐ() {
+        let out = run("cgf-footer", CGF_FOOTER);
+        assert_eq!(paragraph_starts(&out), expected_starts(18));
+        let paras = paragraphs(&out);
+        // 小文字で始まる段落（著作権の行で割れた段落の後半）がない。
+        let broken: Vec<&String> = paras
+            .iter()
+            .filter(|p| p.starts_with(|c: char| c.is_ascii_lowercase()))
+            .collect();
+        assert!(broken.is_empty(), "{broken:?}");
+    }
+
+    #[test]
+    fn 一ページ目の題名の上にだけ刷られたランニングヘッダーを本文に入れない() {
+        let out = run("cgf-footer", CGF_FOOTER);
+        let text = all_text(&out);
+        for s in ["EXAMPLECONF", "Guest Editors", "Volume 1"] {
+            assert!(!text.contains(s), "{s} が本文に残った：{text}");
+        }
+        assert_eq!(
+            String::from_utf8_lossy(&out.title),
+            "Furniture at the Foot of Each Page"
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&out.authors),
+            "Alice Example and Bob Example"
+        );
+    }
+
+    #[test]
+    fn ccs_concepts_の札のブロックは見出しにも目次にも入れず段落に残す() {
+        let out = run("cgf-footer", CGF_FOOTER);
+        assert_eq!(
+            headings(&out),
+            vec![
+                h("h2", "1 Introduction"),
+                h("h2", "2 Method"),
+                h("h2", "3 Results"),
+                h("h2", "4 Conclusion"),
+            ]
+        );
+        assert!(
+            out.toc
+                .iter()
+                .all(|t| !String::from_utf8_lossy(&t.text).contains("CCS")),
+            "CCS Concepts が目次に入った"
+        );
+        let n = paragraphs(&out)
+            .iter()
+            .filter(|p| p.starts_with("CCS Concepts"))
+            .count();
+        assert_eq!(n, 1, "CCS Concepts で始まる段落の数");
     }
 }

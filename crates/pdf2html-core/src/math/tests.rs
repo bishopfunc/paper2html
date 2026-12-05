@@ -755,6 +755,139 @@ fn 中央の数式の行から式の番号を外し_別行数式にする() {
 }
 
 #[test]
+fn 別行数式にした行の空白だけの字形も別行数式の字形に入れる() {
+    // 5 章の Glyph の決まりでは空白だけの字形は作らないが、細工した入力には現れうる。
+    // 行は別行数式に移るので、空白の字形を数式の字形に入れなければ、どのブロックにも入らずに落ちる。
+    let mut b = B::new();
+    for (k, c) in "Thetextbeforetheequationisherenow".chars().enumerate() {
+        b.g(&c.to_string(), CMR, 1340 + k as i32 * 100, 900, 100);
+    }
+    b.g("a", CMMI, 2900, 1100, 100);
+    b.g(" ", CMR, 2950, 1100, 100);
+    b.g("=", CMR, 2980, 1100, 100);
+    b.g("b", CMMI, 3080, 1100, 100);
+    let lines = vec![
+        crate::lines::make_line(&b.input, 0, (0..33).collect()).expect("行"),
+        crate::lines::make_line(&b.input, 0, (33..37).collect()).expect("行"),
+    ];
+    let found = find_display_in_column(&b.input, &lines, d(1340), d(4640), d(100));
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].lines, vec![1]);
+    let mut glyphs = found[0].span.glyphs.clone();
+    glyphs.sort_unstable();
+    assert_eq!(glyphs, vec![33, 34, 35, 36]);
+    // 空白の字形は TeX を変えない。
+    let mut without = found[0].span.clone();
+    without.glyphs.retain(|&g| g != 34);
+    assert_eq!(
+        assemble(&b.input, &found[0].span, true, d(100)),
+        assemble(&b.input, &without, true, d(100))
+    );
+}
+
+/// 本文の行と、2 行の別行数式（`a=b` と `c=d`）と、式の番号だけの行 `number` を置く（座標は 0.1 pt 単位）。
+/// 別行数式の縦の範囲は 103〜124 pt、右端は 313 pt。`inline` があれば、1 行目の右に式の番号として置く。
+/// 行は、本文、別行数式の 1 行目、式の番号だけの行、別行数式の 2 行目の順。
+fn two_line_display(number: &str, x: i32, baseline: i32, inline: Option<&str>) -> (B, Vec<Line>) {
+    let mut b = B::new();
+    for (k, c) in "Thetextbeforetheequationisherenow".chars().enumerate() {
+        b.g(&c.to_string(), CMR, 1340 + k as i32 * 100, 900, 100);
+    }
+    let first_start = b.input.glyphs.len();
+    b.g("a", CMMI, 2900, 1100, 100);
+    b.g("=", CMR, 2980, 1100, 100);
+    b.g("b", CMMI, 3080, 1100, 100);
+    if let Some(n) = inline {
+        for (k, c) in format!("({n})").chars().enumerate() {
+            b.g(&c.to_string(), CMR, 4500 + k as i32 * 50, 1100, 100);
+        }
+    }
+    let number_start = b.input.glyphs.len();
+    for (k, c) in number.chars().enumerate() {
+        b.g(&c.to_string(), CMR, x + k as i32 * 50, baseline, 100);
+    }
+    let second_start = b.input.glyphs.len();
+    b.g("c", CMMI, 2900, 1220, 100);
+    b.g("=", CMR, 2980, 1220, 100);
+    b.g("d", CMMI, 3080, 1220, 100);
+    let end = b.input.glyphs.len();
+    let lines = vec![
+        crate::lines::make_line(&b.input, 0, (0..first_start).collect()).expect("行"),
+        crate::lines::make_line(&b.input, 0, (first_start..number_start).collect()).expect("行"),
+        crate::lines::make_line(&b.input, 0, (number_start..second_start).collect()).expect("行"),
+        crate::lines::make_line(&b.input, 0, (second_start..end).collect()).expect("行"),
+    ];
+    (b, lines)
+}
+
+/// 別行数式の式の番号（番号のない別行数式は `None`）。
+fn display_numbers(b: &B, lines: &[Line]) -> Vec<Option<String>> {
+    find_display_in_column(&b.input, lines, d(1340), d(4750), d(100))
+        .iter()
+        .map(|dm| {
+            dm.span
+                .number
+                .as_ref()
+                .map(|n| String::from_utf8_lossy(n).to_string())
+        })
+        .collect()
+}
+
+#[test]
+fn 行と行の間の高さにある式の番号だけの行を右の別行数式の番号にする() {
+    let (b, lines) = two_line_display("(3)", 4600, 1185, None);
+    let found = find_display_in_column(&b.input, &lines, d(1340), d(4750), d(100));
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].lines, vec![1, 2, 3]);
+    assert_eq!(found[0].span.number.as_deref(), Some(&b"3"[..]));
+}
+
+#[test]
+fn 付録の番号と英字の付いた番号も式の番号だけの行として読む() {
+    for (number, expected) in [("(A.1)", "A.1"), ("(3a)", "3a")] {
+        let (b, lines) = two_line_display(number, 4500, 1185, None);
+        assert_eq!(
+            display_numbers(&b, &lines),
+            vec![Some(expected.to_string())],
+            "{number}"
+        );
+    }
+}
+
+#[test]
+fn 英数字とピリオドのほかを含む括弧は式の番号だけの行にしない() {
+    let (b, lines) = two_line_display("(a+b)", 4500, 1185, None);
+    assert_eq!(display_numbers(&b, &lines), vec![None]);
+}
+
+#[test]
+fn 別行数式の右端から本文のフォントサイズ以内の番号だけの行は別行数式の番号にしない() {
+    // 別行数式の右端は 313 pt。番号の左端は 7 pt 右で、本文のフォントサイズ（10 pt）以内。
+    // 英字を含む番号にする。英字を含まない番号は、横の隙間が 1.5 倍以内の数式の断片として別行数式の候補にまとまるため。
+    let (b, lines) = two_line_display("(3a)", 3200, 1185, None);
+    assert_eq!(display_numbers(&b, &lines), vec![None]);
+}
+
+#[test]
+fn 縦の中心が別行数式の縦の範囲の外にある番号だけの行は別行数式の番号にしない() {
+    // 番号の縦の中心は 127.5 pt で、別行数式の下端（124 pt）より下。
+    let (b, lines) = two_line_display("(3)", 4600, 1300, None);
+    assert!(
+        display_numbers(&b, &lines)
+            .iter()
+            .all(|n| n.as_deref() != Some("3")),
+        "{:?}",
+        display_numbers(&b, &lines)
+    );
+}
+
+#[test]
+fn 番号のある別行数式には式の番号だけの行を付けない() {
+    let (b, lines) = two_line_display("(3)", 4600, 1185, Some("1"));
+    assert_eq!(display_numbers(&b, &lines), vec![Some("1".to_string())]);
+}
+
+#[test]
 fn 左に寄った数式の行は別行数式にしない() {
     let mut b = B::new();
     for (k, c) in "Thetextbeforetheequationisherenow".chars().enumerate() {

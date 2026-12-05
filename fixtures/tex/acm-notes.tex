@@ -1,0 +1,43 @@
+% acmart の journal 形式（acmtog）の 2 段組みで、脚注と箇条書きの段落を確かめる（設計書 7 章「段組みと読み順の復元」の 8、9）。
+% PDF は 1 ページで、左の段から右の段へまたぐ段落の前半に脚注を付け、脚注が左の段の下端に刷られる。
+% 右の段では、itemize の各項目を 2 行以上にし、項目の 2 行目が記号の後ろの文字の左端にそろう（ぶら下げの字下げ）。
+% 項目の 1 行目の行末で語を分ける位置は \linebreak で決めず、文の長さで決まるのに任せる。
+% 段落は「Paragraph 番号」で始め、テストは段落の最初の 5 語の順を確かめる。文章はすべて fixture のために書いた。
+% 箇条書きの項目は、実在の論文の文言に似ないよう、論文と関係のない台所の手順にする。
+% コアの単体テスト（crates/pdf2html-core/tests/fixtures.rs）が、抽出した fixtures/extracted/acm-notes.json を使う。
+\pdftrailerid{pdf2html-acm-notes}
+\documentclass[acmtog]{acmart}
+\setcopyright{none}
+\acmJournal{TOG}
+\acmVolume{9}\acmNumber{1}\acmArticle{44}\acmYear{2026}\acmMonth{1}
+\acmDOI{10.0000/0000044}
+\newcounter{para}
+\newcommand{\para}{\stepcounter{para}Paragraph \arabic{para} begins here and}
+\newcommand{\filler}{the words after the opening of this paragraph were written for the fixture only, and they keep the line full so that the paragraph runs over several lines of the column. }
+\title{Footnotes and Lists in Two Columns}
+\author{Alice Example}
+\affiliation{\institution{Example Lab}\country{Nowhere}}
+\begin{document}
+\begin{abstract}
+This abstract was written for the fixture. It is followed by a body whose first page carries a footnote and whose second page carries a list.
+\end{abstract}
+\maketitle
+\section{Introduction}
+\para{} opens the body. \filler\filler\filler\filler\filler
+
+\para{} continues the body. \filler\filler\filler\filler\filler
+
+\para{} carries a footnote\footnote{This footnote was written for the fixture and sits at the foot of the left column.} near its start. \filler\filler\filler\filler\filler\filler\filler\filler\filler\filler\filler
+
+\para{} follows the long paragraph. \filler\filler\filler
+
+\section{Lists}
+\para{} leads into a list of kitchen steps:
+\begin{itemize}
+\item Rinse the rice in cold water: stir it by hand and pour off the cloudy water until it runs almost clear.
+\item Soak the rice for half an hour: leave it in a bowl of fresh water so that each grain softens evenly before it is cooked.
+\item Steam the rice under a tight lid: keep the heat low and do not lift the lid until the timer on the stove has rung.
+\end{itemize}
+\para{} follows the list. \filler\filler
+
+\end{document}

@@ -183,6 +183,37 @@ fn 参考文献は次の見出しの手前までにする() {
 }
 
 #[test]
+fn 見出しと最後の項目の間の図と表を浮動の図として返し最後の項目より後ろの図は含めない() {
+    let mut b = PageBuilder::new(2);
+    let head = b.line(0, 72, 600, 12, "References");
+    let first = vec![b.line(0, 72, 620, 10, "[1] A. Author. 2018.")];
+    let second = vec![b.line(1, 72, 300, 10, "[2] B. Writer. 2019.")];
+    let (input, _) = b.finish();
+    let drafts = vec![
+        DraftBlock::Lines(LineGroup {
+            page: 0,
+            lines: vec![head],
+        }),
+        DraftBlock::Lines(LineGroup {
+            page: 0,
+            lines: first,
+        }),
+        DraftBlock::Figure(0),
+        DraftBlock::Lines(LineGroup {
+            page: 1,
+            lines: second,
+        }),
+        DraftBlock::Figure(1),
+    ];
+    let h = heading("References");
+    let rs = find_references(&input, &drafts, &[(0, &h)]).expect("参考文献");
+    assert_eq!(rs.heading, 0);
+    assert_eq!(rs.blocks, vec![1, 3]);
+    assert_eq!(rs.floats, vec![2]);
+    assert_eq!(rs.items.len(), 2);
+}
+
+#[test]
 fn 参考文献の見出しがなければ項目を作らない() {
     let mut b = PageBuilder::new(1);
     let head = b.line(0, 72, 80, 12, "Conclusion");

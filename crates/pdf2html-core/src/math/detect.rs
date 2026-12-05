@@ -675,6 +675,26 @@ fn equation_number(glyphs: &[G<'_>], body: Coord) -> Option<(usize, Vec<u8>)> {
     Some((open, number))
 }
 
+/// 行が式の番号だけ（`(3)`、`(3a)`、`(A.1)`）なら、括弧の中の文字列を返す。
+fn standalone_number(info: &LineInfo<'_>) -> Option<Vec<u8>> {
+    let g = &info.glyphs;
+    if g.len() < 3 || g.len() > 12 {
+        return None;
+    }
+    if g.first()?.ch != Some('(') || g.last()?.ch != Some(')') {
+        return None;
+    }
+    let inner = g.get(1..g.len() - 1)?;
+    if !inner.first()?.ch.is_some_and(|c| c.is_ascii_alphanumeric())
+        || !inner
+            .iter()
+            .all(|x| x.ch.is_some_and(|c| c.is_ascii_alphanumeric() || c == '.'))
+    {
+        return None;
+    }
+    Some(inner.iter().flat_map(|x| x.text.iter().copied()).collect())
+}
+
 /// 1 本の行の判定の結果。
 struct LineInfo<'a> {
     glyphs: Vec<G<'a>>,
@@ -779,7 +799,7 @@ pub(crate) fn find_display(
     if lines.is_empty() {
         return Vec::new();
     }
-    let infos: Vec<LineInfo<'_>> = lines
+    let mut infos: Vec<LineInfo<'_>> = lines
         .iter()
         .map(|line| {
             let glyphs = line_glyphs(input, line);
@@ -1068,6 +1088,43 @@ pub(crate) fn find_display(
         d.sort_unstable();
     }
 
+    // 式の番号だけの行（`(3)`）が、番号のない別行数式の右にあり、その縦の範囲の中にあれば、その別行数式の番号にする。
+    // `aligned` のように 2 行以上の別行数式では、式の番号が行と行の間の高さに置かれ、どの行とも同じ行にならないため
+    // （`large.tex` で起きた、2026-12-04）。
+    let number_gap = thresholds::EQUATION_NUMBER_GAP.of(body);
+    for d in displays.iter_mut() {
+        if d.iter()
+            .any(|&li| infos.get(li).is_some_and(|i| i.number.is_some()))
+        {
+            continue;
+        }
+        let rect = d
+            .iter()
+            .filter_map(|&li| infos.get(li).and_then(|i| i.bbox))
+            .reduce(|a, b| a.union(&b));
+        let Some(rect) = rect else { continue };
+        let found = (0..n).find_map(|li| {
+            if used.get(li).copied().unwrap_or(true) {
+                return None;
+            }
+            let line = lines.get(li)?;
+            let number = standalone_number(infos.get(li)?)?;
+            let (_, cy) = crate::lines::center(&line.bbox);
+            let beside = i64::from(line.bbox.x) - i64::from(rect.right()) > number_gap;
+            (beside && cy >= rect.y && cy <= rect.bottom()).then_some((li, number))
+        });
+        if let Some((li, number)) = found {
+            if let Some(info) = infos.get_mut(li) {
+                info.number = Some((0, number));
+            }
+            if let Some(u) = used.get_mut(li) {
+                *u = true;
+            }
+            d.push(li);
+            d.sort_unstable();
+        }
+    }
+
     // 続く 2 つの別行数式の、最初の関係の記号の x がそろっていれば、1 つの別行数式（aligned）にまとめる。
     // `align*` の各行は、行の間が本文のフォントサイズの 0.5 倍より広く、上のまとめ方では別の別行数式になるため。
     displays.sort_by_key(|d| d.first().copied().unwrap_or(0));
@@ -1230,7 +1287,19 @@ fn make_display(
     }
     let owned: Vec<G<'_>> = members.iter().map(|g| **g).collect();
     let baseline = reference_baseline(&owned).map_or(full.bottom(), |(y, _)| y);
-    let glyphs = members.iter().map(|g| g.id).collect();
+    let mut glyphs: Vec<usize> = members.iter().map(|g| g.id).collect();
+    // 行の空白だけの字形も別行数式の字形に入れる（範囲と TeX には使わない。TeX の組み立てが空白を除く）。
+    // 行は別行数式に移るので、ここで入れないと、その字形がどのブロックにも入らずに落ちるため
+    // （設計書 7 章「別行数式とインライン数式」、14 章「読み順と段落」）。
+    for &li in &d {
+        let Some(line) = lines.get(li) else { continue };
+        glyphs.extend(
+            line.glyphs
+                .iter()
+                .copied()
+                .filter(|&id| glyph(input, id).is_some_and(|g| g.is_space())),
+        );
+    }
     Some(DisplayMath {
         lines: d,
         span: MathSpan {

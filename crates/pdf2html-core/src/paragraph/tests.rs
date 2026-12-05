@@ -418,6 +418,72 @@ fn 行末のハイフンの前の語が数式の字形ならつなぎ直さな�
 }
 
 #[test]
+fn 行の前のほうの数式はハイフンのつなぎ直しを止めない() {
+    let input = one_column(&[(15, "let k be the win-"), (0, "dow length.")]);
+    let g = single_group(&input);
+    // 「k」の字形だけを数式にする。ハイフンの前の語「win」とは隙間で分かれている。
+    let span = MathSpan {
+        glyphs: vec![3],
+        ..MathSpan::default()
+    };
+    assert_eq!(
+        inline_texts(&inlines(&input, &g, &[(0, &span)], &HyphenWords::default())),
+        vec!["let ", "[math 0]", " be the window length."]
+    );
+}
+
+#[test]
+fn 合字を含む語も行末のハイフンを除いてつなぐ() {
+    let input = one_column(&[(15, "let k be e\u{FB03}-"), (0, "cient here.")]);
+    let g = single_group(&input);
+    let span = MathSpan {
+        glyphs: vec![3],
+        ..MathSpan::default()
+    };
+    assert_eq!(
+        inline_texts(&inlines(&input, &g, &[(0, &span)], &HyphenWords::default())),
+        vec!["let ", "[math 0]", " be efficient here."]
+    );
+}
+
+#[test]
+fn 題名と著者の行もハイフンを除いてつなぐ() {
+    let input = one_column(&[(0, "Depart-"), (0, "ment of Art")]);
+    let g = single_group(&input);
+    assert_eq!(
+        group_text_joined(&input, &g, &HyphenWords::default()),
+        b"Department of Art".to_vec()
+    );
+}
+
+#[test]
+fn 題名と著者の行でも行の途中に現れる語のハイフンは残す() {
+    let input = one_column(&[(0, "A self-supervised and self-"), (0, "supervised view")]);
+    let g = single_group(&input);
+    let order = test_flow::reading_order(&input);
+    let words = hyphenated_words(&input, &order);
+    assert_eq!(
+        group_text_joined(&input, &g, &words),
+        b"A self-supervised and self-supervised view".to_vec()
+    );
+}
+
+#[test]
+fn ブロックをまたいでも前のブロックの行末で分けた語のハイフンを除く() {
+    let input = one_column(&[(0, "Depart-"), (40, "ment of Art"), (0, "Bob")]);
+    let order = test_flow::reading_order(&input);
+    let lines: Vec<&Line> = order.columns.iter().flat_map(|c| c.lines.iter()).collect();
+    let words = HyphenWords::default();
+    let mut out = Vec::new();
+    let mut prev: Option<&Line> = None;
+    for (line, sep) in lines.iter().zip([&b", "[..], b", ", b", "]) {
+        push_line_text(&input, &mut out, prev, line, &words, sep);
+        prev = Some(line);
+    }
+    assert_eq!(out, b"Department of Art, Bob".to_vec());
+}
+
+#[test]
 fn 段落の文字列は行を空白でつなぎ合字を分ける() {
     let input = one_column(&[(0, "\u{FB02}at"), (0, "line")]);
     let g = single_group(&input);
@@ -463,4 +529,92 @@ proptest! {
         prop_assert_eq!(figs, expected.clone());
         prop_assert_eq!(tabs, expected);
     }
+}
+
+#[test]
+fn 箇条書きの項目の_2_行目はぶら下げの字下げでも同じ項目にまとめ記号で始まる行から次の項目にする() {
+    // 記号「•」は 60 pt、記号の後ろの文字と項目の 2 行目は 70 pt から始まる。
+    let input = one_column(&[
+        (0, "The list follows here:"),
+        (10, "• First item runs"),
+        (20, "on to a second line."),
+        (10, "• Second item runs"),
+        (20, "on as well."),
+        (0, "After the list the text goes on."),
+    ]);
+    assert_eq!(
+        block_texts(&input, &test_flow::blocks(&input)),
+        vec![
+            "The list follows here:",
+            "• First item runs on to a second line.",
+            "• Second item runs on as well.",
+            "After the list the text goes on.",
+        ]
+    );
+}
+
+#[test]
+fn 記号に続けて空きなく組んだ行は箇条書きの項目にしない() {
+    // ACM の CCS Concepts の「•Computing methodologies」の形。
+    let input = one_column(&[(0, "Concepts of the paper"), (0, "•Computing methods")]);
+    assert_eq!(
+        block_texts(&input, &test_flow::blocks(&input)),
+        vec!["Concepts of the paper •Computing methods"]
+    );
+}
+
+#[test]
+fn 段の下端の脚注をはさんでも段をまたぐ段落をつなぎ脚注はつないだ段落の後ろに置く() {
+    let mut d = Doc::new();
+    d.page(595, 842);
+    for r in 0..6 {
+        let indent = if r == 0 { 15 } else { 0 };
+        let width = usize::try_from(46 - indent / 5).unwrap_or(0);
+        d.text(
+            &format!("{:x<width$}", format!("left{r} ")),
+            50 + indent,
+            100 + r * 12,
+        );
+        d.text(&format!("{:x<46}", format!("right{r} ")), 315, 100 + r * 12);
+    }
+    // 左の段の下端の 8 pt の脚注。記号の「1」から始まる。
+    d.styled("1A note at the foot.", 50 * PT, 300 * PT, 8 * PT, REGULAR);
+    let input = d.build();
+    let texts = block_texts(&input, &test_flow::blocks(&input));
+    assert_eq!(texts.len(), 2, "{texts:?}");
+    assert!(
+        texts[0].starts_with("left0 ") && texts[0].contains("right5 "),
+        "{texts:?}"
+    );
+    assert_eq!(texts[1], "1A note at the foot.");
+}
+
+#[test]
+fn 記号で始まらない段の下端の小さい段落は脚注として扱わない() {
+    let mut d = Doc::new();
+    d.page(595, 842);
+    for r in 0..6 {
+        let indent = if r == 0 { 15 } else { 0 };
+        let width = usize::try_from(46 - indent / 5).unwrap_or(0);
+        d.text(
+            &format!("{:x<width$}", format!("left{r} ")),
+            50 + indent,
+            100 + r * 12,
+        );
+        d.text(&format!("{:x<46}", format!("right{r} ")), 315, 100 + r * 12);
+    }
+    d.styled(
+        "a small note at the foot",
+        50 * PT,
+        300 * PT,
+        8 * PT,
+        REGULAR,
+    );
+    let input = d.build();
+    let texts = block_texts(&input, &test_flow::blocks(&input));
+    assert_eq!(texts.len(), 2, "{texts:?}");
+    assert!(
+        texts[1].starts_with("a small note") && texts[1].contains("right5 "),
+        "{texts:?}"
+    );
 }

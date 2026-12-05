@@ -77,6 +77,355 @@ fn 一ページだけの文書では上端の文字の行を除かない() {
 }
 
 #[test]
+fn 上端から_6_パーセントを超え_12_パーセント以内にあり繰り返すランニングヘッダーを除く() {
+    let mut d = Doc::new();
+    for p in 0..3 {
+        d.page(400, 400);
+        // ベースライン 40 pt（外接矩形の中心は上端から約 9%）。acmart のヘッダーの位置にあたる。
+        d.text(&format!("Journal of Tests, Article {}", p + 2), 40, 40);
+        d.text(&format!("body text on page {}", p + 1), 40, 200);
+        // フッター（中心は下端から約 11%）。
+        d.text("Journal of Tests, Vol. 1", 40, 358);
+    }
+    let input = d.build();
+    assert_eq!(
+        all_texts(&input),
+        vec![
+            "body text on page 1",
+            "body text on page 2",
+            "body text on page 3"
+        ]
+    );
+}
+
+#[test]
+fn 上端から_12_パーセント以内でも繰り返さない行は除かない() {
+    let input = {
+        let mut d = Doc::new();
+        // 数字を記号にそろえても、ページごとに違う文字列。
+        for first in [
+            "Alpha opens the page",
+            "Beta opens the page",
+            "Gamma opens the page",
+        ] {
+            d.page(400, 400);
+            d.text(first, 40, 40);
+            d.text("body text", 40, 200);
+        }
+        d.build()
+    };
+    let texts = all_texts(&input);
+    assert_eq!(texts[0], "Alpha opens the page");
+    assert_eq!(texts.len(), 6);
+}
+
+#[test]
+fn 下端から_12_パーセント以内で繰り返す行でもページの最も下の行でなければ除かない() {
+    let mut d = Doc::new();
+    for p in 0..3 {
+        d.page(400, 400);
+        d.text(&format!("body text on page {}", p + 1), 40, 200);
+        // 段の最後の短い行（中心は下端から約 11%）。その下にページ番号がある。
+        d.text("of a line.", 40, 358);
+        d.text(&format!("{}", p + 1), 200, 390);
+    }
+    let input = d.build();
+    let texts = all_texts(&input);
+    assert_eq!(
+        texts.iter().filter(|t| *t == "of a line.").count(),
+        3,
+        "{texts:?}"
+    );
+}
+
+#[test]
+fn 下端から_6_パーセントを超え_12_パーセント以内で_1_回だけ現れる版面の中の数字だけの最も下の行は除かない()
+ {
+    let mut d = Doc::new();
+    for p in 0..2 {
+        d.page(400, 400);
+        for r in 0..4 {
+            d.text("body text of the page goes here", 40, 150 + r * 12);
+        }
+        if p == 0 {
+            // 下端に置いた数字の表の最後の行（中心は下端から約 8%）。このページの最も下の行になる。
+            d.text("2019 128 7", 60, 370);
+        }
+    }
+    let input = d.build();
+    let texts = all_texts(&input);
+    assert!(texts.iter().any(|t| t == "2019 128 7"), "{texts:?}");
+}
+
+#[test]
+fn 下端から_6_パーセントを超え_12_パーセント以内で繰り返すページ番号は除く() {
+    let mut d = Doc::new();
+    for p in 0..3 {
+        d.page(400, 400);
+        d.text(&format!("body text on page {}", p + 1), 40, 200);
+        // ページ番号（中心は下端から約 8%）。数字を記号にそろえると、どのページでも同じ文字列になる。
+        d.text(&format!("{}", p + 1), 200, 370);
+    }
+    let input = d.build();
+    assert_eq!(
+        all_texts(&input),
+        vec![
+            "body text on page 1",
+            "body text on page 2",
+            "body text on page 3"
+        ]
+    );
+}
+
+#[test]
+fn 版面の左右の外にある数字だけの行はページの途中でも除く() {
+    let mut d = Doc::new();
+    d.page(400, 400);
+    for r in 0..4 {
+        d.text("body text of the page goes here", 40, 150 + r * 12);
+    }
+    // 右の余白の論文番号のタブ（本文より大きい 12 pt）。
+    d.styled(
+        "28",
+        370 * crate::types::PT,
+        170 * crate::types::PT,
+        12 * crate::types::PT,
+        test_flow::REGULAR,
+    );
+    // 版面の中にある数字だけの行（表のセルなど）は残す。
+    d.text("2026", 60, 230);
+    let input = d.build();
+    let texts = all_texts(&input);
+    assert!(!texts.iter().any(|t| t.contains("28")), "{texts:?}");
+    assert!(texts.iter().any(|t| t == "2026"), "{texts:?}");
+}
+
+#[test]
+fn 本文のフォントサイズの行が片方の段だけにあってももう片方の段の数字だけの行は残す() {
+    // 左の段（50〜280 pt）は 10 pt の本文、右の段（315〜543 pt）は 8 pt の参考文献。
+    // 8 pt の字形が最も多く、本文のフォントサイズは 8 pt になる。
+    // 版面を 8 pt の行だけで決めると右の段になり、左の段の数字だけの表の行が版面の外として消える。
+    let mut d = Doc::new();
+    d.page(595, 842);
+    for r in 0..6 {
+        d.text(&format!("{:x<46}", "body"), 50, 200 + r * 12);
+    }
+    d.text("2019 128 7", 50, 290);
+    for r in 0..14 {
+        d.styled(
+            &format!("{:y<57}", "ref"),
+            315 * crate::types::PT,
+            (200 + r * 10) * crate::types::PT,
+            8 * crate::types::PT,
+            test_flow::REGULAR,
+        );
+    }
+    let input = d.build();
+    assert_eq!(crate::lines::body_font_size(&input), 8 * crate::types::PT);
+    let texts = all_texts(&input);
+    assert!(texts.iter().any(|t| t == "2019 128 7"), "{texts:?}");
+}
+
+#[test]
+fn 下端から_12_パーセントを超え_20_パーセント以内で繰り返す最も下のページ番号は除く() {
+    // 標準の article の 1 段組みのページ番号は、下端から約 16.5% にある（tables.tex、math-cm.tex）。
+    let mut d = Doc::new();
+    for p in 0..2 {
+        d.page(400, 400);
+        for r in 0..4 {
+            d.text("body text of the page goes here", 40, 150 + r * 12);
+        }
+        // 中心は下端から約 17%。
+        d.text(&format!("{}", p + 1), 200, 335);
+    }
+    let input = d.build();
+    let texts = all_texts(&input);
+    assert!(!texts.iter().any(|t| t == "1" || t == "2"), "{texts:?}");
+}
+
+#[test]
+fn 下端から_12_パーセントを超え_20_パーセント以内でも_1_回だけ現れる数字だけの行は除かない() {
+    let mut d = Doc::new();
+    for p in 0..2 {
+        d.page(400, 400);
+        for r in 0..4 {
+            d.text("body text of the page goes here", 40, 150 + r * 12);
+        }
+        if p == 0 {
+            d.text("2019 128 7", 60, 335);
+        }
+    }
+    let input = d.build();
+    let texts = all_texts(&input);
+    assert!(texts.iter().any(|t| t == "2019 128 7"), "{texts:?}");
+}
+
+#[test]
+fn 一ページだけの文書ではページの中央に置いた_1_つの数字の最も下の行をページ番号として除く() {
+    let mut d = Doc::new();
+    d.page(400, 400);
+    for r in 0..4 {
+        d.text("body text of the page goes here", 40, 150 + r * 12);
+    }
+    // 横の中央（200 pt）に置いた「1」。字形の幅は 5 pt。
+    d.text("1", 198, 335);
+    let input = d.build();
+    let texts = all_texts(&input);
+    assert!(!texts.iter().any(|t| t == "1"), "{texts:?}");
+}
+
+#[test]
+fn 一ページだけの文書でも左に寄せた数字と空白で区切った数字の列は除かない() {
+    for row in ["2019 128 7", "7"] {
+        let mut d = Doc::new();
+        d.page(400, 400);
+        for r in 0..4 {
+            d.text("body text of the page goes here", 40, 150 + r * 12);
+        }
+        d.text(row, 60, 335);
+        let input = d.build();
+        let texts = all_texts(&input);
+        assert!(texts.iter().any(|t| t == row), "{texts:?}");
+    }
+}
+
+/// 6 pt の普通の字形で `s` を置く（著作権の行やランニングヘッダーのような、本文より小さい行）。`x`、`y` は pt。
+fn small(d: &mut Doc, s: &str, x: i32, y: i32) {
+    use crate::types::PT;
+    d.styled(s, x * PT, y * PT, 6 * PT, test_flow::REGULAR);
+}
+
+/// 10 pt の本文の行を 4 行置く。
+fn body_lines(d: &mut Doc) {
+    for r in 0..4 {
+        d.text("body text of the page goes here", 40, 150 + r * 12);
+    }
+}
+
+#[test]
+fn 下端に重なった本文より小さい行は_12_パーセントより内側で最も下の行でなくても繰り返せば除く() {
+    let mut d = Doc::new();
+    for _ in 0..3 {
+        d.page(400, 400);
+        body_lines(&mut d);
+        // 中心は下端から約 12.4%。下にもう 1 行あるので、ページの最も下の行でもない。
+        small(&mut d, "Notice of the authors", 40, 352);
+        // ページの最も下の行（中心は下端から約 10.4%）。
+        small(&mut d, "Journal of examples", 40, 360);
+    }
+    let input = d.build();
+    let texts = all_texts(&input);
+    assert!(
+        texts.iter().all(|t| t == "body text of the page goes here"),
+        "{texts:?}"
+    );
+}
+
+#[test]
+fn 下端の重なりで除いた行より外側の行は_1_ページ目にしか現れなくても除く() {
+    let mut d = Doc::new();
+    for p in 0..3 {
+        d.page(400, 400);
+        body_lines(&mut d);
+        if p == 0 {
+            // 1 ページ目だけ 3 行で、2 行目と 3 行目の折り返しがほかのページと違う。
+            small(&mut d, "Notice of the authors", 40, 344);
+            small(&mut d, "Journal of examples and", 40, 352);
+            small(&mut d, "Press only on page one", 40, 360);
+        } else {
+            small(&mut d, "Notice of the authors", 40, 352);
+            small(&mut d, "Journal of examples", 40, 360);
+        }
+    }
+    let input = d.build();
+    let texts = all_texts(&input);
+    assert!(
+        texts.iter().all(|t| t == "body text of the page goes here"),
+        "{texts:?}"
+    );
+}
+
+#[test]
+fn 本文のフォントサイズの行は下端の重なりに入れず繰り返しても除かない() {
+    let mut d = Doc::new();
+    for _ in 0..3 {
+        d.page(400, 400);
+        body_lines(&mut d);
+        // 段の最後の短い本文の行（中心は下端から約 12.4%）のすぐ下に、小さいフッターがある。
+        d.text("of a line.", 40, 352);
+        small(&mut d, "Journal of examples", 40, 360);
+    }
+    let input = d.build();
+    let texts = all_texts(&input);
+    assert_eq!(
+        texts.iter().filter(|t| *t == "of a line.").count(),
+        3,
+        "{texts:?}"
+    );
+    assert!(
+        !texts.iter().any(|t| t == "Journal of examples"),
+        "{texts:?}"
+    );
+}
+
+#[test]
+fn 一ページ目の題名より上にある上端の重なりの行は繰り返さなくても除く() {
+    use crate::types::PT;
+    let mut d = Doc::new();
+    d.page(400, 400);
+    // 学会の名前と巻と号のランニングヘッダー（中心は上端から約 4.6% と 6.6%）。
+    small(&mut d, "CONF 2026 Guest Editors", 40, 20);
+    small(&mut d, "Volume 1 Number 1", 40, 28);
+    d.styled(
+        "A Title of the Paper",
+        40 * PT,
+        60 * PT,
+        20 * PT,
+        test_flow::REGULAR,
+    );
+    body_lines(&mut d);
+    d.page(400, 400);
+    body_lines(&mut d);
+    let input = d.build();
+    let texts = all_texts(&input);
+    assert_eq!(texts[0], "A Title of the Paper", "{texts:?}");
+    assert!(
+        !texts
+            .iter()
+            .any(|t| t.starts_with("CONF") || t.starts_with("Volume")),
+        "{texts:?}"
+    );
+}
+
+#[test]
+fn 題名が一ページ目の最も上の行なら題名の下の小さい行は除かない() {
+    use crate::types::PT;
+    let mut d = Doc::new();
+    d.page(400, 400);
+    d.styled(
+        "A Title of the Paper",
+        40 * PT,
+        30 * PT,
+        20 * PT,
+        test_flow::REGULAR,
+    );
+    small(&mut d, "Alice Example", 40, 40);
+    body_lines(&mut d);
+    d.page(400, 400);
+    body_lines(&mut d);
+    let input = d.build();
+    let texts = all_texts(&input);
+    assert_eq!(
+        &texts[..2],
+        &[
+            "A Title of the Paper".to_string(),
+            "Alice Example".to_string()
+        ],
+        "{texts:?}"
+    );
+}
+
+#[test]
 fn ヘッダーを除いたあとの段の左端は残った行から求め直す() {
     let mut d = Doc::new();
     for p in 0..2 {

@@ -21,7 +21,7 @@
 //! | 8 | [`tables::build_table`]（図と表は段落より先に Document に入れる。キャプションと表のセルのインライン数式も、ここで 11 の関数で組み立てる） | 7 章「HTML の表にする条件」 | 図・表・参考文献 |
 //! | 9 | [`paragraph::group_blocks`]（中で [`math::find_display`]） | 同 8、9、7 章「別行数式とインライン数式」 | コアの文字の流れ、数式 |
 //! | 10 | [`headings::detect`]、[`headings::front_matter`]、[`headings::assign_ids`] | 7 章「目次と見出し」 | コアの文字の流れ |
-//! | 10a | [`refs::find_references`]（参考文献の節の行を項目に分ける。項目の本文も 11 の関数で組み立てる） | 7 章「参考文献の一覧」 | 図・表・参考文献 |
+//! | 10a | [`refs::find_references`]（参考文献の節の行を項目に分ける。項目の本文も 11 の関数で組み立てる。見出しと最後の項目の間の図と表は、見出しの直前の節の末尾に移す） | 7 章「参考文献の一覧」 | 図・表・参考文献 |
 //! | 11 | [`math::find_inline`]、[`math::assemble`]、[`paragraph::inlines`]（段落ごと） | 7 章「数式の TeX 化」、「段組みと読み順の復元」の 10 | 数式、コアの文字の流れ |
 //! | 12 | [`refs::link`] | 7 章「参考文献と相互参照のリンク」 | 図・表・参考文献 |
 //! | 13 | [`html::render_document`]、[`output::build`] | 5 章「変換の出力」「HTML のエスケープと許可するタグ」 | 土台 |
@@ -262,20 +262,21 @@ pub fn convert(input: &Input) -> Result<ConvertOutput, ConvertError> {
         heading: None,
         blocks: Vec::new(),
     };
+    // 題名と著者の、直前に足した行。ブロックをまたいでも、行末で分けた語のハイフンをつなぐため（設計書 7 章「題名、著者、概要」）。
+    let mut title_last: Option<&types::Line> = None;
+    let mut authors_last: Option<&types::Line> = None;
     for (i, draft) in drafts.iter().enumerate() {
         if front.title.contains(&i) || front.authors.contains(&i) {
             if let DraftBlock::Lines(g) = draft {
-                let text = paragraph::group_text(input, g);
-                if front.title.contains(&i) {
-                    if !b.doc.title.is_empty() {
-                        b.doc.title.push(b' ');
-                    }
-                    b.doc.title.extend_from_slice(&text);
+                let (text, last, block_sep) = if front.title.contains(&i) {
+                    (&mut b.doc.title, &mut title_last, &b" "[..])
                 } else {
-                    if !b.doc.authors.is_empty() {
-                        b.doc.authors.extend_from_slice(b", ");
-                    }
-                    b.doc.authors.extend_from_slice(&text);
+                    (&mut b.doc.authors, &mut authors_last, &b", "[..])
+                };
+                for (k, line) in g.lines.iter().enumerate() {
+                    let sep = if k == 0 { block_sep } else { &b" "[..] };
+                    paragraph::push_line_text(input, text, *last, line, &b.words, sep);
+                    *last = Some(line);
                 }
             }
             continue;
@@ -289,6 +290,21 @@ pub fn convert(input: &Input) -> Result<ConvertOutput, ConvertError> {
             let (Some((_, h)), Some(id)) = (body_headings.get(k), ids.get(k)) else {
                 continue;
             };
+            // 参考文献の項目の間に来た図と表は、参考文献の見出しの直前の節の末尾に置く（設計書 7 章「参考文献の一覧」）。
+            if let Some(rs) = &references
+                && rs.heading == i
+            {
+                for &f in &rs.floats {
+                    let block = match drafts.get(f) {
+                        Some(DraftBlock::Figure(k)) => figure_block.get(*k),
+                        Some(DraftBlock::Table(k)) => table_block.get(*k),
+                        _ => None,
+                    };
+                    if let Some(block) = block {
+                        current.blocks.push(block.clone());
+                    }
+                }
+            }
             let finished = core::mem::replace(
                 &mut current,
                 Section {
@@ -307,7 +323,7 @@ pub fn convert(input: &Input) -> Result<ConvertOutput, ConvertError> {
             continue;
         }
         if let Some(rs) = &references
-            && rs.blocks.binary_search(&i).is_ok()
+            && (rs.blocks.binary_search(&i).is_ok() || rs.floats.binary_search(&i).is_ok())
         {
             if rs.blocks.first() == Some(&i) {
                 let block = b.push_references(&rs.items);
@@ -404,7 +420,7 @@ impl Builder<'_> {
             page: region.page,
             lines: region.caption.clone(),
         };
-        let text = paragraph::group_text(self.input, &group);
+        let text = paragraph::group_text_joined(self.input, &group, &self.words);
         (self.inline_content(&group), text)
     }
 
@@ -524,6 +540,71 @@ mod tests {
             Some(b"fig-a-1".to_vec())
         );
         assert_eq!(number_id(IdKind::Equation, b"2<"), None);
+    }
+
+    /// 1 ページ目に序論と参考文献の始め（[1]、[2]）、2 ページ目の上に図、その下に参考文献の続き（[3]〜[8]）を置く。
+    /// `appendix` なら、[8] の後ろにもう 1 つの図と付録の見出しと段落を置く。
+    fn float_after_references_input(appendix: bool) -> Input {
+        use crate::test_flow::{BOLD, Doc, REGULAR};
+        let mut d = Doc::new();
+        d.page(595, 842);
+        d.styled("A Made Up Paper Title", 72 * PT, 130 * PT, 20 * PT, REGULAR);
+        d.styled("1 Introduction", 72 * PT, 170 * PT, 14 * PT, BOLD);
+        for k in 0..12 {
+            d.text(
+                "Body words written for this test fill the line here.",
+                72,
+                190 + k * 12,
+            );
+        }
+        d.styled("References", 72 * PT, 600 * PT, 14 * PT, BOLD);
+        d.text("[1] A. Author. A made-up title. 2018.", 72, 614);
+        d.text("[2] B. Writer. Another made-up title. 2019.", 72, 628);
+        d.page(595, 842);
+        d.image(72, 120, 300, 150);
+        d.text("Figure 1. A caption placed below the image.", 72, 285);
+        for k in 3..=8 {
+            d.text(
+                &format!("[{k}] C. Writer{k}. A made-up title number {k}. 2020."),
+                72,
+                340 + (k - 3) * 14,
+            );
+        }
+        if appendix {
+            d.image(72, 460, 300, 100);
+            d.text("Figure 2. A caption for the appendix image.", 72, 575);
+            d.styled("A Appendix", 72 * PT, 680 * PT, 14 * PT, BOLD);
+            d.text(
+                "Appendix words written for this test fill the line.",
+                72,
+                700,
+            );
+        }
+        d.build()
+    }
+
+    #[test]
+    fn 参考文献の項目の間に来た図は参考文献の見出しの前に出す() {
+        let out = convert(&float_after_references_input(false)).expect("変換できる");
+        let html = String::from_utf8(out.html).expect("UTF-8");
+        let figure = html.find("<figure").expect("図");
+        let references = html.find("References").expect("参考文献の見出し");
+        assert!(figure < references, "{html}");
+        assert_eq!(html.matches("<li").count(), 8, "{html}");
+    }
+
+    #[test]
+    fn 参考文献の最後の項目より後ろの図は参考文献の一覧の後ろに残す() {
+        let out = convert(&float_after_references_input(true)).expect("変換できる");
+        let html = String::from_utf8(out.html).expect("UTF-8");
+        let references = html.find("References").expect("参考文献の見出し");
+        let list_end = html.find("</ol>").expect("参考文献の一覧");
+        let figures: Vec<usize> = html.match_indices("<figure").map(|(i, _)| i).collect();
+        assert_eq!(figures.len(), 2, "{html}");
+        assert!(figures[0] < references, "{html}");
+        assert!(list_end < figures[1], "{html}");
+        let appendix = html.find("Appendix</h").expect("付録の見出し");
+        assert!(figures[1] < appendix, "{html}");
     }
 
     proptest! {

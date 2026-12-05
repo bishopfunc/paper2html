@@ -65,8 +65,19 @@ pub const STRADDLE_GAP_CLEARANCE: Ratio = Ratio::new(3, 2);
 pub const STRADDLE_EDGE_CLEARANCE: Ratio = Ratio::new(2, 1);
 /// 段の中で断片をつなぎ直すベースラインの差：本文のフォントサイズの 0.2 倍以下（手順 5、提案）。
 pub const FRAGMENT_BASELINE_JOIN: Ratio = Ratio::new(2, 10);
-/// ヘッダーとフッターの範囲：ページの高さの 6%（手順 4、6）。
+/// ヘッダーとフッターの範囲：ページの高さの 6%（手順 3、4 で、段の境の候補と罫線の組に数えない範囲）。
 pub const HEADER_FOOTER_BAND: Ratio = Ratio::new(6, 100);
+/// ヘッダー、フッター、ページ番号を除く範囲：ページの高さの 12%（手順 6）。6% より内側では、ページの最も上か最も下の行に限る。
+/// acmart の journal 形式のフッターの中心は下端から 9〜10% にあり、10% では境に近すぎるため。
+pub const FURNITURE_BAND: Ratio = Ratio::new(12, 100);
+/// ページ番号を除く範囲：ページの高さの 20%（手順 6）。ページの最も上か最も下の、数字だけで、半分以上のページに現れる行に限る。
+/// 標準の `article` の 1 段組みのページ番号の中心は、下端から約 16.5% にあるため（`tables.tex`、`math-cm.tex` で測った、2026-12-04）。
+pub const PAGE_NUMBER_BAND: Ratio = Ratio::new(20, 100);
+/// ページの上端と下端の行の重なりに続けるベースラインの差：2 行のフォントサイズの大きいほうの 1.5 倍以内（手順 6）。
+/// Computer Graphics Forum の論文（Kim18a）の著作権の行は 6 pt で、重なった行のベースラインの差が 7〜8 pt だったため（2026-12-04）。
+pub const FURNITURE_STACK_SPACING: Ratio = Ratio::new(3, 2);
+/// 全幅の要素にする ImageRef と PathBox の、左右の段への入り込み：それぞれの段の幅の 1/4 以上（手順 4、提案）。
+pub const FULL_WIDTH_ELEMENT_REACH: Ratio = Ratio::new(1, 4);
 /// 段落にまとめる行間：段の行間の中央値の 1.5 倍以下（手順 8）。
 pub const PARAGRAPH_LINE_SPACING: Ratio = Ratio::new(3, 2);
 /// 字下げとみなす左端のずれ：フォントサイズの 0.5 倍以上（手順 8）。

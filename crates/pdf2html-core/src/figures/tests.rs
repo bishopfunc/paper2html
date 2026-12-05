@@ -635,3 +635,156 @@ mod safety {
         }
     }
 }
+
+#[test]
+fn 段の中の図の外接矩形が隣の段に広がっても図の範囲は隣の段の行の手前で切る() {
+    let mut b = PageBuilder::new(1);
+    // 左の段（50〜280 pt）：図のキャプションと、その下の本文。
+    let mut left = vec![b.line(0, 50, 200, 10, "Figure 1: A clipped curve.")];
+    left.extend((0..5).map(|k| b.line(0, 50, 230 + 12 * k, 10, &"x".repeat(46))));
+    // 右の段（315〜545 pt）：図の高さに並ぶ本文。
+    let right: Vec<Line> = (0..6)
+        .map(|k| b.line(0, 315, 120 + 12 * k, 10, &"y".repeat(46)))
+        .collect();
+    b.column(0, left);
+    b.column(0, right.clone());
+    // クリップのパスで切っていない曲線の外接矩形。左はページの外から、右は右の段の本文まで広がる。
+    b.path(0, rect_pt(-100, 110, 550, 75));
+    let (input, order) = b.finish();
+    let regions = find_figures(&input, &order, BODY);
+    assert_eq!(regions.len(), 1);
+    let r = regions[0].rect;
+    // 左に段はないのでページの左端で、右は右の段の行の左端で切る（キャプションの段の行の端では切らない）。
+    assert!(r.x >= 0 && r.right() <= 315 * PT, "{r:?}");
+    for line in &right {
+        assert!(
+            !overlaps(&line.bbox, &r),
+            "右の段の行 {:?} が図に入った",
+            line.bbox
+        );
+    }
+}
+
+#[test]
+fn 段の幅より少し広い画像は隣に行がなければ図の範囲を切り落とさない() {
+    // 段の行は 72〜417 pt。画像は段の幅より 5% 広く、左右に 9 pt ずつはみ出す。隣の段はない。
+    let mut b = PageBuilder::new(1);
+    let lines = join(vec![
+        vec![b.line(0, 72, 330, 10, "Figure 1: A wide image.")],
+        body_lines(&mut b, 0, 350, 5),
+    ]);
+    b.column(0, lines);
+    b.image(0, rect_pt(63, 200, 363, 110), 64, 64);
+    let (input, order) = b.finish();
+    let figs = find_figures(&input, &order, BODY);
+    assert_eq!(figs.len(), 1);
+    assert_eq!(figs[0].number.as_deref(), Some(b"1".as_slice()));
+    assert_eq!(figs[0].rect, rect_pt(63, 200, 363, 110));
+}
+
+#[test]
+fn 段の行が短いキャプションだけでも広い画像を図の範囲で切り落とさない() {
+    // 図だけのページ：読み順の段の端は短いキャプションの行の端と同じで、その上に広い画像がある。
+    let mut b = PageBuilder::new(1);
+    let cap = vec![b.line(0, 250, 400, 10, "Figure 2: Short.")];
+    b.column(0, cap);
+    b.image(0, rect_pt(100, 200, 395, 150), 64, 64);
+    let (input, order) = b.finish();
+    let figs = find_figures(&input, &order, BODY);
+    assert_eq!(figs.len(), 1);
+    assert_eq!(figs[0].number.as_deref(), Some(b"2".as_slice()));
+    assert_eq!(figs[0].rect, rect_pt(100, 200, 395, 150));
+}
+
+#[test]
+fn 外接矩形が上の見出しとキャプションの下まで広がっても図の範囲は見出しとキャプションの間に切る() {
+    // クリップで切っていない曲線の外接矩形が、上は見出しの上まで、下はキャプションとその下の本文まで広がる。
+    let mut b = PageBuilder::new(1);
+    let heading = b.line_runs(0, 72, 100, 12, &[("2 Method", BOLD)]);
+    let cap = b.line(0, 72, 250, 10, "Figure 1: A curve.");
+    let lines = join(vec![
+        vec![heading.clone(), cap.clone()],
+        body_lines(&mut b, 0, 270, 5),
+    ]);
+    b.column(0, lines);
+    b.path(0, rect_pt(72, 40, 300, 300));
+    let (input, order) = b.finish();
+    let figs = find_figures(&input, &order, BODY);
+    assert_eq!(figs.len(), 1);
+    let r = figs[0].rect;
+    assert_eq!(
+        (r.x, r.y, r.right(), r.bottom()),
+        (72 * PT, heading.bbox.bottom(), 372 * PT, cap.bbox.y)
+    );
+}
+
+#[test]
+fn 図のすぐ上の段落の最後の短い行は図の範囲に入れない() {
+    // 本文の行の続きのすぐ下に、同じ行間で字下げせずに始まる段落の最後の短い行がある。
+    let mut b = PageBuilder::new(1);
+    let body = body_lines(&mut b, 0, 60, 5);
+    let short = b.line(0, 72, 120, 10, "short end.");
+    let cap = b.line(0, 72, 250, 10, "Figure 1: A curve.");
+    let lines = join(vec![body, vec![short.clone(), cap]]);
+    b.column(0, lines);
+    b.path(0, rect_pt(72, 40, 300, 200));
+    let (input, order) = b.finish();
+    let figs = find_figures(&input, &order, BODY);
+    assert_eq!(figs.len(), 1);
+    let r = figs[0].rect;
+    assert_eq!((r.y, r.bottom()), (short.bbox.bottom(), 240 * PT));
+    assert!(!overlaps(&short.bbox, &r), "{r:?}");
+}
+
+#[test]
+fn 図の範囲はヘッダーとして除いた字形の下で切る() {
+    // ランニングヘッダーは読み順から除かれ、仕切りの行にならない。外接矩形はその上まで広がる。
+    let mut b = PageBuilder::new(1);
+    let header = b.line(0, 72, 40, 8, "Running Head");
+    let lines = join(vec![
+        vec![b.line(0, 72, 250, 10, "Figure 1: Under the head.")],
+        body_lines(&mut b, 0, 270, 5),
+    ]);
+    b.column(0, lines);
+    b.path(0, rect_pt(72, 10, 300, 230));
+    let (input, mut order) = b.finish();
+    order.furniture = header.glyphs.clone();
+    let figs = find_figures(&input, &order, BODY);
+    assert_eq!(figs.len(), 1);
+    assert_eq!(figs[0].rect.y, header.bbox.bottom());
+}
+
+#[test]
+fn 隣の段の横の余白の行番号では図の範囲の上端を切らない() {
+    // 左の段（50〜280 pt）の上に図があり、右の段（315〜545 pt）の横の余白に、上から 12% の範囲に入る行番号がある。
+    // 行番号は数字だけの行として読み順から除かれ furniture に入るが、図の横の範囲には重ならない。
+    let mut b = PageBuilder::new(1);
+    let mut left = vec![b.line(0, 50, 200, 10, "Figure 1: At the top.")];
+    left.extend((0..5).map(|k| b.line(0, 50, 230 + 12 * k, 10, &"x".repeat(46))));
+    let right: Vec<Line> = (0..12)
+        .map(|k| b.line(0, 315, 70 + 12 * k, 10, &"y".repeat(46)))
+        .collect();
+    let number = b.line(0, 555, 94, 8, "3");
+    b.column(0, left);
+    b.column(0, right);
+    b.path(0, rect_pt(60, 60, 200, 120));
+    let (input, mut order) = b.finish();
+    order.furniture = number.glyphs.clone();
+    let figs = find_figures(&input, &order, BODY);
+    assert_eq!(figs.len(), 1);
+    assert_eq!(figs[0].rect.y, 60 * PT, "{:?}", figs[0].rect);
+}
+
+#[test]
+fn キャプションの下を探した図の範囲はキャプションの下端から始める() {
+    // キャプションの下の曲線の外接矩形が、上はキャプションまで広がる。
+    let mut b = PageBuilder::new(1);
+    let cap = b.line(0, 72, 100, 10, "Figure 1: Above the curve.");
+    b.column_span(0, vec![cap.clone()], 72, 523);
+    b.path(0, rect_pt(72, 60, 300, 140));
+    let (input, order) = b.finish();
+    let figs = find_figures(&input, &order, BODY);
+    assert_eq!(figs.len(), 1);
+    let r = figs[0].rect;
+    assert_eq!((r.y, r.bottom()), (cap.bbox.bottom(), 200 * PT));
+}

@@ -1,0 +1,32 @@
+% acmart の journal 形式（acmtog）で、行末のハイフンのつなぎ直しを確かめる（設計書 7 章「段組みと読み順の復元」の 10、「題名、著者、概要」）。
+% 題名と著者の所属は、行末で分けた語が次の行の小文字に続く形にする。
+% 本文は、同じ行の前のほうにインライン数式があり、行末で語を分けた行と、行末のハイフンの前の語そのものが数式の行を置く。
+% 行末で分ける位置は \linebreak（題名と所属は、行を引き伸ばさない \newline）で決め、組み方の違いで分ける位置が変わらないようにする。文章はすべて fixture のために書いた。
+% コアの単体テスト（crates/pdf2html-core/tests/fixtures.rs）が、抽出した fixtures/extracted/acm-hyphen.json を使う。
+\pdftrailerid{pdf2html-acm-hyphen}
+\documentclass[acmtog]{acmart}
+\setcopyright{acmcopyright}
+\copyrightyear{2026}
+\acmYear{2026}
+\acmJournal{TOG}
+\acmVolume{1}\acmNumber{1}\acmArticle{8}\acmMonth{1}
+\acmDOI{10.0000/0000001}
+\newcommand{\filler}{This sentence is written only for the fixture and fills the line with plain words so that the paragraph spans several lines in the column. }
+\begin{document}
+\title[Joining Split Words]{Joining Words That Were Split at the End of a Line in a Long Hyphen-\newline ated Title}
+\author{Alice Example}
+\affiliation{\institution{Depart-\newline ment of Typography, Example University}\country{Nowhere}}
+\author{Bob Example}
+\affiliation{\institution{Sample Lab}\country{Elsewhere}}
+\begin{abstract}
+Abstract sentence one begins the abstract. \filler\filler\filler\filler\filler
+\end{abstract}
+\keywords{hyphenation, front matter}
+\maketitle
+\section{Introduction}
+Let $k$ be the number of samples in each win-\linebreak dow of the signal. \filler\filler
+
+The next sentence uses $n$ and then splits the word sepa-\linebreak rately at the end of the line. \filler\filler
+
+Here the label of the axis is written as the math $x$-\linebreak axis and must stay as it is. \filler\filler
+\end{document}

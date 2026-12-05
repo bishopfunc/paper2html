@@ -71,6 +71,16 @@ pub fn overlaps_enough(a: &Rect, b: &Rect) -> bool {
     overlap > 0 && thresholds::LINE_VERTICAL_OVERLAP.ge(overlap, shorter)
 }
 
+/// 基準の字形より小さい字形（上付きと下付き）が、基準の字形と縦の範囲で少しでも重なるか（手順 2 の 1 つ目の条件の但し書き）。
+///
+/// 小さい字形は、フォントサイズが基準の字形の 0.85 倍より小さいもの（[`thresholds::SCRIPT_SIZE`]）とする。
+/// 半分以上の重なりだけでは、インライン数式の ∫ の上の添字と `e^{-x^2}` の `2` が本文の行に入らず、
+/// 1 字だけの行として本文の行の間に並び、段落を割るため（`math-cm.tex`、`large.tex` で起きた、2026-12-04）。
+pub fn script_overlaps(g: &Glyph, base: &Glyph) -> bool {
+    !thresholds::SCRIPT_SIZE.ge(i64::from(g.size), i64::from(base.size))
+        && vertical_overlap(&g.rect(), &base.rect()) > 0
+}
+
 /// 字形の番号の列から断片を作る（手順 2）。字形を x の順に見ていき、条件を満たす断片のうち
 /// 縦の重なりの最も大きい断片に足す。
 fn fragments(input: &Input, page: usize, mut glyphs: Vec<usize>) -> Vec<Line> {
@@ -112,7 +122,7 @@ fn fragments(input: &Input, page: usize, mut glyphs: Vec<usize>) -> Vec<Line> {
                 continue;
             };
             let base_rect = base.rect();
-            if !overlaps_enough(&rect, &base_rect) {
+            if !overlaps_enough(&rect, &base_rect) && !script_overlaps(g, base) {
                 continue;
             }
             // 隙間は、断片の基準の字形と足す字形のフォントサイズの小さいほうと比べる。
@@ -439,6 +449,33 @@ mod tests {
         let (lines, _) = build_page_lines(&input, 0);
         assert_eq!(texts(&input, &lines), vec!["x2"]);
         assert_eq!(lines[0].size, 10 * PT);
+    }
+
+    #[test]
+    fn 縦の範囲が半分も重ならない小さい上付きの字形も本文の行に入る() {
+        let mut input = empty_page();
+        // 本文の x の縦の範囲は 93〜102 pt。
+        word(&mut input, "e", 100 * PT, 100 * PT);
+        // `e^{-x^2}` の `2`（5 pt）：縦の範囲は 90〜94.5 pt で、本文と 1.5 pt（5 pt の字形の高さの 3 分の 1）だけ重なる。
+        push_glyph(&mut input, "2", 105 * PT, 93 * PT);
+        let last = input.glyphs.len() - 1;
+        input.glyphs[last].size = 5 * PT;
+        input.glyphs[last].h = 3 * PT;
+        input.glyphs[last].depth = 3 * PT / 2;
+        finish(&mut input);
+        let (lines, _) = build_page_lines(&input, 0);
+        assert_eq!(texts(&input, &lines), vec!["e2"]);
+    }
+
+    #[test]
+    fn 本文と同じ大きさの字形は縦の範囲が半分以上重ならなければ本文の行に入れない() {
+        let mut input = empty_page();
+        word(&mut input, "a", 100 * PT, 100 * PT);
+        // 縦の範囲は 87〜96 pt で、本文の 93〜102 pt と 3 pt（高さ 9 pt の 3 分の 1）だけ重なる。
+        word(&mut input, "b", 106 * PT, 94 * PT);
+        finish(&mut input);
+        let (lines, _) = build_page_lines(&input, 0);
+        assert_eq!(texts(&input, &lines), vec!["b", "a"]);
     }
 
     #[test]

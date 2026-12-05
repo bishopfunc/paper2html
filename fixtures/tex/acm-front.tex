@@ -1,0 +1,36 @@
+% acmart の journal 形式（acmtog）の 1 ページ目の題名、著者、概要の確認用（設計書 7 章「題名、著者、概要」、14 章「見出しと目次」）。
+% この形式には Abstract の見出しがなく、概要と最初の見出しの間に CCS Concepts、キーワード、助成の脚注、著作権の欄、
+% ACM Reference Format がはさまる。全幅の teaser で概要を左の段の下へ押し下げ、最初の見出しを右の段に送る。
+% teaser がないと最初の見出しが左の段に入り、概要が見出しの直前の段落になって、見出しのない概要の決め方の誤りが再現しない。
+% 段落の先頭は「Paragraph 番号」で始め、テストが最初の 5 語を照合できるようにする。文章はすべて fixture のために書いた。
+% コアの単体テスト（crates/pdf2html-core/tests/fixtures.rs）が、抽出した fixtures/extracted/acm-front.json を使う。
+\pdftrailerid{pdf2html-acm-front}
+\documentclass[acmtog]{acmart}
+\setcopyright{acmcopyright}
+\copyrightyear{2026}
+\acmYear{2026}
+\acmJournal{TOG}
+\acmVolume{1}\acmNumber{1}\acmArticle{7}\acmMonth{1}
+\acmDOI{10.0000/0000000}
+\newcommand{\filler}{This sentence is written only for the fixture and fills the line with plain words so that the paragraph spans several lines in the column. }
+\begin{document}
+\title{Front Matter Without an Abstract Heading}
+\author{Alice Example}
+\affiliation{\institution{Example University}\country{Nowhere}}
+\author{Bob Example}
+\affiliation{\institution{Sample Lab}\country{Elsewhere}}
+\thanks{This fixture was supported by nobody. It checks that the funding note stays out of the author line.}
+\begin{teaserfigure}\centering\fbox{\rule{0pt}{5cm}\rule{12cm}{0pt}}\caption{A teaser box drawn only for the fixture.}\end{teaserfigure}
+\begin{abstract}
+Abstract sentence one begins the abstract. \filler\filler\filler\filler\filler\filler\filler
+\end{abstract}
+\ccsdesc[500]{Computing methodologies~Shape analysis}
+\keywords{front matter, authors, abstract}
+\maketitle
+\section{Introduction}
+Paragraph 1 begins here and \filler\filler\filler\filler
+\subsection{Motivation}
+Paragraph 2 begins here and \filler\filler\filler\filler\filler\filler
+\section{Method}
+Paragraph 3 begins here and \filler\filler\filler\filler\filler\filler\filler\filler
+\end{document}

@@ -203,6 +203,25 @@ fn 名前の一覧の見出しは大文字小文字を区別せずに見つけ�
 }
 
 #[test]
+fn 行頭がメタ情報の札の太字のブロックは見出しにしない() {
+    // Abstract の見出し（名前の一覧）の後ろでは、題名から最初の見出しまでの除き方が当たらない。
+    let input = page_of(&[
+        (10, BOLD, "Abstract"),
+        BODY,
+        (10, BOLD, "CCS Concepts Computing methodologies"),
+        BODY,
+        (10, BOLD, "Keywords line drawings"),
+        BODY,
+        (14, BOLD, "1 Introduction"),
+        BODY,
+    ]);
+    assert_eq!(
+        headings_of(&input),
+        vec![h(2, "", "Abstract"), h(1, "1", "Introduction")]
+    );
+}
+
+#[test]
 fn 太字の句で始まり点で終わる段落の先頭は見出しにしない() {
     // 太字の字形が半分を超え、`\\paragraph` の確かめがなければ太字の見出しの候補になる行。
     let mut d = Doc::new();
@@ -320,6 +339,225 @@ fn 概要の見出しがなければ最初の番号つきの見出しの直前�
         texts_at(&texts, &fm.authors),
         vec!["Alice Example", "Example University"]
     );
+}
+
+#[test]
+fn 概要のない論文では最初の見出しの直前の本文より大きい著者を概要にせず著者にする() {
+    // 標準の article の 1 段組みで概要のない論文（tables.tex）：17 pt の題名、12 pt の著者、番号つきの見出し、10 pt の本文。
+    let mut d = Doc::new();
+    d.page(595, 842);
+    d.styled(
+        "Tables for the Fixture",
+        180 * PT,
+        80 * PT,
+        17 * PT,
+        REGULAR,
+    );
+    d.styled("Alice Example", 250 * PT, 110 * PT, 12 * PT, REGULAR);
+    d.styled("1 Results", 50 * PT, 150 * PT, 14 * PT, BOLD);
+    for r in 0..3 {
+        d.text("Body text of the paper follows", 50, 170 + r * 12);
+    }
+    let input = d.build();
+    let (fm, texts) = front_of(&input);
+    assert_eq!(fm.abstract_blocks, Vec::<usize>::new());
+    assert_eq!(texts_at(&texts, &fm.authors), vec!["Alice Example"]);
+}
+
+/// 1 ページ目に、上から順にブロックを置く（A4）。各ブロックは `(フォントサイズ pt, 左端 pt, 行の列)` で、
+/// 行間はフォントサイズの 1.2 倍、ブロックの間は 30 pt 空ける。1 文字の幅はフォントサイズの半分なので、
+/// 左端と文字数が同じ行は右端もそろう。
+///
+/// 先頭に 17 pt の題名を、末尾に `1 Introduction` と本文の 3 つの段落を置く。
+/// 本文の字形を最も多くし、本文のフォントサイズを 10 pt にするため。
+fn front_page(blocks: &[(i32, i32, &[&str])]) -> Input {
+    let mut d = Doc::new();
+    d.page(595, 842);
+    d.styled("A Paper Title", 150 * PT, 60 * PT, 17 * PT, REGULAR);
+    let mut y = 100 * PT;
+    for &(size, x, rows) in blocks {
+        for row in rows {
+            d.styled(row, x * PT, y, size * PT, REGULAR);
+            y += size * PT * 6 / 5;
+        }
+        y += 30 * PT;
+    }
+    d.styled("1 Introduction", 50 * PT, y, 14 * PT, BOLD);
+    y += 20 * PT;
+    for _ in 0..3 {
+        for _ in 0..4 {
+            d.styled(
+                "Body text of the paper follows here and goes on",
+                50 * PT,
+                y,
+                10 * PT,
+                REGULAR,
+            );
+            y += 12 * PT;
+        }
+        y += 18 * PT;
+    }
+    d.build()
+}
+
+/// 本文より小さい 9 pt の、右端のそろう 4 行の概要（最後の行は短い）。
+const ABSTRACT_ROWS: &[&str] = &[
+    "Abstract text starts here and runs",
+    "on in a justified block of lines in",
+    "a smaller font than the body text.",
+    "It ends here.",
+];
+
+#[test]
+fn 概要の見出しがなく概要と最初の見出しの間にほかのブロックがあっても著者に入れない() {
+    let input = front_page(&[
+        (12, 230, &["Alice Example"]),
+        (9, 50, ABSTRACT_ROWS),
+        (9, 50, &["CCS Concepts: Computing methodologies."]),
+        (
+            8,
+            50,
+            &[
+                "Permission to make copies of this",
+                "work is granted for the fixture and",
+                "for nothing else at all in the end.",
+            ],
+        ),
+    ]);
+    let (fm, texts) = front_of(&input);
+    assert_eq!(fm.abstract_heading, None);
+    assert_eq!(texts_at(&texts, &fm.authors), vec!["Alice Example"]);
+    assert_eq!(
+        texts_at(&texts, &fm.abstract_blocks),
+        vec![ABSTRACT_ROWS.join(" ")]
+    );
+}
+
+#[test]
+fn 段落らしいブロックは右端がそろう_3_行以上の本文以下のフォントサイズのブロックに限る() {
+    let input = front_page(&[
+        // 本文より大きい、中央にそろえた 4 行の著者。
+        (
+            12,
+            200,
+            &[
+                "Alice Example",
+                "Example University",
+                "Bob Example",
+                "Sample Lab",
+            ],
+        ),
+        // 3 行あるが、右端がそろわない。
+        (
+            9,
+            50,
+            &["A short line", "then a much longer line of text", "end"],
+        ),
+        // 右端はそろうが、2 行しかない。
+        (
+            9,
+            50,
+            &["Two lines of equal width", "Two lines of equal width"],
+        ),
+        // 右端はそろい 3 行あるが、本文より大きい。
+        (
+            12,
+            50,
+            &["Three wide lines here", "Three wide lines here", "end"],
+        ),
+        (9, 50, ABSTRACT_ROWS),
+    ]);
+    let blocks = test_flow::blocks(&input);
+    let body = crate::lines::body_font_size(&input);
+    let texts = test_flow::block_texts(&input, &blocks);
+    let like: Vec<&str> = (0..blocks.len())
+        .filter(|&i| body_like(&input, &blocks, i, body))
+        .map(|i| texts[i].as_str())
+        .collect();
+    // 本文の段落（4 行で右端がそろう）も段落らしいブロックに当たる。
+    let body_text = ["Body text of the paper follows here and goes on"; 4].join(" ");
+    let abstract_text = ABSTRACT_ROWS.join(" ");
+    assert_eq!(
+        like,
+        vec![
+            abstract_text.as_str(),
+            body_text.as_str(),
+            body_text.as_str(),
+            body_text.as_str()
+        ]
+    );
+    let found = detect(&input, &blocks, body);
+    let fm = front_matter(&input, &blocks, &found, body);
+    assert_eq!(
+        texts_at(&texts, &fm.abstract_blocks),
+        vec![abstract_text.clone()]
+    );
+    // 題名から概要の手前までのブロックは、どれも段落らしくないので、すべて著者になる。
+    let after_title = fm.title.last().map_or(0, |&t| t + 1);
+    let start = fm.abstract_blocks.first().copied().unwrap_or(0);
+    assert_eq!(fm.authors, (after_title..start).collect::<Vec<_>>());
+}
+
+#[test]
+fn 概要は行頭がメタ情報の札のブロックの手前で止める() {
+    for label in [
+        "Index Terms: front matter, authors",
+        "KEYWORDS: front matter, authors",
+    ] {
+        let input = front_page(&[
+            (12, 230, &["Alice Example"]),
+            (9, 50, ABSTRACT_ROWS),
+            // 概要と同じフォントサイズで続く、札で始まらないブロックは概要に入れる。
+            (9, 50, &["A second abstract paragraph."]),
+            (9, 50, &[label]),
+            (9, 50, &["A note after the label."]),
+        ]);
+        let (fm, texts) = front_of(&input);
+        assert_eq!(texts_at(&texts, &fm.authors), vec!["Alice Example"]);
+        assert_eq!(
+            texts_at(&texts, &fm.abstract_blocks),
+            vec![
+                ABSTRACT_ROWS.join(" "),
+                "A second abstract paragraph.".to_string()
+            ],
+            "{label}"
+        );
+    }
+}
+
+#[test]
+fn 段落らしいブロックの後ろに見出しがなければ本文を概要に入れない() {
+    // 題名と著者の後ろに、見出しのない両端揃えの本文の段落が 2 ページ続く文書（メモなど）。
+    let mut d = Doc::new();
+    d.page(595, 842);
+    d.styled("A Memo Title", 150 * PT, 60 * PT, 17 * PT, REGULAR);
+    d.styled("Alice Example", 230 * PT, 90 * PT, 10 * PT, REGULAR);
+    let row = "Body text of the memo follows here and goes on";
+    let mut y = 130;
+    for _ in 0..3 {
+        for r in 0..4 {
+            // 最後の行だけ短くし、両端揃えの段落にする。
+            d.text(if r == 3 { "and ends." } else { row }, 50, y);
+            y += 12;
+        }
+        y += 18;
+    }
+    d.page(595, 842);
+    let mut y = 60;
+    for _ in 0..3 {
+        for _ in 0..4 {
+            d.text(row, 50, y);
+            y += 12;
+        }
+        y += 18;
+    }
+    let input = d.build();
+    let (fm, texts) = front_of(&input);
+    assert_eq!(texts_at(&texts, &fm.title), vec!["A Memo Title"]);
+    assert_eq!(fm.abstract_heading, None);
+    assert_eq!(texts_at(&texts, &fm.abstract_blocks), Vec::<String>::new());
+    // 著者は、段落らしい最初のブロックの手前で止める。
+    assert_eq!(texts_at(&texts, &fm.authors), vec!["Alice Example"]);
 }
 
 #[test]

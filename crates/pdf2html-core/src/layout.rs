@@ -200,11 +200,24 @@ pub fn column_gap_candidate(
     }
 }
 
-/// 候補より左だけにある断片が、候補を横切る断片をはさまずに縦に並ぶ行の数の最大値。
+/// 候補より左だけにあって左の段の幅の 90% 以上に広がる断片が、候補を横切る断片をはさまずに縦に並ぶ行の数の最大値。
 /// ベースラインの差が本文のフォントサイズの 0.2 倍以下の断片は、同じ行として数える。
+///
+/// 左の段の幅は、ページの断片（ヘッダーとフッターの範囲を除く）のうちフォントサイズが本文以上のものの左端の最小値から、
+/// 候補の左端までとする。候補より左だけにある断片から求めないのは、中央に寄せた表の行しか候補の左にないとき、表の行が段の幅いっぱいに見えるため。
+/// 幅の狭い断片を数えないのは、1 段組みのページの別行数式や表の行のように、ページの左に寄った短い行が縦に並ぶと、
+/// 右の余白の手前に段の境の候補が見つかり、ページが 2 段組みとして扱われるためである（`math-cm.tex`、`tables.tex` で起きた）。
+/// 幅の狭い断片（段落の最後の行、見出し）は数えないが、続きを切りもしない。
 fn left_column_rows(lines: &[&Line], gap: XRange, body_size: i32) -> usize {
     let mut order: Vec<&Line> = lines.to_vec();
     order.sort_by_key(|l| (l.baseline, l.bbox.x));
+    let left_edge = order
+        .iter()
+        .filter(|l| l.size >= body_size)
+        .map(|l| l.bbox.x)
+        .min()
+        .unwrap_or(gap.start);
+    let column_width = i64::from(gap.start) - i64::from(left_edge);
     let same_row = thresholds::FRAGMENT_BASELINE_JOIN.of(body_size);
     let mut best = 0usize;
     let mut run = 0usize;
@@ -213,7 +226,9 @@ fn left_column_rows(lines: &[&Line], gap: XRange, body_size: i32) -> usize {
         if gap.crossed_by(&l.bbox) {
             run = 0;
             last = None;
-        } else if l.bbox.right() <= gap.start {
+        } else if l.bbox.right() <= gap.start
+            && thresholds::BODY_LINE_WIDTH.ge(i64::from(l.bbox.w), column_width)
+        {
             let new_row = last.is_none_or(|b| i64::from(l.baseline) - i64::from(b) > same_row);
             if new_row {
                 run += 1;
@@ -375,7 +390,7 @@ fn mark_by_ranges(lines: &[Line], full: &mut [bool], elements: &[YRange]) {
     }
 }
 
-/// 候補を横切る横長の Rule、ImageRef、PathBox と、組にした Rule の間の縦の範囲（手順 4）。
+/// 候補を横切る横長の Rule、条件を満たす ImageRef と PathBox、組にした Rule の間の縦の範囲（手順 4）。
 fn full_width_elements(
     input: &Input,
     page: usize,
@@ -397,21 +412,43 @@ fn full_width_elements(
             wide_rules.push(r.rect);
         }
     }
-    for p in input.paths.get(info.paths.range()).unwrap_or(&[]) {
-        if gap.crossed_by(&p.rect) {
-            out.push(YRange {
-                top: p.rect.y,
-                bottom: p.rect.bottom(),
-            });
+    // ImageRef と PathBox は、両方の段へ段の幅の 4 分の 1 以上入り込み、縦の範囲に 2 段組みの本文がないときだけ全幅にする。
+    // 段の中の図が段間に少しはみ出したときや、クリップの外まで広がった外接矩形が隣の段の本文に重なったときに、
+    // 左右の段の行を 1 つの全幅の帯に入れて交互に並べないため。
+    let (widths, by_center) = column_widths(input, lines, gap, body_size);
+    let boxes = input
+        .paths
+        .get(info.paths.range())
+        .unwrap_or(&[])
+        .iter()
+        .map(|p| p.rect)
+        .chain(
+            input
+                .images
+                .get(info.images.range())
+                .unwrap_or(&[])
+                .iter()
+                .map(|m| m.rect),
+        );
+    for r in boxes {
+        if !gap.crossed_by(&r) {
+            continue;
         }
-    }
-    for im in input.images.get(info.images.range()).unwrap_or(&[]) {
-        if gap.crossed_by(&im.rect) {
-            out.push(YRange {
-                top: im.rect.y,
-                bottom: im.rect.bottom(),
-            });
+        let into_left = i64::from(gap.start) - i64::from(r.x);
+        let into_right = i64::from(r.right()) - i64::from(gap.end);
+        if !thresholds::FULL_WIDTH_ELEMENT_REACH.ge(into_left, widths.0)
+            || !thresholds::FULL_WIDTH_ELEMENT_REACH.ge(into_right, widths.1)
+        {
+            continue;
         }
+        let range = YRange {
+            top: r.y,
+            bottom: r.bottom(),
+        };
+        if body_text_between(input, &by_center, range, gap, widths, body_size) {
+            continue;
+        }
+        out.push(range);
     }
     out.extend(rule_pairs(
         input,
@@ -444,23 +481,7 @@ fn rule_pairs(
         })
         .collect();
     rs.sort_by_key(|r| (r.y, r.x));
-    // 左右の段の幅（本文の行の幅と比べる）。
-    let left_edge = lines
-        .iter()
-        .filter(|l| l.bbox.right() <= gap.start)
-        .map(|l| l.bbox.x)
-        .min()
-        .unwrap_or(gap.start);
-    let right_edge = lines
-        .iter()
-        .filter(|l| l.bbox.x >= gap.end)
-        .map(|l| l.bbox.right())
-        .max()
-        .unwrap_or(gap.end);
-    let left_width = i64::from(gap.start) - i64::from(left_edge);
-    let right_width = i64::from(right_edge) - i64::from(gap.end);
-    let mut by_center: Vec<(Coord, &Line)> = lines.iter().map(|l| (center(&l.bbox).1, l)).collect();
-    by_center.sort_by_key(|(cy, _)| *cy);
+    let (widths, by_center) = column_widths(input, lines, gap, body_size);
     let mut out = Vec::new();
     for pair in rs.windows(2) {
         let [a, b] = pair else { continue };
@@ -474,19 +495,57 @@ fn rule_pairs(
             top: a.y,
             bottom: b.bottom(),
         };
-        if body_text_between(
-            input,
-            &by_center,
-            between,
-            gap,
-            (left_width, right_width),
-            body_size,
-        ) {
+        if body_text_between(input, &by_center, between, gap, widths, body_size) {
             continue;
         }
         out.push(between);
     }
     out
+}
+
+/// 左右の段の幅と、行を外接矩形の中心の y の順に並べた列（中心の y、行）。
+/// 段の幅は、候補より左の行の左端の最小値から候補の左端まで、候補の右端から候補より右の行の右端の最大値までとする。
+/// 端は、フォントサイズの最頻値が本文のフォントサイズに等しい行で求める（そういう行が片側になければ、その側のすべての行）。
+/// 余白に刷った論文番号のような本文でない行が段の幅を広げると、本文の行が段の幅の 90% に届かず、本文として数えられないため。
+fn column_widths<'a>(
+    input: &Input,
+    lines: &'a [Line],
+    gap: XRange,
+    body_size: i32,
+) -> ((i64, i64), Vec<(Coord, &'a Line)>) {
+    let edge = |left: bool| {
+        let on_side = |l: &&Line| {
+            if left {
+                l.bbox.right() <= gap.start
+            } else {
+                l.bbox.x >= gap.end
+            }
+        };
+        let pick = |ls: &mut dyn Iterator<Item = &Line>| {
+            if left {
+                ls.map(|l| l.bbox.x).min()
+            } else {
+                ls.map(|l| l.bbox.right()).max()
+            }
+        };
+        let body = pick(
+            &mut lines
+                .iter()
+                .filter(on_side)
+                .filter(|l| lines::size_mode(input, l) == body_size),
+        );
+        body.or_else(|| pick(&mut lines.iter().filter(on_side)))
+            .unwrap_or(if left { gap.start } else { gap.end })
+    };
+    let left_edge = edge(true);
+    let right_edge = edge(false);
+    let widths = (
+        i64::from(gap.start) - i64::from(left_edge),
+        i64::from(right_edge) - i64::from(gap.end),
+    );
+    let mut by_center: Vec<(Coord, &Line)> = lines.iter().map(|l| (center(&l.bbox).1, l)).collect();
+    by_center.sort_by_key(|(cy, _)| *cy);
+    (widths, by_center)
 }
 
 /// 範囲の中に、本文のフォントサイズで左か右の段の幅の 90% 以上に広がる行が、同じ段の中で 2 行以上続くか。
