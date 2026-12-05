@@ -106,7 +106,14 @@ export interface FailedResponse {
   limit?: number;
 }
 
-export type WorkerResponse = ExtractedResponse | RegionRenderedResponse | FailedResponse;
+/** Worker → viewer：抽出の途中経過。done は処理し終えたページの数、total は文書のページの数（extract の間だけ送る）。 */
+export interface ProgressResponse {
+  type: 'progress';
+  done: number;
+  total: number;
+}
+
+export type WorkerResponse = ExtractedResponse | RegionRenderedResponse | FailedResponse | ProgressResponse;
 
 const FAILURE_KINDS: readonly string[] = ['parse', 'password', 'limit', 'render'];
 const REGION_KINDS: readonly string[] = ['figure', 'math'];
@@ -244,7 +251,9 @@ export function isExtracted(v: unknown): v is Extracted {
 }
 
 /**
- * viewer が受け取るメッセージを確かめる。
+ * viewer が受け取るメッセージを確かめる。許可リストは extracted、regionRendered、failed、progress。
+ * progress は、type、done、total のほかのキーがなく、ページの数が 1 以上 MAX_PAGES 以下で、
+ * 処理し終えた数がページの数以下のときだけ受け取る。
  * @param pending 送った renderRegion の要求の ID。regionRendered と、要求の ID のある failed は、この中の ID のときだけ受け取る。
  */
 export function parseWorkerResponse(
@@ -290,6 +299,13 @@ export function parseWorkerResponse(
         out.limit = limit;
       }
       return out;
+    }
+    case 'progress': {
+      const { done, total } = data;
+      // 途中経過は回数が多く、中身を使わないので、決めた 3 つのほかのキーを持つものは捨てる。
+      if (Object.keys(data).length !== 3) return null;
+      if (!isIndex(done) || !isIndex(total) || total < 1 || total > MAX_PAGES || done > total) return null;
+      return { type: 'progress', done, total };
     }
     default:
       return null;

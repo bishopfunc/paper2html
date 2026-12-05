@@ -22,22 +22,54 @@
         目次
       </button>
       <div class="topbar-text">
-        <h1 id="viewer-title" class="topbar-title" data-testid="viewer-title"></h1>
+        <p id="viewer-title" class="topbar-title" data-testid="viewer-title"></p>
         <p id="viewer-authors" class="topbar-authors" data-testid="viewer-authors"></p>
       </div>
+      <button id="viewer-open-reader" type="button" class="button" data-testid="viewer-open-reader" hidden>
+        Web ページとして開く
+      </button>
+      <p id="viewer-open-reader-message" class="topbar-message" role="status" data-testid="viewer-open-reader-message" hidden></p>
       <button id="viewer-open-original" type="button" class="button" hidden>元の PDF</button>
     </header>
-    <p id="viewer-status" class="status" role="status" data-testid="viewer-status"></p>
+    <div id="viewer-progress-area" class="progress-area" data-testid="viewer-progress-area">
+      <div
+        id="viewer-progress"
+        class="progress"
+        role="progressbar"
+        aria-label="変換の進捗"
+        aria-valuemin="0"
+        aria-valuemax="100"
+        data-testid="viewer-progress"
+      >
+        <div id="viewer-progress-bar" class="progress-bar"></div>
+      </div>
+      <p id="viewer-status" class="status" role="status" data-testid="viewer-status"></p>
+    </div>
     <section id="viewer-error" class="error" role="alert" data-testid="viewer-error" hidden>
       <p id="viewer-error-message" class="error-message"></p>
       <div class="error-actions">
         <button id="viewer-error-open-original" type="button" class="button button-primary" hidden>元の PDF を開く</button>
         <button id="viewer-error-open-details" type="button" class="button button-primary" hidden>拡張の詳細を開く</button>
+        <button
+          id="viewer-error-grant-file"
+          type="button"
+          class="button button-primary"
+          data-testid="viewer-error-grant-file"
+          hidden
+        >
+          ローカルのファイルの読み込みを許可
+        </button>
       </div>
     </section>
     <div id="viewer-layout" class="layout">
       <nav id="viewer-toc" class="toc" aria-label="目次" data-testid="viewer-toc" hidden></nav>
-      <main id="viewer-article" class="article" data-testid="viewer-article"></main>
+      <main id="viewer-article-column" class="article-column">
+        <header id="viewer-doc-header" class="doc-header" data-testid="viewer-doc-header" hidden>
+          <h1 id="viewer-doc-title" class="doc-title" data-testid="viewer-doc-title"></h1>
+          <p id="viewer-doc-authors" class="doc-authors" data-testid="viewer-doc-authors"></p>
+        </header>
+        <article id="viewer-article" class="article" data-testid="viewer-article"></article>
+      </main>
     </div>
   </body>
 </html>

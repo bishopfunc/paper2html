@@ -7,6 +7,7 @@ client_secret*.json
 # テストとビルドの出力
 node_modules/
 dist/
+dist-site/
 coverage/
 test-results/
 playwright-report/

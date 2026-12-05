@@ -1,0 +1,63 @@
+# reader（site/reader/）をビルドし、GitHub Pages に公開する（ADR-0008）。
+# 公開先は https://bishopfunc.github.io/pdf2html_chrome_extension/reader/。
+# リポジトリの Settings → Pages の Source を「GitHub Actions」にしておく必要がある（利用者が行う操作）。
+# 外部の Action はコミットの SHA で固定し、checkout は認証情報を残さない（docs/dev/security.md「プロセスとビルド」）。
+# 手順と Action の版は GitHub の文書「Using custom workflows with GitHub Pages」に合わせた
+# （2026-12-04 に文書の例が使う版は upload-pages-artifact@v4、deploy-pages@v4 だったので、その最新の v4.0.0、v4.0.5 にした。
+# 各リポジトリには v5 のリリースもあるが、文書の例が v5 に移ってから上げる）。
+# configure-pages は文書の例にあるが必須とは書かれておらず、静的な成果物を上げるだけなので使わない。
+# reader は WASM を使わないので、Rust は入れない。
+# build のジョブは秘密の値を使わない。deploy のジョブは OIDC のトークンを使うが、依存パッケージを入れない。
+name: pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+# 公開を 1 つずつ行う。走っている公開は途中で止めない（途中で止めると公開が中途半端になりうるため）。
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: package.json
+      # 公開する reader は、viewer が渡すすべての論文を受け取るので、依存パッケージの install スクリプトを動かさない
+      # （postinstall が dist-site/ を書き換えられないようにする）。vite と rolldown のネイティブのバイナリは
+      # optionalDependencies で入り、install スクリプトなしでビルドできる（手元で npm ci --ignore-scripts の後に
+      # npm run build:site が通ることを、macOS の手元で 2026-12-04 に確かめた）。同じ理由で、ほかのジョブと共有する npm のキャッシュも使わない。
+      - run: npm ci --ignore-scripts
+      - run: npm run build:site
+      - uses: actions/upload-pages-artifact@7b1f4a764d45c48632c6b24a0339c27f5614fb0b # v4.0.0
+        with:
+          path: dist-site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}reader/
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4.0.5

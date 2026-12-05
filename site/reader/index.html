@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src https://bishopfunc.github.io/pdf2html_chrome_extension/reader/; style-src-elem https://bishopfunc.github.io/pdf2html_chrome_extension/reader/; style-src-attr 'unsafe-inline'; font-src https://bishopfunc.github.io/pdf2html_chrome_extension/reader/; img-src blob:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'; worker-src 'none'"
+    />
+    <meta charset="utf-8" />
+    <meta name="referrer" content="no-referrer" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <!-- GitHub Pages の reader（ADR-0008、設計書 9 章「reader」）。論文の中身を持たない静的なページで、viewer から受け取った本文を表示する。 -->
+    <!-- CSP は設計書 12 章「reader の公開」の値。GitHub Pages では応答のヘッダーを足せないので meta で書き、head の最初に置く。 -->
+    <!-- meta の CSP では frame-ancestors が効かないので書かない（設計書 12 章）。 -->
+    <!-- html の lang は受け取った論文の言語に main.ts が書き換える。reader 自身の文言の要素には lang="ja" を付ける。 -->
+    <!-- reader 自身の要素の ID は reader- で始め、コアの ID の接頭辞（sec-、fig-、tab-、eq-、bib-）を使わない（設計書 5 章）。 -->
+    <title>pdf2html</title>
+    <script type="module" src="./main.ts"></script>
+  </head>
+  <body>
+    <header id="reader-topbar" class="topbar">
+      <button
+        id="reader-toc-toggle"
+        type="button"
+        class="button topbar-toc-toggle"
+        lang="ja"
+        aria-expanded="false"
+        aria-controls="reader-toc"
+        data-testid="reader-toc-toggle"
+        hidden
+      >
+        目次
+      </button>
+      <div class="topbar-text">
+        <p id="reader-title" class="topbar-title" data-testid="reader-title"></p>
+        <p id="reader-authors" class="topbar-authors" data-testid="reader-authors"></p>
+      </div>
+    </header>
+    <p id="reader-status" class="status" role="status" lang="ja" data-testid="reader-status">論文を受け取っています</p>
+    <section id="reader-error" class="error" role="alert" lang="ja" data-testid="reader-error" hidden>
+      <p id="reader-error-message" class="error-message"></p>
+    </section>
+    <div id="reader-layout" class="layout">
+      <nav id="reader-toc" class="toc" aria-label="目次" data-testid="reader-toc" hidden></nav>
+      <main id="reader-article-column" class="article-column">
+        <header id="reader-doc-header" class="doc-header" data-testid="reader-doc-header" hidden>
+          <h1 id="reader-doc-title" class="doc-title" data-testid="reader-doc-title"></h1>
+          <p id="reader-doc-authors" class="doc-authors" data-testid="reader-doc-authors"></p>
+        </header>
+        <article id="reader-article" class="article" data-testid="reader-article"></article>
+      </main>
+    </div>
+  </body>
+</html>

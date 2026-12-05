@@ -1,0 +1,21 @@
+/* reader だけの見た目（設計書 9 章「reader」）。ほかは viewer の tokens.css と viewer.css をそのまま使う。
+ * viewer は図の枠の大きさを範囲の大きさから決めるが、reader には範囲の大きさが渡らないので、viewer で表示した幅（ReaderImage の width）から決める（render.ts の attachImages）。
+ */
+
+/* 画像にした数式。幅は render.ts が決め、列より広ければ縦横の比を保って縮める。 */
+.reader-math-image {
+  display: inline-block;
+  max-width: 100%;
+  height: auto;
+  vertical-align: middle;
+}
+
+.math-display .reader-math-image {
+  display: block;
+  margin: 0 auto;
+}
+
+/* 図の画像は、枠の幅いっぱいに縦横の比を保って置く。viewer の .region-image の height: 100% は枠の高さが決まっている前提なので外す。 */
+.figure-frame .region-image {
+  height: auto;
+}

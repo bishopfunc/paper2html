@@ -67,6 +67,7 @@ export interface ExtractClientOptions {
 interface ExtractPending {
   type: 'extract';
   timer: unknown;
+  onProgress: ((done: number, total: number) => void) | undefined;
   resolve: (data: Extracted) => void;
   reject: (e: ExtractError) => void;
 }
@@ -109,8 +110,15 @@ export class ExtractClient {
     this.worker = this.spawn();
   }
 
-  /** PDF を抽出する。pdf は手元に持ち、写しを Worker に移す（設計書 6 章）。 */
-  extract(pdf: Uint8Array, resources: PdfjsResources): Promise<Extracted> {
+  /**
+   * PDF を抽出する。pdf は手元に持ち、写しを Worker に移す（設計書 6 章）。
+   * @param onProgress Worker が progress を送るたびに、処理し終えたページの数とページの数で呼ぶ。抽出を待っている間だけ呼ぶ。
+   */
+  extract(
+    pdf: Uint8Array,
+    resources: PdfjsResources,
+    onProgress?: (done: number, total: number) => void,
+  ): Promise<Extracted> {
     if (this.failedBeforeExtract || this.released) {
       // 応答できない Worker に送って、制限時間まで待たないようにする。
       return Promise.reject(new ExtractError('parse'));
@@ -121,6 +129,7 @@ export class ExtractClient {
       const pending: ExtractPending = {
         type: 'extract',
         timer: undefined,
+        onProgress,
         resolve,
         reject,
       };
@@ -211,6 +220,10 @@ export class ExtractClient {
     switch (message.type) {
       case 'extracted':
         if (current?.type === 'extract') this.finishExtract(current, message.data);
+        return;
+      case 'progress':
+        // 抽出を待っている間だけ伝える。抽出のあと（描画の間など）に届いたものは捨てる。
+        if (current?.type === 'extract') current.onProgress?.(message.done, message.total);
         return;
       case 'regionRendered':
         // parseWorkerResponse が、要求の ID が待っている要求と合うことを確かめている。

@@ -1,5 +1,6 @@
 /* viewer の配置と見た目（設計書 9 章「表示の状態」「変換中の状態」「エラーの状態」、docs/dev/ui.md）。
  * 値は tokens.css のトークンで参照する。本文の要素のクラスはコアの html の許可リスト（shared/html-allowlist.ts）にあるもの。
+ * 進捗バー（.progress*）は progress.css が受け持つので、ここには書かない。
  */
 *,
 *::before,
@@ -18,6 +19,7 @@ body {
   color: var(--color-text);
   font-family: var(--font-body);
   font-size: var(--font-size-body);
+  font-weight: var(--font-weight-regular);
   line-height: var(--line-height-body);
   font-kerning: normal;
   text-rendering: optimizeLegibility;
@@ -37,7 +39,7 @@ body {
   align-items: center;
   gap: var(--space-3);
   min-height: var(--topbar-height);
-  padding: var(--space-2) var(--space-4);
+  padding: var(--space-1) var(--space-4);
   border-bottom: var(--border-width) solid var(--color-border);
   background: var(--color-surface);
   font-family: var(--font-ui);
@@ -52,56 +54,119 @@ body {
 .topbar-authors {
   overflow: hidden;
   margin: 0;
+  color: var(--color-text-muted);
+  line-height: var(--line-height-tight);
   white-space: nowrap;
   text-overflow: ellipsis;
 }
 
 .topbar-title {
   font-size: var(--font-size-title);
-  font-weight: var(--font-weight-strong);
-  line-height: var(--line-height-tight);
+  font-weight: var(--font-weight-medium);
 }
 
 .topbar-authors {
-  color: var(--color-text-muted);
+  font-size: var(--font-size-xs);
+}
+
+/* 「Web ページとして開く」を開けなかったときの文言。ボタンの右に出す（設計書 9 章「Web ページとして開く」、13 章）。 */
+.topbar-message {
+  flex: 0 1 auto;
+  max-width: 20rem;
+  margin: 0;
+  color: var(--color-error);
   font-size: var(--font-size-small);
   line-height: var(--line-height-tight);
 }
 
 /* ---- ボタン ---- */
 
-.button,
-.copy-tex {
+/* 上部のバーとエラーのボタン。アクセントの文字の細い枠の丸いボタンにし、状態の変化は色だけで示す。 */
+.button {
   flex: none;
   padding: var(--space-1) var(--space-3);
-  border: var(--border-width) solid var(--color-border-strong);
-  border-radius: var(--radius);
-  background: var(--color-surface-raised);
-  color: var(--color-text);
+  border: var(--border-width) solid var(--color-accent-border);
+  border-radius: var(--radius-pill);
+  background: var(--color-surface);
+  color: var(--color-accent);
   font-family: var(--font-ui);
   font-size: var(--font-size-small);
-  line-height: var(--line-height-body);
+  font-weight: var(--font-weight-medium);
+  line-height: var(--line-height-tight);
   white-space: nowrap;
   cursor: pointer;
   transition:
+    color var(--duration) var(--ease-out),
     border-color var(--duration) var(--ease-out),
     background-color var(--duration) var(--ease-out);
 }
 
-.button:hover,
-.copy-tex:hover {
+.button:hover {
   border-color: var(--color-accent);
+  background: var(--color-accent-tint);
 }
 
-.button:active,
+.button:active {
+  background: var(--color-accent-tint-strong);
+}
+
+.button-primary {
+  border-color: var(--color-accent);
+  background: var(--color-accent);
+  color: var(--color-on-accent);
+}
+
+.button-primary:hover,
+.button-primary:active {
+  border-color: var(--color-accent-strong);
+  background: var(--color-accent-strong);
+}
+
+.topbar-toc-toggle[aria-expanded='true'] {
+  border-color: var(--color-accent);
+  background: var(--color-accent-tint);
+}
+
+/* 別行数式の横の「TeX をコピー」。本文の邪魔をしないよう、小さく静かな枠だけのボタンにし、ホバーとフォーカスでアクセントにする。
+ * 押した結果はボタンの文言が変わることで示す（copy-tex.ts）。 */
+.copy-tex {
+  flex: none;
+  padding: var(--space-half) var(--space-2);
+  border: var(--border-width) solid var(--color-border);
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--color-text-muted);
+  font-family: var(--font-ui);
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-medium);
+  letter-spacing: var(--letter-spacing-ui);
+  line-height: var(--line-height-tight);
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    color var(--duration) var(--ease-out),
+    border-color var(--duration) var(--ease-out),
+    background-color var(--duration) var(--ease-out);
+}
+
+.copy-tex:hover,
+.copy-tex:focus-visible {
+  border-color: var(--color-accent-border);
+  background: var(--color-accent-tint);
+  color: var(--color-accent);
+}
+
 .copy-tex:active {
-  background: var(--color-surface-sunken);
+  border-color: var(--color-accent);
+  background: var(--color-accent-tint-strong);
+  color: var(--color-accent-strong);
 }
 
 .button:disabled,
 .copy-tex:disabled {
-  color: var(--color-text-muted);
   border-color: var(--color-border);
+  background: var(--color-surface-raised);
+  color: var(--color-text-muted);
   cursor: not-allowed;
 }
 
@@ -112,27 +177,6 @@ body {
 .article a:focus-visible {
   outline: var(--focus-ring) solid var(--color-focus);
   outline-offset: var(--focus-offset);
-  transition: none;
-}
-
-.button-primary {
-  border-color: var(--color-accent);
-  background: var(--color-accent);
-  color: var(--color-on-accent);
-}
-
-.button-primary:hover {
-  border-color: var(--color-accent-strong);
-  background: var(--color-accent-strong);
-}
-
-.button-primary:active {
-  background: var(--color-accent-strong);
-}
-
-.topbar-toc-toggle[aria-expanded='true'] {
-  border-color: var(--color-accent);
-  background: var(--color-surface-sunken);
 }
 
 /* ---- 変換中の状態 ---- */
@@ -154,7 +198,7 @@ body {
   padding: var(--space-4);
   border: var(--border-width) solid var(--color-error);
   border-radius: var(--radius);
-  background: var(--color-surface-raised);
+  background: var(--color-surface);
   font-family: var(--font-ui);
 }
 
@@ -178,7 +222,12 @@ body {
   padding: var(--space-5) var(--space-4) var(--space-6);
 }
 
+.article-column {
+  min-width: 0;
+}
+
 .toc {
+  color: var(--color-text-muted);
   font-family: var(--font-ui);
   font-size: var(--font-size-small);
   line-height: var(--line-height-tight);
@@ -204,19 +253,19 @@ body {
 
 .toc-link {
   display: block;
-  color: var(--color-text);
+  color: inherit;
   text-decoration: none;
   overflow-wrap: anywhere;
+  transition: color var(--duration) var(--ease-out);
 }
 
-.toc-link:hover {
+.toc-link:hover,
+.toc-link[aria-current] {
   color: var(--color-accent);
-  text-decoration: underline;
-  text-underline-offset: var(--underline-offset);
 }
 
 .toc-number {
-  color: var(--color-text-muted);
+  margin-right: var(--space-1);
   font-variant-numeric: tabular-nums;
 }
 
@@ -261,6 +310,32 @@ body {
   }
 }
 
+/* ---- 論文の題名と著者 ---- */
+
+/* 題名の塊は中央にそろえる。中央にそろえるのは、ほかに図、画像にする表、HTML の表、別行数式（KaTeX の .katex-display と画像にする数式の枠）と、キャプションの最後の行だけ。
+ * 本文、見出し、概要は左か両端にそろえる（設計書 9 章「表示の状態」）。
+ */
+.doc-header {
+  margin: 0 0 var(--space-5);
+  text-align: center;
+}
+
+.doc-title {
+  margin: 0 0 var(--space-3);
+  font-family: var(--font-heading);
+  font-size: var(--font-size-doc-title);
+  font-style: normal;
+  font-weight: var(--font-weight-regular);
+  line-height: var(--line-height-tight);
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+}
+
+.doc-authors {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
 /* ---- 本文 ---- */
 
 .article {
@@ -271,23 +346,21 @@ body {
 
 .article p {
   margin: 0 0 var(--space-3);
+  text-align: justify;
 }
 
-.article h1,
 .article h2,
 .article h3,
 .article h4 {
   margin: var(--space-5) 0 var(--space-3);
-  font-weight: var(--font-weight-strong);
+  font-family: var(--font-heading);
   font-style: normal;
+  font-weight: var(--font-weight-heading);
   line-height: var(--line-height-tight);
+  hyphens: manual;
   overflow-wrap: anywhere;
   /* 目次から移ったとき、見出しが上部のバーに隠れないようにする。 */
   scroll-margin-top: calc(var(--topbar-height) + var(--space-3));
-}
-
-.article h1 {
-  font-size: var(--font-size-doc-title);
 }
 
 .article h2 {
@@ -295,10 +368,12 @@ body {
 }
 
 .article h3 {
+  margin-top: var(--space-4);
   font-size: var(--font-size-h3);
 }
 
 .article h4 {
+  margin-top: var(--space-4);
   font-size: var(--font-size-h4);
 }
 
@@ -314,21 +389,23 @@ body {
 .article a {
   color: var(--color-accent);
   text-decoration: underline;
+  text-decoration-color: var(--color-accent-border);
   text-decoration-thickness: var(--border-width);
   text-underline-offset: var(--underline-offset);
+  transition:
+    color var(--duration) var(--ease-out),
+    text-decoration-color var(--duration) var(--ease-out);
 }
 
 .article a:hover {
   color: var(--color-accent-strong);
+  text-decoration-color: currentcolor;
 }
 
+/* 概要は囲まず、本文の列より少し狭くして本文と分ける。 */
 .abstract {
-  margin: 0 0 var(--space-5);
-  padding: var(--space-3) var(--space-4);
-  border: var(--border-width) solid var(--color-border);
-  border-radius: var(--radius);
-  background: var(--color-surface-raised);
-  font-size: var(--font-size-small);
+  max-width: var(--abstract-max);
+  margin: 0 auto var(--space-5);
 }
 
 .abstract p:last-child {
@@ -354,13 +431,22 @@ body {
   margin: 0;
 }
 
-.equation-number {
-  flex: none;
-  font-variant-numeric: tabular-nums;
+/* KaTeX は添字の縦の並び（.vlist-t2）の右に幅 2px の空のセル（.vlist-s）を置き、右のマージン -2px で打ち消す。
+   両端そろえの行の右端に添字つきのインライン数式が来ると、その 2px が段落の箱の右へはみ出す（Kim18a、1280 px、2026-12-04）。
+   セルの幅とマージンをともに 0 にして、組んだ幅を変えずにはみ出しだけをなくす。 */
+.article .katex .vlist-t2 {
+  margin-right: 0;
 }
 
-.copy-tex {
-  padding: 0 var(--space-2);
+.article .katex .vlist-s {
+  width: 0;
+  min-width: 0;
+}
+
+.equation-number {
+  flex: none;
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
 }
 
 /* 画像にする数式の枠（render-math.ts の sizeMathFrame が大きさを決める）。 */
@@ -381,8 +467,10 @@ figure {
   margin: var(--space-5) 0;
 }
 
+/* 列より狭い図は、列の中央に置く（設計書 9 章「表示の状態」）。最大の幅は regions.ts が図の範囲の幅で決める。 */
 .figure-frame {
   width: 100%;
+  margin-inline: auto;
 }
 
 .figure-frame,
@@ -403,13 +491,6 @@ figure {
 
   to {
     opacity: var(--loading-opacity);
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .is-loading {
-    animation: none;
-    background: var(--color-surface-sunken);
   }
 }
 
@@ -444,34 +525,50 @@ figure {
 
 figcaption {
   margin-top: var(--space-2);
-  color: var(--color-text-muted);
-  font-size: var(--font-size-small);
-  line-height: var(--line-height-tight);
+  font-size: var(--font-size-caption);
+  line-height: var(--line-height-body);
+  text-align: justify;
+  /* 1 行に収まる短いキャプションは中央の図の下で中央に、複数行なら最後の行だけを中央にそろえる。 */
+  text-align-last: center;
 }
 
 /* ---- 表 ---- */
 
+/* 表の figure は、キャプションが表の上に来る（コアの html.rs）。広い表は figure の中で横に流す。 */
 figure:has(> table) {
   overflow-x: auto;
 }
 
+figure:has(> table) figcaption {
+  margin: 0 0 var(--space-2);
+}
+
+/* 縦の線を引かず、上下の太い線と見出しの行の下の細い線の 3 本だけにする（booktabs の組み方）。 */
 .article table {
+  margin: 0 auto;
   border-collapse: collapse;
+  border-top: var(--rule-heavy) solid var(--color-rule);
+  border-bottom: var(--rule-heavy) solid var(--color-rule);
   font-size: var(--font-size-small);
   font-variant-numeric: tabular-nums;
+  line-height: var(--line-height-tight);
 }
 
 .article th,
 .article td {
-  padding: var(--space-1) var(--space-2);
-  border-bottom: var(--border-width) solid var(--color-border);
+  padding: var(--space-1) var(--space-3);
   text-align: left;
   vertical-align: top;
 }
 
 .article thead th {
-  border-bottom-color: var(--color-border-strong);
+  border-bottom: var(--border-width) solid var(--color-rule);
   font-weight: var(--font-weight-strong);
+}
+
+.article tbody tr:first-child td,
+.article tbody tr:first-child th {
+  padding-top: var(--space-2);
 }
 
 /* ---- 参考文献 ---- */
@@ -479,7 +576,7 @@ figure:has(> table) {
 .references {
   padding-left: 0;
   list-style: none;
-  font-size: var(--font-size-small);
+  font-size: var(--font-size-caption);
 }
 
 .references li {
@@ -491,13 +588,38 @@ figure:has(> table) {
   font-variant-numeric: tabular-nums;
 }
 
+/* ---- 動きを減らす設定 ---- */
+
+@media (prefers-reduced-motion: reduce) {
+  .is-loading {
+    animation: none;
+    background: var(--color-surface-sunken);
+  }
+
+  .button,
+  .copy-tex,
+  .toc-link,
+  .article a {
+    transition: none;
+  }
+}
+
+/* ---- 狭い画面 ---- */
+
 @media (width < 40rem) {
   .topbar {
-    padding: var(--space-2) var(--space-3);
+    padding: var(--space-1) var(--space-3);
   }
 
   .layout {
     padding: var(--space-4) var(--space-3) var(--space-5);
+  }
+
+  /* 狭い列では両端そろえで語の間が開きすぎるので、左にそろえる。キャプションの最後の行も中央にしない。 */
+  .article p,
+  figcaption {
+    text-align: left;
+    text-align-last: auto;
   }
 
   .equation {

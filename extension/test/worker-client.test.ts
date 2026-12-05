@@ -180,6 +180,52 @@ describe('ExtractClient の extract', () => {
   });
 });
 
+describe('ExtractClient の extract の進み具合', () => {
+  it('抽出を待っている間に届いた progress を、処理し終えたページの数とページの数で onProgress に伝える', async () => {
+    const { worker, client } = setup();
+    const calls: [number, number][] = [];
+    const promise = client.extract(PDF, RESOURCES, (done, total) => {
+      calls.push([done, total]);
+    });
+    worker.reply({ type: 'progress', done: 1, total: 2 });
+    worker.reply({ type: 'progress', done: 2, total: 2 });
+    worker.reply({ type: 'extracted', data: extracted() });
+    await promise;
+    expect(calls).toEqual([
+      [1, 2],
+      [2, 2],
+    ]);
+  });
+
+  it('形の違う progress は伝えない（セキュリティ）', async () => {
+    const { worker, client } = setup();
+    const calls: [number, number][] = [];
+    const promise = client.extract(PDF, RESOURCES, (done, total) => {
+      calls.push([done, total]);
+    });
+    worker.reply({ type: 'progress', done: 3, total: 2 });
+    worker.reply({ type: 'extracted', data: extracted() });
+    await promise;
+    expect(calls).toEqual([]);
+  });
+
+  it('extracted を受け取ったあとと、描画を待っている間に届いた progress は捨てる', async () => {
+    const { worker, client } = setup();
+    const calls: [number, number][] = [];
+    const promise = client.extract(PDF, RESOURCES, (done, total) => {
+      calls.push([done, total]);
+    });
+    worker.reply({ type: 'extracted', data: extracted() });
+    await promise;
+    worker.reply({ type: 'progress', done: 1, total: 1 });
+    const render = client.renderRegion(REGION);
+    worker.reply({ type: 'progress', done: 1, total: 1 });
+    worker.reply({ type: 'regionRendered', requestId: 0, kind: 'figure', index: 0, blob: webp() });
+    await expect(render).resolves.toBeInstanceOf(Blob);
+    expect(calls).toEqual([]);
+  });
+});
+
 const REGION: RegionRequest = {
   kind: 'figure',
   index: 0,

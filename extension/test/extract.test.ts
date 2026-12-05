@@ -227,6 +227,21 @@ describe('extractDocument（pdf.js の文書を真似た入力）', () => {
     expect(out.glyphs.length).toBe(7);
   });
 
+  it('1 ページを処理し終えるたびに、処理し終えたページの数とページの数で onPage を呼ぶ', async () => {
+    const { doc: one } = fakeDoc({ getThrows: false, fnArray: [], argsArray: [] });
+    const page = await one.getPage();
+    const doc = { numPages: 3, getPage: () => Promise.resolve(page) };
+    const calls: [number, number][] = [];
+    await extractDocument(doc, (done, total) => {
+      calls.push([done, total]);
+    });
+    expect(calls).toEqual([
+      [1, 3],
+      [2, 3],
+      [3, 3],
+    ]);
+  });
+
   it('命令の数が上限を超えたら operators の上限のエラーにし、そのページの資源を解放する', async () => {
     const n = MAX_OPERATORS_PER_PAGE + 1;
     const { doc, cleaned } = fakeDoc({ getThrows: false, fnArray: new Array<number>(n).fill(0), argsArray: [] });

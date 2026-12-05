@@ -1,34 +1,56 @@
 /* viewer の色、フォント、間隔のトークン（docs/dev/ui.md「見た目の土台」、設計書 9 章）。画面の CSS からは名前で参照する。
- * 紙に近い少し暖かい面に、少し青みのある黒の文字を置き、アクセントは深い青緑の 1 色だけにする。
- * 本文はセリフ体で 1 段に流し、上部のバー、目次、ボタンなどの操作の部品はシステムのサンセリフにする。
+ * 論文を読む面は白にし（利用者の決定、2026-12-04）、文字はわずかに青みのある黒、アクセントは拡張のアイコンと同じ青の 1 色だけにする。
+ * 本文はセリフ体、見出しと論文の題名はサンセリフ、上部のバー、目次、ボタンなどの操作の部品はシステムのサンセリフにする。
  */
 :root {
-  --color-text: oklch(25% 0.018 255);
-  --color-text-muted: oklch(47% 0.016 255);
-  --color-surface: oklch(97.6% 0.007 85);
-  --color-surface-raised: oklch(94.6% 0.009 85);
-  --color-surface-sunken: oklch(91.5% 0.011 85);
-  --color-border: oklch(86.5% 0.012 85);
-  --color-border-strong: oklch(72% 0.014 85);
-  --color-accent: oklch(46% 0.085 200);
-  --color-accent-strong: oklch(38% 0.08 200);
-  --color-on-accent: oklch(98% 0.006 200);
-  --color-focus: oklch(46% 0.085 200);
-  --color-error: oklch(47% 0.15 28);
+  /* 面。白の上に、浮かせる面と沈める面を、ごく薄い寒色の灰で置く。 */
+  --color-surface: oklch(100% 0 0);
+  --color-surface-raised: oklch(97.6% 0.003 255);
+  --color-surface-sunken: oklch(95.2% 0.005 255);
+  --color-border: oklch(90% 0.005 255);
+  --color-border-strong: oklch(72% 0.008 255);
 
-  --font-body: 'Iowan Old Style', Charter, 'Bitstream Charter', 'Sitka Text', Cambria, 'Hiragino Mincho ProN', 'Yu Mincho', serif;
-  --font-ui: system-ui, -apple-system, 'Hiragino Sans', 'Yu Gothic UI', sans-serif;
-  --font-size-body: 1.0625rem;
+  /* 文字。muted は白の上で 4.5:1 を超える明るさにとどめる。 */
+  --color-text: oklch(28% 0.008 255);
+  --color-text-muted: oklch(49% 0.012 255);
+  /* 表の上下の太い線と、見出しの行の下の細い線（booktabs の 3 本の線）。 */
+  --color-rule: oklch(28% 0.008 255);
+
+  /* アクセント。#1f5aa6 を OKLCH で書いた値。拡張のアイコンと同じ色にする（設計書 9 章「アイコン」）。 */
+  --color-accent: oklch(47.2% 0.137 256.6);
+  --color-accent-strong: oklch(39% 0.12 257);
+  /* アクセントの文字のボタンの枠と、ホバー、押下の面。 */
+  --color-accent-border: oklch(80% 0.06 257);
+  --color-accent-tint: oklch(96.6% 0.016 257);
+  --color-accent-tint-strong: oklch(93.4% 0.03 257);
+  --color-on-accent: oklch(100% 0 0);
+  --color-focus: oklch(47.2% 0.137 256.6);
+  --color-error: oklch(50% 0.17 28);
+
+  /* フォント。拡張はフォントを同梱しないので（CSP の font-src 'self'）、手元に入っているものから順に選ばれる。 */
+  --font-body: 'Noto Serif', 'Noto Serif JP', 'Source Serif 4', 'Iowan Old Style', Charter, Georgia, 'Hiragino Mincho ProN', 'Yu Mincho', serif;
+  --font-heading: 'Noto Sans', 'Noto Sans JP', system-ui, -apple-system, 'Helvetica Neue', 'Hiragino Sans', 'Yu Gothic', sans-serif;
+  --font-ui: system-ui, -apple-system, 'Helvetica Neue', 'Hiragino Sans', 'Yu Gothic UI', sans-serif;
+
+  --font-size-body: 1rem;
+  --font-size-caption: 0.9375rem;
   --font-size-small: 0.875rem;
-  --font-size-title: 1rem;
-  --font-size-h2: 1.5rem;
+  --font-size-xs: 0.75rem;
+  --font-size-title: 0.875rem;
+  --font-size-doc-title: 1.6875rem;
+  --font-size-h2: 1.4rem;
   --font-size-h3: 1.2rem;
-  --font-size-h4: 1.0625rem;
-  --font-size-doc-title: 1.875rem;
-  --line-height-body: 1.65;
+  --font-size-h4: 1rem;
+  --line-height-body: 1.5;
   --line-height-tight: 1.3;
+  --font-weight-regular: 400;
+  --font-weight-medium: 500;
   --font-weight-strong: 600;
+  --font-weight-heading: 700;
+  /* 小さいサンセリフの文字（「TeX をコピー」）を詰まって見せないための字間。 */
+  --letter-spacing-ui: 0.02em;
 
+  --space-half: 0.125rem;
   --space-1: 0.25rem;
   --space-2: 0.5rem;
   --space-3: 1rem;
@@ -37,21 +59,27 @@
   --space-6: 4rem;
 
   --radius: 4px;
+  /* 上部のバーのボタンと「TeX をコピー」の丸い端。 */
+  --radius-pill: 999px;
   --border-width: 1px;
+  /* 表の上下の太い線の太さ。 */
+  --rule-heavy: 1.5px;
   --focus-ring: 2px;
   --focus-offset: 2px;
   --underline-offset: 0.18em;
-  /* 本文の列の最大の幅（設計書 9 章）。 */
-  --column-max: 40em;
+  /* 本文の列の最大の幅（設計書 9 章）。1 行は欧文で 100 字前後になる。 */
+  --column-max: 52rem;
+  /* 概要の幅。本文の列より少し狭くし、囲みを使わずに本文と分ける。 */
+  --abstract-max: 46rem;
   --toc-width: 15rem;
   /* 上部のバーの高さ。題名と著者を 1 行ずつに切り詰めるので、高さは決まる。目次の sticky の位置に使う。 */
-  --topbar-height: 3.75rem;
+  --topbar-height: 3.25rem;
   /* 狭い画面で開いた目次のパネルの高さの上限。 */
   --toc-panel-max-height: 70vh;
   /* 描けなかった図の枠の最小の高さ。 */
   --failed-frame-min-height: 3rem;
   /* 本文の列と目次が並ぶ幅（64rem）と、余白を詰める幅（40rem）は、CSS の変数を @media に書けないので viewer.css の @media に直接書く。 */
-  --duration: 150ms;
+  --duration: 160ms;
   --ease-out: cubic-bezier(0.2, 0, 0, 1);
   /* 図を描いている間の枠の明るさの変化（1 往復の半分の時間と、暗い側の不透明度）。 */
   --loading-duration: 1.2s;

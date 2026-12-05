@@ -15,6 +15,17 @@ test.describe('viewer', () => {
     await expect(page.getByRole('button', { name: '元の PDF', exact: true })).toBeVisible();
   });
 
+  test('テスト用 PDF の URL で開くと、タブの URL の末尾を name=<PDF の名前>.html にし、src は変えない', async ({
+    page,
+    viewerUrl,
+    pdfOrigin,
+  }) => {
+    await page.goto(viewerUrl('basic.pdf'));
+
+    await expect(page).toHaveURL(/&name=basic\.html$/);
+    expect(new URL(page.url()).searchParams.get('src')).toBe(`${pdfOrigin}/basic.pdf`);
+  });
+
   test('変換の時間を performance.measure で記録する', async ({ page, viewerUrl }) => {
     await page.goto(viewerUrl('basic.pdf'));
 

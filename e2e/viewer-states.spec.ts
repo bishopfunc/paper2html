@@ -33,13 +33,38 @@ test.describe('viewer の状態', () => {
     await expect(page.getByTestId('viewer-status')).toBeHidden();
   });
 
+  test('変換を終えたら進捗バーと状態の文言を隠し、PDF でないものを取得したときも隠す', async ({
+    page,
+    viewerUrl,
+    extensionId,
+    pdfOrigin,
+  }) => {
+    await page.goto(viewerUrl('basic.pdf'));
+    await expect(page.getByTestId('viewer-paragraph').first()).toBeVisible();
+    await expect(page.getByTestId('viewer-progress-area')).toBeHidden();
+    await expect(page.getByTestId('viewer-error')).toBeHidden();
+
+    const src = `${pdfOrigin}/not-a-pdf.pdf`;
+    await page.route(src, (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: 'text/html',
+        headers: { 'Access-Control-Allow-Origin': '*' },
+        body: '<!doctype html><title>not a pdf</title>',
+      }),
+    );
+    await page.goto(`chrome-extension://${extensionId}/viewer.html?src=${encodeURIComponent(src)}`);
+    await expect(page.getByTestId('viewer-error')).toBeVisible();
+    await expect(page.getByTestId('viewer-progress-area')).toBeHidden();
+  });
+
   test('「元の PDF」を押すと、viewer を開いた元の URL を新しいタブで開く', async ({ page, context, viewerUrl, pdfOrigin }) => {
     await page.goto(viewerUrl('basic.pdf'));
     await expect(page.getByTestId('viewer-paragraph').first()).toBeVisible();
 
-    const opened = context.waitForEvent('page');
+    // 変換を終えると reader のタブも自動で開く（ADR-0009）ので、開いたタブのうち元の PDF の URL のものを待つ。
     await page.getByRole('button', { name: '元の PDF', exact: true }).click();
-    await expect.poll(async () => (await opened).url()).toBe(`${pdfOrigin}/basic.pdf`);
+    await expect.poll(() => context.pages().map((p) => p.url())).toContain(`${pdfOrigin}/basic.pdf`);
   });
 
   test('取得にかかった時間を pdf2html:fetch として、取得のあとの時間と分けて記録する', async ({ page, viewerUrl }) => {
