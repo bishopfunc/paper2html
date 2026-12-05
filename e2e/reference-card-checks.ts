@@ -82,10 +82,20 @@ export async function expectReferenceCard(page: Page, prefix: 'viewer' | 'reader
   await expect(page.locator('#bib-2')).toBeInViewport();
   await page.mouse.move(0, 0);
 
-  // キーボード：フォーカスするとすぐ開き、Esc で閉じる。
+  // キーボード：フォーカスするとすぐ開き、Tab でカードのリンクに入り、Shift+Tab で引用に戻り、Esc で閉じる。
   await cite.focus();
   await expect(card).toBeVisible();
   await expect(text).toHaveText(ITEM_TEXT);
+  await page.keyboard.press('Tab');
+  await expect(jump).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(search).toBeFocused();
+  await expect(card).toBeVisible();
+  await page.keyboard.press('Shift+Tab');
+  await expect(jump).toBeFocused();
+  await page.keyboard.press('Shift+Tab');
+  await expect(cite).toBeFocused();
+  await expect(card).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(card).toBeHidden();
   await cite.blur();

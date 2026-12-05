@@ -355,6 +355,44 @@ describe('setupReferenceCards', () => {
     expect(card.hidden).toBe(true);
   });
 
+  it('開いたカードには、引用から Tab で入り、最後のリンクから Tab で引用の次へ出て、最初のリンクから Shift+Tab で引用に戻る', () => {
+    const { card, link } = setup();
+    const jump = card.querySelector('.reference-card-jump') as HTMLAnchorElement;
+    const search = card.querySelector('.reference-card-search') as HTMLAnchorElement;
+    const tab = (el: Element, shiftKey = false): boolean => {
+      const e = new KeyboardEvent('keydown', { key: 'Tab', shiftKey, bubbles: true, cancelable: true });
+      el.dispatchEvent(e);
+      return e.defaultPrevented;
+    };
+    link('cite-1').focus();
+    expect(tab(link('cite-1'))).toBe(true);
+    expect(document.activeElement).toBe(jump);
+    expect(card.hidden).toBe(false);
+
+    expect(tab(jump, true)).toBe(true);
+    expect(document.activeElement).toBe(link('cite-1'));
+
+    // 「項目へ移動」から「Google Scholar で検索」へは、カードの中の並びのとおりブラウザが移す。
+    search.focus();
+    expect(card.hidden).toBe(false);
+    expect(tab(search)).toBe(true);
+    expect(document.activeElement).toBe(link('cite-2'));
+    expect(card.querySelector('.reference-card-jump')?.getAttribute('href')).toBe('#bib-2');
+  });
+
+  it('Shift+Tab で引用から離れるときと、カードを開いていないときは、Tab の既定の動作を止めない', () => {
+    const { card, link } = setup();
+    const tab = (el: Element, shiftKey = false): boolean => {
+      const e = new KeyboardEvent('keydown', { key: 'Tab', shiftKey, bubbles: true, cancelable: true });
+      el.dispatchEvent(e);
+      return e.defaultPrevented;
+    };
+    expect(tab(link('fig-ref'))).toBe(false);
+    link('cite-1').focus();
+    expect(tab(link('cite-1'), true)).toBe(false);
+    expect(card.hidden).toBe(false);
+  });
+
   it('Esc キーで閉じ、カードの中にフォーカスがあればリンクに戻す', () => {
     const { card, link } = setup();
     link('cite-1').focus();

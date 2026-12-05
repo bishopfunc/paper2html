@@ -107,6 +107,19 @@ export function scholarSearchUrl(query: string): string {
   return url.href;
 }
 
+/** Tab で移れる要素。カードから出るときに、引用の次の移り先を探すのに使う。 */
+const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
+/** 文書の並びで from の後ろにある、Tab で移れる最初の要素。except の中と、hidden の中のものは除く。 */
+function nextFocusable(from: Element, except: Element): HTMLElement | null {
+  for (const el of Array.from(from.ownerDocument.querySelectorAll<HTMLElement>(FOCUSABLE))) {
+    if (except.contains(el) || el.closest('[hidden]') !== null) continue;
+    const following = (from.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
+    if (following && !from.contains(el)) return el;
+  }
+  return null;
+}
+
 /** 文書のアイコン。画像の URL を使わず SVG の要素で作る（reader の CSP の img-src は blob: だけのため）。 */
 function createIcon(doc: Document, prefix: string): Element {
   const box = doc.createElement('div');
@@ -416,6 +429,22 @@ export function setupReferenceCards(article: HTMLElement, options: ReferenceCard
     },
     { signal },
   );
+  // カードは body の末尾にあるので、Tab の既定の並びでは引用からカードに入れない。
+  // 引用 → 「項目へ移動」 →「Google Scholar で検索」→ 引用の次、の順に移し、キーボードだけで検索を使えるようにする。
+  const moveByTab = (event: KeyboardEvent, link: HTMLAnchorElement): void => {
+    const active = doc.activeElement;
+    const links = Array.from(card.querySelectorAll<HTMLAnchorElement>('a[href]')).filter((a) => !a.hidden);
+    const first = links[0];
+    const last = links[links.length - 1];
+    if (first === undefined || last === undefined) return;
+    let target: HTMLElement | null = null;
+    if (!event.shiftKey && active === link) target = first;
+    else if (event.shiftKey && active === first) target = link;
+    else if (!event.shiftKey && active === last) target = nextFocusable(link, card);
+    if (target === null) return;
+    event.preventDefault();
+    target.focus();
+  };
   // マウスで開いたカードの「項目へ移動」に、キーボードでフォーカスが来たときも、フォーカスが残る間は閉じない。
   card.addEventListener(
     'focusin',
@@ -440,6 +469,10 @@ export function setupReferenceCards(article: HTMLElement, options: ReferenceCard
   doc.addEventListener(
     'keydown',
     (event) => {
+      if (event.key === 'Tab' && current !== null) {
+        moveByTab(event, current);
+        return;
+      }
       if (event.key !== 'Escape' || current === null) return;
       const link = current;
       const focusInCard = doc.activeElement !== null && card.contains(doc.activeElement);
