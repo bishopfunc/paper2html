@@ -69,7 +69,7 @@ test.describe('viewer（2 段組みの論文）', () => {
     await expect(page.locator('#sec-3').getByTestId('viewer-heading')).toBeInViewport();
   });
 
-  test('広い画面では目次を左端の余白に寄せ、余白の足りる幅では本文の列を画面の中央に、足りない幅では本文の列の幅を保って目次の右に置く', async ({
+  test('広い画面では目次を左端の余白に寄せ、本文の列を目次の右に残る領域の中央に置き、領域が狭ければ本文の列を縮めて目次と重ねない', async ({
     page,
     viewerUrl,
   }) => {
@@ -78,7 +78,15 @@ test.describe('viewer（2 段組みの論文）', () => {
     await openPaper(page, viewerUrl);
 
     // 設計書 9 章「表示の状態」の目次。位置は CSS のグリッドで決まるので、本物のブラウザで測る。
-    const measure = (): Promise<{ viewport: number; padLeft: number; toc: DOMRect; main: DOMRect; columnMax: number }> =>
+    const measure = (): Promise<{
+      viewport: number;
+      padLeft: number;
+      padRight: number;
+      gap: number;
+      toc: DOMRect;
+      main: DOMRect;
+      columnMax: number;
+    }> =>
       page.evaluate(() => {
         const layout = document.getElementById('viewer-layout');
         const toc = document.getElementById('viewer-toc');
@@ -86,25 +94,34 @@ test.describe('viewer（2 段組みの論文）', () => {
         if (layout === null || toc === null || main === null) throw new Error('配置の要素がない');
         const rem = Number.parseFloat(getComputedStyle(document.documentElement).fontSize);
         const columnMax = Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--column-max')) * rem;
+        const style = getComputedStyle(layout);
         return {
           viewport: document.documentElement.clientWidth,
-          padLeft: Number.parseFloat(getComputedStyle(layout).paddingLeft),
+          padLeft: Number.parseFloat(style.paddingLeft),
+          padRight: Number.parseFloat(style.paddingRight),
+          gap: Number.parseFloat(style.columnGap),
           toc: toc.getBoundingClientRect().toJSON() as DOMRect,
           main: main.getBoundingClientRect().toJSON() as DOMRect,
           columnMax,
         };
       });
 
+    // 1600 px：本文の列は最大の幅で、目次の右端と間隔の後から画面の右端の余白までの中央にある。
     const wide = await measure();
     expect(Math.abs(wide.toc.left - wide.padLeft)).toBeLessThanOrEqual(1);
-    expect(Math.abs((wide.main.left + wide.main.right) / 2 - wide.viewport / 2)).toBeLessThanOrEqual(1);
+    expect(Math.abs(wide.main.width - wide.columnMax)).toBeLessThanOrEqual(1);
+    const leftSpace = wide.main.left - (wide.toc.right + wide.gap);
+    const rightSpace = wide.viewport - wide.padRight - wide.main.right;
+    expect(leftSpace).toBeGreaterThan(0);
+    expect(Math.abs(leftSpace - rightSpace)).toBeLessThanOrEqual(1);
 
-    // 1280 px では左右に目次の分の余白がとれない。本文の列は狭めず、目次と重ねない。
-    await page.setViewportSize({ width: 1280, height: 800 });
+    // 1100 px：領域が本文の列の最大の幅より狭いので、本文の列を領域の幅に縮め、目次と重ねない。
+    await page.setViewportSize({ width: 1100, height: 800 });
     const narrow = await measure();
     expect(Math.abs(narrow.toc.left - narrow.padLeft)).toBeLessThanOrEqual(1);
-    expect(Math.abs(narrow.main.width - narrow.columnMax)).toBeLessThanOrEqual(1);
-    expect(narrow.toc.right).toBeLessThanOrEqual(narrow.main.left);
+    expect(narrow.main.width).toBeLessThan(narrow.columnMax);
+    expect(Math.abs(narrow.main.left - (narrow.toc.right + narrow.gap))).toBeLessThanOrEqual(1);
+    expect(Math.abs(narrow.viewport - narrow.padRight - narrow.main.right)).toBeLessThanOrEqual(1);
   });
 
   test('本文の字を PDF を 125% で見たときの大きさにし、キャプション、HTML の表、KaTeX の数式を PDF と同じく本文と同じ大きさにする', async ({

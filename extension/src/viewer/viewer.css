@@ -291,10 +291,9 @@ body {
 }
 
 /* 広い画面では、目次を本文の列の左に置き、「目次」のボタンを出さない。
- * 目次は画面の左端の余白に寄せ、本文の列は余白の足りる幅で画面の中央に置く（設計書 9 章「表示の状態」の目次）。
- * 左右の列を同じ 1fr にして本文の列を中央に保ち、左の列だけ目次の幅と間隔を下限にする。
- * 右の列には下限を付けないので、余白の足りない幅では右の列が先に縮み、本文の列は幅を保ったまま右に寄る。
- * 間隔を column-gap でなく左の列の下限に入れるのは、右の空の列の前にも間隔が入って本文の列が狭まるのを避けるため。
+ * 目次は画面の左端の余白に寄せ、本文の列は目次の右に残る領域の中央に置く（設計書 9 章「表示の状態」の目次）。
+ * 画面の中央に置くと、目次の右と本文の間より本文の右の余白のほうが広く空き、紙面が左に寄って見えるため。
+ * 右の列（目次の右に残る領域）の中で本文の列を中央にそろえ、領域が狭ければ本文の列を領域の幅に縮める。
  */
 @media (width >= 64rem) {
   .topbar-toc-toggle {
@@ -302,16 +301,18 @@ body {
   }
 
   .layout:has(.toc:not([hidden])) {
-    grid-template-columns:
-      minmax(calc(var(--toc-width) + var(--space-5)), 1fr)
-      minmax(0, var(--column-max))
-      minmax(0, 1fr);
+    grid-template-columns: var(--toc-width) minmax(0, 1fr);
     justify-content: stretch;
+    column-gap: var(--space-5);
+  }
+
+  .layout:has(.toc:not([hidden])) .article-column {
+    justify-self: center;
+    width: 100%;
+    max-width: var(--column-max);
   }
 
   .toc {
-    justify-self: start;
-    width: var(--toc-width);
     position: sticky;
     top: calc(var(--topbar-height) + var(--space-4));
     align-self: start;
