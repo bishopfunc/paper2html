@@ -359,6 +359,30 @@ describe('setupReferenceCards', () => {
     expect(document.querySelectorAll('[data-testid="viewer-math"]')).toHaveLength(1);
   });
 
+  it('開いたときに onOpen に写す項目を渡し、開いている間に項目が変わったら写し直す', async () => {
+    document.body.innerHTML = `<article id="article">${ARTICLE}</article>`;
+    const article = document.getElementById('article') as HTMLElement;
+    const opened: Element[] = [];
+    dispose = setupReferenceCards(article, { prefix: 'viewer', onOpen: (item) => opened.push(item) });
+    const card = document.querySelector('.reference-card') as HTMLElement;
+    const item = document.getElementById('bib-2') as HTMLElement;
+    (document.getElementById('cite-2') as HTMLAnchorElement).focus();
+    expect(opened).toEqual([item]);
+
+    // 画像にする数式が描き上がったときのように、項目の中に画像が入る。
+    const img = document.createElement('img');
+    img.alt = '数式';
+    item.querySelector('.math-inline')?.replaceChildren(img);
+    await Promise.resolve();
+    expect(card.querySelector('.reference-card-text img[alt="数式"]')).not.toBeNull();
+
+    // 閉じた後の変化は写さない（次に開くときに写す）。
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    item.append('later');
+    await Promise.resolve();
+    expect(card.querySelector('.reference-card-text')?.textContent).toBe('');
+  });
+
   it('返した関数を呼ぶと、カードを消し、以後は開かない', () => {
     const { link } = setup();
     dispose?.();

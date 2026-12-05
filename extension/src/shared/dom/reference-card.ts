@@ -21,6 +21,11 @@ const SVG_NS = 'http://www.w3.org/2000/svg';
 export interface ReferenceCardOptions {
   /** カードの ID と data-testid の接頭辞。viewer と reader の自分の要素の接頭辞にそろえる（設計書 5 章）。 */
   prefix: 'viewer' | 'reader';
+  /**
+   * カードを開いたときに、写す項目を渡して呼ぶ。viewer は、項目の中のまだ描いていない画像にする数式を描き始める。
+   * 描けた画像は、開いている間の項目の変化として写し直す。
+   */
+  onOpen?: (item: Element) => void;
   setTimeout?: (fn: () => void, ms: number) => unknown;
   clearTimeout?: (handle: unknown) => void;
 }
@@ -162,6 +167,8 @@ export function setupReferenceCards(article: HTMLElement, options: ReferenceCard
   // キーボードのフォーカスでリンクを指している間は、マウスが離れても閉じない（閉じるのはフォーカスが出たとき）。
   // マウスで押したリンクにもフォーカスは残るので、押したときのフォーカスでは立てない。
   let heldByFocus = false;
+  // 開いている間の項目の変化（画像にする数式が描き上がるなど）を、カードの写しに映す。
+  let watcher: MutationObserver | null = null;
 
   const cancelOpen = (): void => {
     if (openTimer !== null) clearTimer(openTimer.handle);
@@ -191,6 +198,8 @@ export function setupReferenceCards(article: HTMLElement, options: ReferenceCard
     if (current !== null) current.removeAttribute('aria-describedby');
     current = null;
     heldByFocus = false;
+    watcher?.disconnect();
+    watcher = null;
     card.hidden = true;
     text.replaceChildren();
   };
@@ -213,6 +222,15 @@ export function setupReferenceCards(article: HTMLElement, options: ReferenceCard
     position(link);
     link.setAttribute('aria-describedby', card.id);
     current = link;
+    watcher?.disconnect();
+    watcher = null;
+    watcher = new MutationObserver(() => {
+      if (current !== link) return;
+      text.replaceChildren(copyReferenceItem(item, doc));
+      position(link);
+    });
+    watcher.observe(item, { subtree: true, childList: true, attributes: true, characterData: true });
+    options.onOpen?.(item);
   };
 
   const scheduleClose = (): void => {

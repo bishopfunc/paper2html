@@ -444,7 +444,8 @@ async function convertPdf(src: URL): Promise<void> {
     // 字の大きさは、図と画像にする数式の枠の幅を測る前に決める（設計書 9 章「字と図の大きさ」）。
     applyPaperSizes(ui.layout, paperSizes(output.fontSizes));
     ui.article.replaceChildren(article.fragment);
-    setupReferenceCards(ui.article, { prefix: 'viewer' });
+    // 写す項目の中の画像にする数式は、項目が画面から遠くても、カードを開いたときに描き始める。
+    setupReferenceCards(ui.article, { prefix: 'viewer', onOpen: (item) => renderer?.renderWithin(item) });
     setProgress('done');
     hideProgress();
     await afterFirstPaint();
