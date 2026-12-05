@@ -199,6 +199,8 @@ export function setupReferenceCards(article: HTMLElement, options: ReferenceCard
     cancelOpen();
     cancelClose();
     if (current === link) return;
+    // 別のリンクのカードに替えたら、前のリンクのフォーカスでは保たない（フォーカスで開くときは、呼んだ側が立て直す）。
+    heldByFocus = false;
     const item = referenceItem(link, article);
     if (item === null) {
       close();

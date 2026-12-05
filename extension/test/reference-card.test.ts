@@ -225,6 +225,17 @@ describe('setupReferenceCards', () => {
     expect(card.hidden).toBe(false);
   });
 
+  it('フォーカスで開いた後、マウスで別の引用のカードに替えたら、そのカードはマウスが離れると閉じる', () => {
+    const { card, link } = setup();
+    link('cite-1').focus();
+    pointer(link('cite-2'), 'pointerover', 'mouse');
+    vi.advanceTimersByTime(OPEN_DELAY_MS);
+    expect(card.querySelector('.reference-card-jump')?.getAttribute('href')).toBe('#bib-2');
+    pointer(link('cite-2'), 'pointerout', 'mouse', document.getElementById('outside'));
+    vi.advanceTimersByTime(CLOSE_DELAY_MS);
+    expect(card.hidden).toBe(true);
+  });
+
   it('マウスで押してフォーカスが残ったリンクでは、載せて開いたカードを、離れたら閉じる', () => {
     const { card, link } = setup();
     const cite = link('cite-1');
