@@ -6,6 +6,12 @@
 export const REFERENCE_CARD_LABEL = '参考文献';
 /** 項目へ移るリンクの文言。前に置く「↳」は飾りなので読み上げない。 */
 export const REFERENCE_CARD_JUMP = '項目へ移動';
+/** 項目を Google Scholar で検索するリンクの文言（設計書 10 章「用語」、ADR-0015）。 */
+export const SCHOLAR_SEARCH_LABEL = 'Google Scholar で検索';
+/** 検索の URL のオリジンとパス。コードに固定し、PDF から来た URL は使わない（ADR-0015）。 */
+export const SCHOLAR_SEARCH_URL = 'https://scholar.google.com/scholar';
+/** 検索語の長さの上限（文字）。 */
+export const SCHOLAR_QUERY_MAX = 256;
 /** マウスを載せてから開くまで（ミリ秒）。通りすがりにリンクをなぞっただけで開かないようにする。 */
 export const OPEN_DELAY_MS = 200;
 /** リンクとカードから離れてから閉じるまで（ミリ秒）。リンクからカードの「項目へ移動」までマウスを動かせるようにする。 */
@@ -83,6 +89,24 @@ export function copyReferenceItem(item: Element, doc: Document): DocumentFragmen
   return fragment;
 }
 
+/**
+ * 項目の文から、Google Scholar の検索語を作る。番号と数式を除き、空白の続きを 1 つにして、256 文字までに切り詰める。
+ * 数式は描いた KaTeX の文字（MathML の注釈を含む）か画像なので、検索語に入れても題名に合わない。
+ */
+export function scholarQuery(item: Element): string {
+  const copy = item.cloneNode(true) as Element;
+  for (const el of Array.from(copy.querySelectorAll('.reference-label, [data-math], button'))) el.remove();
+  const text = (copy.textContent ?? '').replace(/\s+/g, ' ').trim();
+  return Array.from(text).slice(0, SCHOLAR_QUERY_MAX).join('').trim();
+}
+
+/** 検索語を付けた Google Scholar の URL。検索語は searchParams で付け、PDF から来た文字列で URL の形が変わらないようにする。 */
+export function scholarSearchUrl(query: string): string {
+  const url = new URL(SCHOLAR_SEARCH_URL);
+  url.searchParams.set('q', query);
+  return url.href;
+}
+
 /** 文書のアイコン。画像の URL を使わず SVG の要素で作る（reader の CSP の img-src は blob: だけのため）。 */
 function createIcon(doc: Document, prefix: string): Element {
   const box = doc.createElement('div');
@@ -105,6 +129,7 @@ interface CardParts {
   card: HTMLDivElement;
   text: HTMLDivElement;
   jump: HTMLAnchorElement;
+  search: HTMLAnchorElement;
 }
 
 function createCard(doc: Document, prefix: string): CardParts {
@@ -131,10 +156,21 @@ function createCard(doc: Document, prefix: string): CardParts {
   arrow.setAttribute('aria-hidden', 'true');
   arrow.textContent = '↳ ';
   jump.append(arrow, REFERENCE_CARD_JUMP);
-  body.append(label, text, jump);
+  // 参照元を付けない。viewer の URL には元の PDF の URL が入るため（ADR-0015）。
+  const search = doc.createElement('a');
+  search.className = 'reference-card-search';
+  search.setAttribute('data-testid', `${prefix}-reference-card-search`);
+  search.target = '_blank';
+  search.rel = 'noopener noreferrer';
+  search.textContent = SCHOLAR_SEARCH_LABEL;
+  const actions = doc.createElement('div');
+  actions.className = 'reference-card-actions';
+  actions.lang = 'ja';
+  actions.append(jump, search);
+  body.append(label, text, actions);
 
   card.append(createIcon(doc, prefix), body);
-  return { card, text, jump };
+  return { card, text, jump, search };
 }
 
 /**
@@ -149,7 +185,7 @@ export function setupReferenceCards(article: HTMLElement, options: ReferenceCard
     ((h: unknown) => {
       globalThis.clearTimeout(h as ReturnType<typeof globalThis.setTimeout>);
     });
-  const { card, text, jump } = createCard(doc, options.prefix);
+  const { card, text, jump, search } = createCard(doc, options.prefix);
   doc.body.append(card);
 
   const abort = new AbortController();
@@ -218,6 +254,10 @@ export function setupReferenceCards(article: HTMLElement, options: ReferenceCard
     if (current !== null) current.removeAttribute('aria-describedby');
     text.replaceChildren(copyReferenceItem(item, doc));
     jump.href = `#${item.id}`;
+    const query = scholarQuery(item);
+    search.hidden = query === '';
+    if (query === '') search.removeAttribute('href');
+    else search.href = scholarSearchUrl(query);
     card.hidden = false;
     position(link);
     link.setAttribute('aria-describedby', card.id);
@@ -345,6 +385,7 @@ export function setupReferenceCards(article: HTMLElement, options: ReferenceCard
     { signal },
   );
   jump.addEventListener('click', close, { signal });
+  search.addEventListener('click', close, { signal });
 
   article.addEventListener(
     'focusin',

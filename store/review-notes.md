@@ -79,7 +79,7 @@ Manifest V3 では、拡張の外から取得したコードを実行できな�
 
 | 種類 | 申告 | 理由 |
 |---|---|---|
-| Website content and resources | する | PDF の中身を読んで変換する。端末の中だけで扱い、送らなくても申告が要る（User Data FAQ の Q3） |
+| Website content and resources | する | PDF の中身を読んで変換する。端末の中だけで扱い、送らなくても申告が要る（User Data FAQ の Q3）。利用者が参考文献のカードの「Google Scholar で検索」を押したときだけ、その 1 項目の文が検索語として Google に届く（ADR-0015）。拡張は自分から送らず、ブラウザが検索の結果のページを新しいタブで開く |
 | Web browsing activity | する | アイコンを押したタブの URL を読む。読むのは押したタブの 1 つの URL だけだが、FAQ はこの種類に、ブラウザがやり取りする URL を含めている |
 | Personally identifiable information、Financial and payment information、Health information、Authentication information、Form data、Personal communications、User-generated content | しない | 扱わない |
 

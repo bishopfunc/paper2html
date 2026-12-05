@@ -15,7 +15,7 @@ async function box(page: Page, selector: string): Promise<{ top: number; bottom:
 }
 
 /**
- * paper.pdf の本文の [2] の引用で、マウス、キーボード、タッチのそれぞれでカードが出て、「項目へ移動」で項目へ移ることを確かめる。
+ * paper.pdf の本文の [2] の引用で、マウス、キーボード、タッチのそれぞれでカードが出て、「Google Scholar で検索」で検索のページを開き、「項目へ移動」で項目へ移ることを確かめる。
  * @param prefix 本文とカードの data-testid の接頭辞。
  */
 export async function expectReferenceCard(page: Page, prefix: 'viewer' | 'reader'): Promise<void> {
@@ -46,7 +46,36 @@ export async function expectReferenceCard(page: Page, prefix: 'viewer' | 'reader
   expect(cardBox.left).toBeGreaterThanOrEqual(0);
   expect(cardBox.right).toBeLessThanOrEqual(viewport?.width ?? 0);
 
+  // 「Google Scholar で検索」は、番号を除いた項目の文を q にした Google Scholar を、参照元を付けずに新しいタブで開き、カードを閉じる（ADR-0015）。
+  // Google には接続せず、後から足した route（先に足した fixture の route より先に当たる）で手元で応える。
+  const search = page.getByTestId(`${prefix}-reference-card-search`);
+  await expect(search).toHaveText('Google Scholar で検索');
+  await expect(search).toHaveAttribute('target', '_blank');
+  await expect(search).toHaveAttribute('rel', 'noopener noreferrer');
+  const searched: { url: string; referer: string | undefined }[] = [];
+  const context = page.context();
+  await context.route('https://scholar.google.com/**', async (route) => {
+    searched.push({ url: route.request().url(), referer: await route.request().headerValue('referer') ?? undefined });
+    await route.fulfill({ status: 200, contentType: 'text/html', body: '<!doctype html><title>scholar</title>' });
+  });
+  const [scholar] = await Promise.all([context.waitForEvent('page'), search.click()]);
+  await expect(card).toBeHidden();
+  await expect.poll(() => searched.length).toBe(1);
+  const opened = new URL(searched[0]?.url ?? '');
+  expect(opened.origin + opened.pathname).toBe('https://scholar.google.com/scholar');
+  expect([...opened.searchParams.keys()]).toEqual(['q']);
+  expect(opened.searchParams.get('q')).toMatch(
+    /^B\. Example\. Exponential weights for sensor displays\. Notes on Small Devices, 2\(3\):10.12, 2021\.$/,
+  );
+  expect(searched[0]?.referer).toBeUndefined();
+  await scholar.close();
+  await context.unroute('https://scholar.google.com/**');
+  await page.bringToFront();
+
   // リンクからカードへマウスを動かしても閉じず、「項目へ移動」で項目へ移り、カードを閉じる。
+  await page.mouse.move(0, 0);
+  await cite.hover();
+  await expect(card).toBeVisible();
   await jump.click();
   await expect(card).toBeHidden();
   await expect(page).toHaveURL(/#bib-2$/);

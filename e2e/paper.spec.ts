@@ -234,7 +234,7 @@ test.describe('viewer（2 段組みの論文）', () => {
     await expect(article.locator('a[href="#bib-3"]')).toHaveText([/^\[?3\]?$/]);
   });
 
-  test('本文の引用にマウスを載せるか、フォーカスするか、タッチで押すと参考文献のカードが出て、「項目へ移動」で項目へ移る', async ({
+  test('本文の引用にマウスを載せるか、フォーカスするか、タッチで押すと参考文献のカードが出て、「Google Scholar で検索」で検索のページを開き、「項目へ移動」で項目へ移る', async ({
     page,
     viewerUrl,
   }) => {
