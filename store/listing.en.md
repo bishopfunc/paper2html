@@ -27,12 +27,13 @@ What it does
 - Renders equations with KaTeX. "Copy TeX" on each equation copies its TeX to the clipboard.
 - Shows figures and tables within the text.
 - Links citation numbers and references to figures, tables, equations, and sections to their targets.
-- "Web ページとして開く" (Open as a web page) opens the converted paper as an ordinary web page in a new tab, so you can use other extensions (such as translation extensions) on it.
+- After conversion, the converted paper opens automatically as an ordinary web page in a new tab, so you can use other extensions (such as translation extensions) on it. If you close that page, "Web ページとして開く" (Open as a web page) opens it again.
 
 Privacy
 All conversion happens in your browser. The PDF and its contents are never sent to the developer's servers or to any third party. No usage statistics are sent. The converted result is not saved and disappears when you close the new tab.
-Only when you click "Open as a web page" does the extension load a display page from GitHub Pages. The paper's contents are passed to that page inside your browser and are not sent to GitHub either. They disappear when you close that page's tab. How other extensions running on that page handle it is governed by their own policies.
-The only permission requested is activeTab. The extension reads the URL of the tab only when you click the icon.
+Each time you convert a PDF, the extension automatically loads a display page from GitHub Pages, so GitHub receives that request (including your IP address). The paper's contents are passed to that page inside your browser and are not sent to GitHub either. They disappear when you close that page's tab. How other extensions running on that page handle it is governed by their own policies.
+The only permission requested at install time is activeTab. The extension reads the URL of the tab only when you click the icon.
+Only when you convert a PDF saved on your computer for the first time, the extension asks, with a button in the new tab, for permission to read local files.
 
 PDFs that cannot be converted
 - PDFs without text information, such as scanned PDFs
@@ -42,6 +43,8 @@ Equations are reconstructed from the positions and fonts of characters in the PD
 
 PDFs saved on your computer
 To convert a PDF opened from your computer (file://), turn on "Allow access to file URLs" in the extension's details page.
+The first time, click "ローカルのファイルの読み込みを許可" (Allow reading local files) in the new tab and allow it. The permission is kept, so from then on PDFs are converted without the button.
+You can revoke the permission in the extension's details page. Turning off "Allow access to file URLs" also stops the extension from reading PDFs on your computer.
 ```
 
 ## 申請の前に埋めること

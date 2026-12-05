@@ -26,6 +26,12 @@ export interface FetchPdfOptions {
   timeoutMs?: number;
   setTimeout?: (fn: () => void, ms: number) => unknown;
   clearTimeout?: (handle: unknown) => void;
+  /**
+   * チャンクを受け取るたびに、受け取ったバイト数と全体のバイト数で呼ぶ（viewer の進み具合の表示）。
+   * 全体のバイト数は、Content-Encoding がなく、Content-Length が 1 以上でバイト数の上限以下の整数で、
+   * 受け取ったバイト数がそれを超えていないときだけ渡し、ほかは null にする。
+   */
+  onProgress?: (received: number, total: number | null) => void;
 }
 
 const MAGIC = [0x25, 0x50, 0x44, 0x46, 0x2d]; // %PDF-
@@ -47,6 +53,20 @@ function concat(chunks: Uint8Array[], total: number): Uint8Array {
     at += c.length;
   }
   return out;
+}
+
+/**
+ * Content-Length を進み具合の全体のバイト数として使えるなら、その値。使えなければ null。
+ * Content-Encoding のある応答（gzip など）では null にする。Content-Length は圧縮した大きさで、受け取る本体は展開したあとの大きさなので、
+ * 割合が 1 を超えて、取得の途中から進捗バーが止まるため。
+ */
+function expectedLength(response: Response, maxBytes: number): number | null {
+  const encoding = response.headers.get('Content-Encoding');
+  if (encoding !== null && encoding.trim().toLowerCase() !== 'identity') return null;
+  const length = response.headers.get('Content-Length');
+  if (length === null || !/^\d+$/.test(length)) return null;
+  const n = Number(length);
+  return Number.isSafeInteger(n) && n >= 1 && n <= maxBytes ? n : null;
 }
 
 /** 本体を読む前に分かる失敗。なければ null。 */
@@ -92,7 +112,13 @@ export async function fetchPdf(src: URL, options: FetchPdfOptions): Promise<Uint
     abort.abort();
   }, options.timeoutMs ?? FETCH_TIMEOUT_MS);
   try {
-    return await fetchWithSignal(src, options.fetch, options.maxBytes ?? MAX_PDF_BYTES, abort.signal);
+    return await fetchWithSignal(
+      src,
+      options.fetch,
+      options.maxBytes ?? MAX_PDF_BYTES,
+      abort.signal,
+      options.onProgress,
+    );
   } finally {
     clearTimer(timer);
   }
@@ -103,6 +129,7 @@ async function fetchWithSignal(
   fetchFn: typeof fetch,
   maxBytes: number,
   signal: AbortSignal,
+  onProgress: FetchPdfOptions['onProgress'],
 ): Promise<Uint8Array> {
   const init: RequestInit = { referrerPolicy: 'no-referrer', signal };
   let response: Response;
@@ -119,6 +146,7 @@ async function fetchWithSignal(
   }
   const body = response.body;
   if (body === null) throw new FetchError('not-pdf');
+  const expected = expectedLength(response, maxBytes);
   const reader = body.getReader();
   const chunks: Uint8Array[] = [];
   let total = 0;
@@ -141,6 +169,9 @@ async function fetchWithSignal(
         }
         headerChecked = true;
       }
+      // 上限と先頭の検査を通ったチャンクだけを伝える。Content-Length を偽った応答では受け取った量が全体を超えうるので、
+      // 超えたら全体のバイト数を分からない（null）として伝える。
+      onProgress?.(total, expected !== null && total > expected ? null : expected);
     }
   } catch (e) {
     await reader.cancel().catch(() => undefined);

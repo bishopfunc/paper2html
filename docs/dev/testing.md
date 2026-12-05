@@ -32,7 +32,7 @@ E2E の作法は [e2e.md](e2e.md) に分ける。
 | 単体（Rust） | 対象のモジュールの中の `#[cfg(test)] mod tests`。長くなったら `src/<モジュール>/tests.rs` に分ける。共有の入力の組み立ては `crates/pdf2html-core/src/test_support.rs` |
 | 単体（TypeScript） | `extension/test/<対象>.test.ts`。DOM が要るファイルは先頭に `// @vitest-environment jsdom` を書く |
 | 結合（TypeScript と WASM） | `extension/test/integration/<対象>.test.ts`。WASM の読み込みは `extension/test/integration/wasm.ts` を使う |
-| E2E | `e2e/<画面>.spec.ts`。共通の準備は `e2e/fixtures.ts`、流れの一覧は `e2e/README.md` |
+| E2E | `e2e/<画面>.spec.ts`。共通の準備は `e2e/fixtures.ts`、流れの一覧は `e2e/README.md`。手元の実在の論文で流すものは `e2e/real/<対象>.real.ts`（`npm run e2e:real`） |
 | 速さ | `bench/<対象>.bench.ts`（`e2e/fixtures.ts` を使う）。bench の引数の検査の単体テストは `bench/options.test.ts`（Vitest） |
 
 ## 変更の種類ごとに足すテスト
@@ -112,5 +112,9 @@ E2E の作法は [e2e.md](e2e.md) に分ける。
 ## 実在の論文で確かめる
 
 テスト用の PDF は手元の LaTeX で作るので、実在の論文の PDF とは、使うフォントや、PDF を作ったソフトウェア（TeX の処理系、Word など）が違いうる。
-そのため、変換を変えたときは実在の論文の PDF でも手で確かめる。
+そのため、変換か表示を変えたときは実在の論文の PDF でも確かめる。
+PDF を自分のブラウザで保存し、`npm run e2e:real -- <PDF のパス>` で表示の崩れを確かめる（[e2e.md](e2e.md)「実在の論文で表示の崩れを確かめる」）。
+例えば、https://dl.acm.org/doi/pdf/10.1145/3505246 を `~/Downloads/3505246.pdf` に保存し、`npm run e2e:real -- ~/Downloads/3505246.pdf` を流す。
+dl.acm.org は自動の要求にボットの確認を返すので、PDF は手で保存する（2026-12-04）。
+読み順と数式の TeX が正しいかは、検査では分からないので目で確かめる。
 論文の URL、確かめた日付、結果は、PR の本文の「手動でしか確かめられないこと」に書く。

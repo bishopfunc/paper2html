@@ -34,24 +34,24 @@ pub fn find_figures(input: &Input, order: &ReadingOrder, body_size: i32) -> Vec<
                 continue;
             }
             let mut dir = Direction::Above;
-            let mut found = collect_elements(&ctx, ci, &elems, &used, dir);
+            let mut found = clipped_elements(&ctx, ci, &elems, &used, dir);
             if found.is_empty() {
                 dir = Direction::Below;
-                found = collect_elements(&ctx, ci, &elems, &used, dir);
+                found = clipped_elements(&ctx, ci, &elems, &used, dir);
             }
-            let Some(union) = union_of(found.iter().filter_map(|&k| elems.get(k).map(|e| e.rect)))
-            else {
+            let Some(union) = union_of(found.iter().map(|&(_, r)| r)) else {
                 continue;
             };
-            for &k in &found {
+            for &(k, _) in &found {
                 if let Some(u) = used.get_mut(k) {
                     *u = true;
                 }
             }
-            let Some(range) = ctx.search_range(ci, dir) else {
+            let (Some(range), Some(clip)) = (ctx.search_range(ci, dir), ctx.clip_box(ci, dir))
+            else {
                 continue;
             };
-            let rect = add_label_fragments(&ctx, cap, union, range, body_size);
+            let rect = add_label_fragments(&ctx, cap, union, range, &clip, body_size);
             regions.push(Region {
                 page,
                 rect,
@@ -377,6 +377,22 @@ pub(crate) struct Caption {
     pub span_left: Coord,
     /// 探す横の範囲の右端。読み順の段の右端（全幅の段ならページの右端）と、段の行の右端の大きいほう。
     pub span_right: Coord,
+    /// キャプションのある段（[`PageCtx::columns`] の中の位置）。
+    pub column: usize,
+}
+
+/// ページの読み順の段の 1 つの、行の広がり。図の要素を切る矩形の横の範囲を決めるのに使う（設計書 7 章「図の範囲」）。
+pub(crate) struct ColumnExtent {
+    /// 全幅の段か。
+    pub full_width: bool,
+    /// 段の行の左端の最小。
+    pub left: Coord,
+    /// 段の行の右端の最大。
+    pub right: Coord,
+    /// 段の行の上端の最小。
+    pub top: Coord,
+    /// 段の行の下端の最大。
+    pub bottom: Coord,
 }
 
 /// 1 ページの行の分類とキャプション。図と表の範囲を求めるときに共有する。
@@ -393,6 +409,10 @@ pub(crate) struct PageCtx<'a> {
     pub lines: Vec<LineInfo<'a>>,
     /// キャプション（読み順の順）。
     pub captions: Vec<Caption>,
+    /// 読み順の段の行の広がり（読み順の順）。
+    pub columns: Vec<ColumnExtent>,
+    /// ヘッダー、フッター、ページ番号として除いた、このページの字形の外接矩形。
+    pub furniture: Vec<Rect>,
 }
 
 impl<'a> PageCtx<'a> {
@@ -405,6 +425,13 @@ impl<'a> PageCtx<'a> {
     ) -> PageCtx<'a> {
         let height = input.pages.get(page).map_or(0, |p| p.height);
         let width = input.pages.get(page).map_or(0, |p| p.width);
+        let glyph_range = input.pages.get(page).map(|p| p.glyphs.range());
+        let furniture = order
+            .furniture
+            .iter()
+            .filter(|&gi| glyph_range.as_ref().is_some_and(|r| r.contains(gi)))
+            .filter_map(|&gi| input.glyphs.get(gi).map(|g| g.rect()))
+            .collect();
         let mut ctx = PageCtx {
             page,
             width,
@@ -412,6 +439,8 @@ impl<'a> PageCtx<'a> {
             body_size,
             lines: Vec::new(),
             captions: Vec::new(),
+            columns: Vec::new(),
+            furniture,
         };
         for column in order.columns.iter().filter(|c| c.page == page) {
             ctx.push_column(input, column);
@@ -439,6 +468,14 @@ impl<'a> PageCtx<'a> {
         };
         let span_left = left.min(col_left);
         let span_right = right.max(col_right);
+        let column_index = self.columns.len();
+        self.columns.push(ColumnExtent {
+            full_width: column.full_width,
+            left,
+            right,
+            top: col.iter().map(|l| l.bbox.y).min().unwrap_or(0),
+            bottom: col.iter().map(|l| l.bbox.bottom()).max().unwrap_or(0),
+        });
         let width = right.saturating_sub(left);
         let base = self.lines.len();
         // 本文の段落とみなせる行の続き：本文のフォントサイズで段の幅の 90% 以上の行が 2 行以上続く（「図の範囲」）。
@@ -450,6 +487,19 @@ impl<'a> PageCtx<'a> {
                     && thresholds::BODY_LINE_WIDTH.ge(i64::from(l.bbox.w), i64::from(width))
             })
             .collect();
+        let spacing = median_spacing(col);
+        // 行 `prev` と次の行 `next` の行間が、段落にまとめるときの条件に合うか。
+        let close = |prev: &Line, next: &Line| {
+            let gap = i64::from(next.baseline) - i64::from(prev.baseline);
+            spacing.is_some_and(|s| {
+                gap > 0 && thresholds::PARAGRAPH_LINE_SPACING.le(gap, i64::from(s))
+            })
+        };
+        // 行が段の左端から字下げして始まるか。
+        let indented = |l: &Line| {
+            thresholds::PARAGRAPH_INDENT
+                .ge(i64::from(l.bbox.x) - i64::from(left), i64::from(l.size))
+        };
         let mut body = vec![false; col.len()];
         let mut i = 0;
         while i < col.len() {
@@ -458,7 +508,18 @@ impl<'a> PageCtx<'a> {
                 j += 1;
             }
             if j - i >= thresholds::BODY_LINE_MIN_RUN {
-                for b in body.iter_mut().take(j).skip(i) {
+                // 続きのすぐ下の、字下げせずに同じ行間で続く本文のフォントサイズの行は、段落の最後の短い行として含める。
+                // 図のすぐ上の段落の最後の行を、クリップの外まで広がる外接矩形が図に取り込まないため（「図の範囲」）。
+                let last_line = match (col.get(j.wrapping_sub(1)), col.get(j)) {
+                    (Some(prev), Some(next)) => {
+                        mode_size(input, next) == Some(self.body_size)
+                            && close(prev, next)
+                            && !indented(next)
+                    }
+                    _ => false,
+                };
+                let end = if last_line { j + 1 } else { j };
+                for b in body.iter_mut().take(end).skip(i) {
                     *b = true;
                 }
             }
@@ -473,7 +534,6 @@ impl<'a> PageCtx<'a> {
             });
         }
         // キャプションの始まりの行から、段落と同じ条件で続く行までをキャプションにする（「図の範囲」）。
-        let spacing = median_spacing(col);
         let rules: Vec<Rect> = input
             .pages
             .get(page)
@@ -494,22 +554,14 @@ impl<'a> PageCtx<'a> {
             let mut members = vec![k];
             let mut j = k + 1;
             while let (Some(prev), Some(next)) = (col.get(j - 1), col.get(j)) {
-                let gap = i64::from(next.baseline) - i64::from(prev.baseline);
-                let close = spacing.is_some_and(|s| {
-                    gap > 0 && thresholds::PARAGRAPH_LINE_SPACING.le(gap, i64::from(s))
-                });
-                let indented = thresholds::PARAGRAPH_INDENT.ge(
-                    i64::from(next.bbox.x) - i64::from(left),
-                    i64::from(next.size),
-                );
                 // 行と次の行の間に水平の Rule があれば止める（表の見出しの行をキャプションに入れないため）。
                 let ruled = rules.iter().any(|r| {
                     let cy = center_y(r);
                     cy > prev.baseline && cy < next.bbox.y && r.x < right && r.right() > left
                 });
-                if !close
+                if !close(prev, next)
                     || ruled
-                    || indented
+                    || indented(next)
                     || mode_size(input, next) != size
                     || caption_start(input, next).is_some()
                 {
@@ -538,6 +590,7 @@ impl<'a> PageCtx<'a> {
                     .map_or(start.baseline, |l| l.baseline),
                 span_left,
                 span_right,
+                column: column_index,
             });
             k = j;
         }
@@ -553,11 +606,8 @@ impl<'a> PageCtx<'a> {
     /// 中心でなく重なりで決めるのは、2 段組みのページの全幅の行（概要、全幅のキャプション）の中心は段間にあり、
     /// 中心で決めると左右どちらの段の仕切りにもならないため。
     pub(crate) fn barrier_above(&self, left: Coord, right: Coord, y: Coord, skip: usize) -> Coord {
-        self.lines
-            .iter()
-            .filter(|l| l.barrier && l.caption != Some(skip))
-            .filter(|l| l.line.bbox.x < right && l.line.bbox.right() > left)
-            .map(|l| center_y(&l.line.bbox))
+        self.barriers(left, right, skip)
+            .map(center_y)
             .filter(|&cy| cy < y)
             .max()
             .unwrap_or(Coord::MIN)
@@ -565,14 +615,101 @@ impl<'a> PageCtx<'a> {
 
     /// [`PageCtx::barrier_above`] の下向き。なければ `Coord::MAX`。
     pub(crate) fn barrier_below(&self, left: Coord, right: Coord, y: Coord, skip: usize) -> Coord {
-        self.lines
-            .iter()
-            .filter(|l| l.barrier && l.caption != Some(skip))
-            .filter(|l| l.line.bbox.x < right && l.line.bbox.right() > left)
-            .map(|l| center_y(&l.line.bbox))
+        self.barriers(left, right, skip)
+            .map(center_y)
             .filter(|&cy| cy > y)
             .min()
             .unwrap_or(Coord::MAX)
+    }
+
+    /// 横の範囲 `left`〜`right` と横に重なる仕切りの行の外接矩形。キャプション `skip` の行は除く。
+    fn barriers(&self, left: Coord, right: Coord, skip: usize) -> impl Iterator<Item = &Rect> {
+        self.lines
+            .iter()
+            .filter(move |l| l.barrier && l.caption != Some(skip))
+            .map(|l| &l.line.bbox)
+            .filter(move |b| b.x < right && b.right() > left)
+    }
+
+    /// キャプション `ci` から方向 `dir` に探した図の要素を、合わせる前に切る矩形（設計書 7 章「図の範囲」）。
+    ///
+    /// 縦は、要素を探した縦の範囲を決めた仕切りの行の端とキャプションの端の間で、
+    /// ヘッダーとフッターとして除いた字形（上端と下端から高さの 12% の範囲に中心があるもの）の内側。
+    /// 横は、全幅の段ならページの端まで、そうでなければ、切る矩形かキャプションの段と縦に重なる左右の段の行の手前まで
+    /// （なければページの端まで）。
+    /// キャプションの段の行の端では切らない（段より少し広い図を切り落とさないため）。
+    pub(crate) fn clip_box(&self, ci: usize, dir: Direction) -> Option<Rect> {
+        let cap = self.captions.get(ci)?;
+        let (lo, hi) = self.search_range(ci, dir)?;
+        let barriers = || self.barriers(cap.span_left, cap.span_right, ci);
+        let (mut top, mut bottom) = match dir {
+            // 範囲の端を決めた行（縦の中心が `lo` か `hi` の行）の外接矩形の端まで。
+            Direction::Above => (
+                barriers()
+                    .filter(|b| center_y(b) == lo)
+                    .map(Rect::bottom)
+                    .max()
+                    .unwrap_or(0),
+                cap.rect.y,
+            ),
+            Direction::Below => (
+                cap.rect.bottom(),
+                barriers()
+                    .filter(|b| center_y(b) == hi)
+                    .map(|b| b.y)
+                    .min()
+                    .unwrap_or(self.height),
+            ),
+        };
+        // 横の範囲を先に、ヘッダーとフッターで切る前の縦の範囲で決め、ヘッダーとフッターの行はその横の範囲に重なるものだけで切る。
+        // ページの横の余白にある行番号（数字だけの行）も furniture に入るので（order.rs）、
+        // 隣の段の横の行番号で、この段の図の上端か下端を切らないため。
+        let (h_left, h_right) = self.horizontal_clip(cap.column, top, bottom)?;
+        let band = thresholds::FURNITURE_BAND.of(self.height);
+        for f in &self.furniture {
+            if f.x >= h_right || f.right() <= h_left {
+                continue;
+            }
+            let cy = i64::from(center_y(f));
+            if cy < band {
+                top = top.max(f.bottom());
+            } else if cy > i64::from(self.height) - band {
+                bottom = bottom.min(f.y);
+            }
+        }
+        let top = top.max(0);
+        let bottom = bottom.min(self.height).max(top);
+        let (left, right) = self.horizontal_clip(cap.column, top, bottom)?;
+        Some(Rect {
+            x: left,
+            y: top,
+            w: right - left,
+            h: bottom - top,
+        })
+    }
+
+    /// 段 `column` の図の範囲の横の端。縦の範囲 `top`〜`bottom` とその段を合わせた縦の範囲に重なる、隣の段の行の端までにする。
+    /// 段が全幅なら、ページの幅いっぱい。
+    fn horizontal_clip(&self, column: usize, top: Coord, bottom: Coord) -> Option<(Coord, Coord)> {
+        let (mut left, mut right) = (0, self.width);
+        let own = self.columns.get(column)?;
+        if !own.full_width {
+            // 縦に重なるかは、切る矩形とキャプションの段を合わせた縦の範囲で見る。
+            // 段の上の図では、隣の段の行が図の高さより下から始まることがあり（隣の段の上にも図があるとき）、
+            // 切る矩形だけで見ると隣の段の図まで範囲に入るため。
+            let (v_top, v_bottom) = (top.min(own.top), bottom.max(own.bottom));
+            for (k, c) in self.columns.iter().enumerate() {
+                if k == column || c.full_width || c.top >= v_bottom || c.bottom <= v_top {
+                    continue;
+                }
+                if c.right <= own.left {
+                    left = left.max(c.right);
+                } else if c.left >= own.right {
+                    right = right.min(c.left);
+                }
+            }
+        }
+        Some((left, right.max(left)))
     }
 
     /// 縦の中心がヘッダーとフッターの範囲（ページの上端と下端から高さの 6%）にあるか。
@@ -793,20 +930,45 @@ fn collect_elements(
         .collect()
 }
 
+/// [`collect_elements`] で集めた要素の外接矩形を、[`PageCtx::clip_box`] で切ったもの（要素の位置と、切った矩形）。
+/// 切る矩形と重ならない要素は除く。
+/// 抽出 Worker は PathBox をクリップのパスで切らないので、外接矩形がヘッダー、キャプション、隣の段の本文、
+/// 上の見出しまで広がり、切らずに合わせると、それらの字形を図に取り込むため（設計書 7 章「図の範囲」）。
+fn clipped_elements(
+    ctx: &PageCtx<'_>,
+    ci: usize,
+    elems: &[Elem],
+    used: &[bool],
+    dir: Direction,
+) -> Vec<(usize, Rect)> {
+    let Some(clip) = ctx.clip_box(ci, dir) else {
+        return Vec::new();
+    };
+    collect_elements(ctx, ci, elems, used, dir)
+        .into_iter()
+        .filter_map(|k| {
+            let e = elems.get(k)?;
+            clip_rect(&e.rect, &clip).map(|r| (k, r))
+        })
+        .collect()
+}
+
 /// 外接矩形の左右と上と、キャプションとの間にある、隙間が本文のフォントサイズの 1.0 倍以内の行を足す。
 /// 足すのは 2 回までで、2 回目は 1 回目に足した行まで含めた矩形との隙間で決める（設計書 7 章「図の範囲」）。
 /// `range` は要素を探した縦の範囲（[`PageCtx::search_range`]）で、行の縦の中心がその中にあるものだけを足す。
 /// キャプションの向こうと、最も近い仕切りの行の向こうへは広げない。
+/// 横は、要素を切った矩形 `clip` の外（隣の段の行）にある行を足さない。
 fn add_label_fragments(
     ctx: &PageCtx<'_>,
     cap: &Caption,
     union: Rect,
     range: (Coord, Coord),
+    clip: &Rect,
     body_size: Coord,
 ) -> Rect {
     let limit = thresholds::FIGURE_LABEL_GAP.of(body_size);
-    let left = cap.span_left.min(union.x);
-    let right = cap.span_right.max(union.right());
+    let left = cap.span_left.min(union.x).max(clip.x);
+    let right = cap.span_right.max(union.right()).min(clip.right());
     let mut rect = union;
     let mut added = vec![false; ctx.lines.len()];
     for _ in 0..thresholds::FIGURE_LABEL_PASSES {
@@ -917,6 +1079,25 @@ fn rect_gap(a: &Rect, b: &Rect) -> i64 {
         .max(i64::from(a.y) - i64::from(b.bottom()))
         .max(0);
     dx.max(dy)
+}
+
+/// 矩形 `r` を矩形 `clip` に切る。重ならなければ `None`。
+/// 幅か高さのある矩形は、その向きに幅か高さをもって重なるときだけ重なるとする（辺で接するだけの要素を合わせないため）。
+fn clip_rect(r: &Rect, clip: &Rect) -> Option<Rect> {
+    let x = r.x.max(clip.x);
+    let x_end = r.right().min(clip.right());
+    let y = r.y.max(clip.y);
+    let y_end = r.bottom().min(clip.bottom());
+    let apart = |start: Coord, end: Coord, size: Coord| start > end || (start == end && size > 0);
+    if apart(x, x_end, r.w) || apart(y, y_end, r.h) {
+        return None;
+    }
+    Some(Rect {
+        x,
+        y,
+        w: x_end - x,
+        h: y_end - y,
+    })
 }
 
 /// 矩形の列を覆う最小の矩形。列が空なら `None`。

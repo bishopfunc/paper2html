@@ -118,6 +118,36 @@ impl Doc {
         self
     }
 
+    /// PathBox（pt）。
+    pub fn path(&mut self, x: i32, y: i32, w: i32, h: i32) -> &mut Doc {
+        self.input.paths.push(PathBox {
+            rect: Rect {
+                x: x * PT,
+                y: y * PT,
+                w: w * PT,
+                h: h * PT,
+            },
+        });
+        self
+    }
+
+    /// ImageRef（pt）。画素数は外接矩形の幅と高さの pt の値にする。
+    pub fn image(&mut self, x: i32, y: i32, w: i32, h: i32) -> &mut Doc {
+        let id = i32::try_from(self.input.images.len()).unwrap_or(i32::MAX);
+        self.input.images.push(ImageRef {
+            id,
+            rect: Rect {
+                x: x * PT,
+                y: y * PT,
+                w: w * PT,
+                h: h * PT,
+            },
+            pixel_width: w,
+            pixel_height: h,
+        });
+        self
+    }
+
     fn close(&mut self) {
         if let Some(mut p) = self.open.take() {
             p.glyphs.len = self.input.glyphs.len() - p.glyphs.start;

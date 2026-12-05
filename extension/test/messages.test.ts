@@ -115,3 +115,46 @@ describe('parseWorkerResponse（セキュリティ）', () => {
     ).toEqual({ type: 'failed', kind: 'limit', limitItem: 'pages', limit: 500 });
   });
 });
+
+describe('parseWorkerResponse の progress（セキュリティ）', () => {
+  it('処理し終えたページの数とページの数を持つ progress を受け取る', () => {
+    expect(parseWorkerResponse({ type: 'progress', done: 0, total: 1 }, new Set())).toEqual({
+      type: 'progress',
+      done: 0,
+      total: 1,
+    });
+    expect(parseWorkerResponse({ type: 'progress', done: 500, total: 500 }, new Set())).toEqual({
+      type: 'progress',
+      done: 500,
+      total: 500,
+    });
+  });
+
+  it('done か total が 0 以上の安全な整数でない progress を捨てる', () => {
+    for (const [done, total] of [
+      [1.5, 3],
+      [1, 2.5],
+      [-1, 3],
+      ['1', 3],
+      [1, '3'],
+      [Number.NaN, 3],
+      [1, Number.POSITIVE_INFINITY],
+      [undefined, 3],
+    ]) {
+      expect(parseWorkerResponse({ type: 'progress', done, total }, new Set())).toBeNull();
+    }
+  });
+
+  it('done が total を超える progress を捨てる', () => {
+    expect(parseWorkerResponse({ type: 'progress', done: 4, total: 3 }, new Set())).toBeNull();
+  });
+
+  it('total が 0 か、ページの数の上限の 500 を超える progress を捨てる', () => {
+    expect(parseWorkerResponse({ type: 'progress', done: 0, total: 0 }, new Set())).toBeNull();
+    expect(parseWorkerResponse({ type: 'progress', done: 1, total: 501 }, new Set())).toBeNull();
+  });
+
+  it('type、done、total のほかのキーを持つ progress を捨てる', () => {
+    expect(parseWorkerResponse({ type: 'progress', done: 1, total: 3, html: '<img>' }, new Set())).toBeNull();
+  });
+});

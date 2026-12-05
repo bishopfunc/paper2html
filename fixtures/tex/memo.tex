@@ -1,0 +1,42 @@
+% 見出しのない短い文書の確認用（設計書 14 章「読み順と段落」「見出しと目次」）。
+% 題名と著者の後ろに、節の見出しのない両端揃えの段落だけが 2 ページにわたって続く。
+% 本文が概要に丸ごと入らないこと（7 章「題名、著者、概要」）と、
+% 1 ページ目の下端から 6〜12% の範囲で最も下の行になる、1 回だけ現れる数字だけの表の行を除かないこと（7 章「段組みと読み順の復元」の 6）を確かめる。
+% ページ番号を刷らないのは、ページ番号の行がページの最も下の行になり、表の行が最も下の行でなくなるため。
+% 段落の先頭は「Paragraph 番号」で始め、テストが最初の 5 語を照合できるようにする。
+% コアの単体テスト（crates/pdf2html-core/tests/fixtures.rs）が、抽出した fixtures/extracted/memo.json を使う。
+% ページを小さくするのは、抽出した JSON を小さく保つため。
+\pdftrailerid{pdf2html-memo}
+\documentclass[10pt]{article}
+\usepackage[paperwidth=420pt,paperheight=520pt,top=40pt,bottom=40pt,left=44pt,right=44pt]{geometry}
+\pagestyle{empty}
+\newcounter{para}
+\newcommand{\para}{\stepcounter{para}Paragraph \arabic{para} begins here}
+\newcommand{\filler}{and the note goes on without any section heading at all.
+A short memo like this one has a title and an author, and then only plain paragraphs.
+Each paragraph is set justified in the body font, so it looks the same as an abstract would.
+The converter must keep these paragraphs in the body instead of moving them all into the abstract.}
+\begin{document}
+% 著者を本文と同じフォントサイズの 1 行にするのは、\maketitle の 12 pt の著者が番号も名前もない見出しになり、
+% 段落らしいブロックを探す範囲がその手前で終わってしまうため。
+{\centering\LARGE A Memo without Headings\par}
+\bigskip
+{\centering Alice Example\par}
+\bigskip
+
+\para{} \filler
+
+\para{} \filler
+
+\vfill
+\noindent\begin{tabular}[b]{rrr}
+Year & Runs & Fails \\
+2017 & 96 & 4 \\
+2019 & 128 & 7
+\end{tabular}
+\newpage
+
+\para{} \filler
+
+\para{} \filler
+\end{document}

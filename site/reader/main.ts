@@ -24,8 +24,11 @@ const els = {
   status: byId('reader-status', HTMLParagraphElement),
   error: byId('reader-error', HTMLElement),
   errorMessage: byId('reader-error-message', HTMLParagraphElement),
-  title: byId('reader-title', HTMLHeadingElement),
+  title: byId('reader-title', HTMLParagraphElement),
   authors: byId('reader-authors', HTMLParagraphElement),
+  docHeader: byId('reader-doc-header', HTMLElement),
+  docTitle: byId('reader-doc-title', HTMLHeadingElement),
+  docAuthors: byId('reader-doc-authors', HTMLParagraphElement),
   toc: byId('reader-toc', HTMLElement),
   tocToggle: byId('reader-toc-toggle', HTMLButtonElement),
   article: byId('reader-article', HTMLElement),
@@ -44,7 +47,9 @@ function showDocument(readerDoc: ReaderDocument): boolean {
   document.title = readerDoc.title === '' ? 'pdf2html' : readerDoc.title;
   els.title.textContent = readerDoc.title;
   els.authors.textContent = readerDoc.authors;
-  els.authors.hidden = readerDoc.authors === '';
+  els.docTitle.textContent = readerDoc.title;
+  els.docAuthors.textContent = readerDoc.authors;
+  els.docHeader.hidden = readerDoc.title === '' && readerDoc.authors === '';
   els.article.replaceChildren(view.article);
   attachImages(els.article, readerDoc.images, (blob) => URL.createObjectURL(blob));
   if (view.toc !== null) {

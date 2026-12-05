@@ -57,7 +57,13 @@ pub fn group_blocks(
     let mut items: Vec<Item> = Vec::new();
     for (ci, column) in order.columns.iter().enumerate() {
         items.push(Item::Break);
-        let display = math::find_display(input, &column.lines, body_size);
+        let display = math::find_display_in_column(
+            input,
+            &column.lines,
+            column.x_min,
+            column.x_max,
+            body_size,
+        );
         let mut used = vec![false; column.lines.len()];
         let mut pending: Vec<(usize, MathSpan)> = Vec::new();
         for d in display {
@@ -102,7 +108,7 @@ pub fn group_blocks(
             }
             let continues = group
                 .last()
-                .is_some_and(|prev| same_paragraph(input, prev, line, spacing));
+                .is_some_and(|prev| same_paragraph(input, group.first(), prev, line, spacing));
             if !continues {
                 flush(&mut items, &mut group);
             }
@@ -116,7 +122,7 @@ pub fn group_blocks(
         queue.take(&mut items, (ci, column.lines.len()));
     }
     queue.take(&mut items, (usize::MAX, usize::MAX));
-    join_across(input, items)
+    join_across(input, items, body_size)
 }
 
 /// 図か表を置く位置（段の位置と、その段の中の行の位置。行の位置が行の数なら段の後ろ）。
@@ -223,18 +229,73 @@ fn indented(input: &Input, column: &ColumnLines, line: &Line) -> bool {
 ///
 /// 字下げは、段の左端ではなく前の行の左端と比べる（設計書 7 章「段組みと読み順の復元」の 8）。
 /// 段の左端と比べると、概要や引用のように左右を狭めて組んだ段落の行が、どれも字下げとみなされて 1 行ずつに分かれるため。
-fn same_paragraph(input: &Input, prev: &Line, next: &Line, spacing: Option<i64>) -> bool {
+/// `first` は、まとめている段落の最初の行。箇条書きの項目なら、次の行がぶら下げの字下げより左に出たところで項目を終える。
+fn same_paragraph(
+    input: &Input,
+    first: Option<&Line>,
+    prev: &Line,
+    next: &Line,
+    spacing: Option<i64>,
+) -> bool {
     let delta = i64::from(next.baseline) - i64::from(prev.baseline);
     let spaced = match spacing {
         Some(s) => thresholds::PARAGRAPH_LINE_SPACING.le(delta, s),
         None => true,
     };
     let size = lines::size_mode(input, next);
-    let shift = i64::from(next.bbox.x) - i64::from(prev.bbox.x);
+    // 箇条書きの項目の 2 行目は、行頭の記号の後ろの文字の左端にそろえて組まれる（ぶら下げの字下げ）。
+    // 前の行の左端と比べると字下げに見えるので、行頭の記号の後ろの最初の字形の左端と比べる。
+    let left = match bullet_text_left(input, prev) {
+        Some(x) => x,
+        None => prev.bbox.x,
+    };
+    let shift = i64::from(next.bbox.x) - i64::from(left);
+    // 項目の後ろに字下げなしで続く段落（`itemize` の直後の行）は、項目の 2 行目より左から始まる。
+    let leaves_item = first
+        .and_then(|f| bullet_text_left(input, f))
+        .is_some_and(|x| {
+            thresholds::PARAGRAPH_INDENT.ge(i64::from(x) - i64::from(next.bbox.x), i64::from(size))
+        });
     spaced
         && lines::size_mode(input, prev) == size
         && !thresholds::PARAGRAPH_INDENT.ge(shift, i64::from(size))
+        && !starts_with_bullet(input, next)
+        && !leaves_item
         && mostly_bold(input, prev) == mostly_bold(input, next)
+}
+
+/// 箇条書きの行頭の記号（`itemize` の各段の記号と、よく使われる記号）。
+const BULLETS: &[char] = &['•', '◦', '▪', '‣', '∙', '●', '■', '□', '○'];
+
+/// 行が箇条書きの記号で始まるか（手順 8）。
+///
+/// 記号で始まる行は新しい段落（項目）の始まりとみなす。
+/// 項目の 2 行目より左に記号が突き出るので、字下げの条件だけでは、前の項目の続きの行にまとめられるため
+/// （ACM TOG の論文の PDF で起きた、2026-12-04）。
+fn starts_with_bullet(input: &Input, line: &Line) -> bool {
+    let (Some(&first), Some(&second)) = (line.glyphs.first(), line.glyphs.get(1)) else {
+        return false;
+    };
+    let bullet = core::str::from_utf8(input.glyph_text(first))
+        .ok()
+        .and_then(|t| t.chars().next())
+        .is_some_and(|c| BULLETS.contains(&c));
+    // 記号の後ろに空きのある行だけにする。ACM の CCS Concepts の `•Computing methodologies` のように、
+    // 記号に続けて組んだ行は、項目の始まりではないため（Kim18a で確かめた、2026-12-04）。
+    let spaced = match (input.glyphs.get(first), input.glyphs.get(second)) {
+        (Some(a), Some(b)) => lines::needs_space(a.rect().right(), b),
+        _ => false,
+    };
+    bullet && spaced
+}
+
+/// 行が箇条書きの記号で始まるなら、記号の後ろの最初の字形の左端。
+fn bullet_text_left(input: &Input, line: &Line) -> Option<Coord> {
+    if !starts_with_bullet(input, line) {
+        return None;
+    }
+    let gi = *line.glyphs.get(1)?;
+    input.glyphs.get(gi).map(|g| g.x)
 }
 
 /// 行の字形の半分を超えるものが太字か。
@@ -254,13 +315,18 @@ pub fn mostly_bold(input: &Input, line: &Line) -> bool {
 ///
 /// 前の段落が文末記号（`.`、`?`、`!`、`:`）で終わらず、次の段落が字下げなしで小文字から始まるなら、1 つにつなぐ。
 /// 間にはさまる図と表は、つないだ段落の後ろに残る。
-fn join_across(input: &Input, items: Vec<Item>) -> Vec<DraftBlock> {
+fn join_across(input: &Input, items: Vec<Item>, body_size: i32) -> Vec<DraftBlock> {
+    let footnotes = footnote_items(input, &items, body_size);
     let mut out: Vec<DraftBlock> = Vec::new();
     // 最後に出した段落の位置と、その後ろに段の区切りか図と表だけが続いているか。
     let mut open: Option<usize> = None;
     let mut crossed = false;
-    for item in items {
+    for (k, item) in items.into_iter().enumerate() {
         match item {
+            // 段の最後の脚注は、図や表と同じく、つなぐ段落の間にはさまっても、つないだ段落の後ろに残す。
+            Item::Lines { group, .. } if footnotes.get(k).copied().unwrap_or(false) => {
+                out.push(DraftBlock::Lines(group));
+            }
             Item::Break => crossed = true,
             Item::Anchor(b) => {
                 crossed = true;
@@ -291,6 +357,72 @@ fn join_across(input: &Input, items: Vec<Item>) -> Vec<DraftBlock> {
     }
     out
 }
+
+/// 段の最後の脚注の段落の候補の印（手順 9）。
+///
+/// 脚注は、段の区切りの直前（間に図と表だけがはさまるものを含む）に続く、どの行もフォントサイズの最頻値が本文より小さい
+/// 段落の候補の続きで、最初の字形が脚注の記号（数字、`*`、`∗`、`†`、`‡`、`§`、`¶`、`‖`）の段落の候補を 1 つ以上含むものとする。
+/// 段の下端の脚注が、段をまたぐ段落の前半の後ろに来て、手順 9 のつなぎ方を止めるため（ACM TOG の論文の PDF で起きた、2026-12-04）。
+fn footnote_items(input: &Input, items: &[Item], body_size: i32) -> Vec<bool> {
+    let mut marks = vec![false; items.len()];
+    let small = |group: &LineGroup| {
+        group
+            .lines
+            .first()
+            .is_some_and(|l| lines::size_mode(input, l) < body_size)
+            && group
+                .lines
+                .iter()
+                .all(|l| lines::size_mode(input, l) < body_size)
+    };
+    let marked = |group: &LineGroup| {
+        group
+            .lines
+            .first()
+            .and_then(|l| l.glyphs.first())
+            .and_then(|&gi| core::str::from_utf8(input.glyph_text(gi)).ok())
+            .and_then(|t| t.chars().next())
+            .is_some_and(|c| c.is_ascii_digit() || FOOTNOTE_MARKS.contains(&c))
+    };
+    // 段の終わりから前へ、図と表を飛ばしながら、本文より小さい段落の候補をたどる。
+    let mut k = items.len();
+    while k > 0 {
+        // k は段の終わり（次の段の区切りか列の終わり）。
+        let mut start = k;
+        while start > 0 && !matches!(items.get(start - 1), Some(Item::Break)) {
+            start -= 1;
+        }
+        // 段の中の [start, k) を後ろから見る。
+        let mut run: Vec<usize> = Vec::new();
+        let mut j = k;
+        while j > start {
+            j -= 1;
+            match items.get(j) {
+                Some(Item::Anchor(_)) => {}
+                Some(Item::Lines { group, .. }) if small(group) => run.push(j),
+                _ => break,
+            }
+        }
+        // 小さい段落の候補の続きに、脚注の記号で始まるものが 1 つでもあれば、続き全体を脚注の欄とする。
+        // acmart の 1 ページ目の左の段の下端では、記号のない著者の連絡先と著作権の欄が、記号で始まる行と同じ欄に続くため。
+        let any_marked = run.iter().any(|&i| match items.get(i) {
+            Some(Item::Lines { group, .. }) => marked(group),
+            _ => false,
+        });
+        if any_marked {
+            for &i in &run {
+                if let Some(m) = marks.get_mut(i) {
+                    *m = true;
+                }
+            }
+        }
+        k = start.saturating_sub(1);
+    }
+    marks
+}
+
+/// 脚注の記号（数字のほか）。
+const FOOTNOTE_MARKS: &[char] = &['*', '∗', '†', '‡', '§', '¶', '‖'];
 
 /// 段落の最後の文字が文末記号（`.`、`?`、`!`、`:`）か。
 fn ends_sentence(input: &Input, group: &LineGroup) -> bool {
@@ -358,27 +490,51 @@ fn trailing_hyphen(input: &Input, line: &Line) -> bool {
     matches!(last, Some(b"-" | [0xC2, 0xAD]))
 }
 
+/// 行末のハイフンをつなぎ直すときの、ハイフンの前の語とつなぎ方（手順 10 の後半）。
+struct HyphenSplit {
+    /// ハイフンの前の語（英字の続き）を持つ字形の番号。
+    before: Vec<usize>,
+    /// 行末のハイフンの字形の番号。
+    hyphen: usize,
+    /// `true` はハイフンを除いてつなぐ、`false` はハイフンを残してつなぐ。
+    remove: bool,
+}
+
 /// 手順 10 の後半：行 `line` の最後のハイフンを除いて次の行 `next` とつなぐか、ハイフンを残してつなぐか。
 /// ハイフンの前が 2 文字以上の英字で、次の行が小文字から始まるときだけ `Some` を返す。
-/// `Some(true)` はハイフンを除く、`Some(false)` は残す。
-fn hyphen_join(input: &Input, line: &Line, next: &Line, words: &HyphenWords) -> Option<bool> {
+///
+/// ハイフンの前の語は、行の文字列（空白は字形の隙間で入れたもの）でハイフンの直前から前へ英字をたどり、
+/// 空白か英字でない文字で止める。その文字を持つ字形を `before` に返すのは、段落で数式の判定をこの語の字形だけに限るため。
+/// 字形の列には空白がないので、字形だけで英字をたどると、同じ行の前のほうの数式の変数まで語に入る（設計書 7 章の 10）。
+fn hyphen_split(
+    input: &Input,
+    line: &Line,
+    next: &Line,
+    words: &HyphenWords,
+) -> Option<HyphenSplit> {
     if !trailing_hyphen(input, line) {
         return None;
     }
-    let text = lines::decompose_ligatures(&lines::line_text(input, line));
-    let text = core::str::from_utf8(&text).ok()?;
-    let mut chars = text.chars();
-    chars.next_back();
-    let before: String = chars
+    let &hyphen = line.glyphs.last()?;
+    let (text, owners) = lines::line_text_with_glyphs(input, line);
+    // ハイフンの字形のバイトを除いた、行の前の部分。
+    let end = owners
+        .iter()
+        .rposition(|o| *o != Some(hyphen))
+        .map_or(0, |p| p.saturating_add(1));
+    let head = core::str::from_utf8(text.get(..end)?).ok()?;
+    let start = head
+        .char_indices()
         .rev()
-        .take_while(|c| c.is_alphabetic())
-        .collect::<Vec<char>>()
-        .into_iter()
-        .rev()
-        .collect();
+        .take_while(|(_, c)| c.is_alphabetic())
+        .last()
+        .map_or(end, |(i, _)| i);
+    let before = head.get(start..)?;
     if before.chars().count() < 2 {
         return None;
     }
+    let mut before_glyphs: Vec<usize> = owners.get(start..end)?.iter().flatten().copied().collect();
+    before_glyphs.dedup();
     let next_text = lines::decompose_ligatures(&lines::line_text(input, next));
     let next_text = core::str::from_utf8(&next_text).ok()?;
     if !next_text.chars().next().is_some_and(char::is_lowercase) {
@@ -389,7 +545,41 @@ fn hyphen_join(input: &Input, line: &Line, next: &Line, words: &HyphenWords) -> 
         .take_while(|c| c.is_alphabetic())
         .collect();
     let word = format!("{before}-{after}").to_lowercase();
-    Some(!words.contains(word.as_bytes()))
+    Some(HyphenSplit {
+        before: before_glyphs,
+        hyphen,
+        remove: !words.contains(word.as_bytes()),
+    })
+}
+
+/// 行 `line` の文字列（合字を分けたもの）を `out` に足す。前の行 `prev` があれば、その間を手順 10 の規則でつなぐ。
+///
+/// 前の行の行末のハイフンを除いてつなぐならハイフンを `out` から除き、ハイフンを残してつなぐなら何も入れず、
+/// どちらでもなければ `sep` を入れる。題名と著者（ブロックの間は `sep` を変える）と代替文字列に使う。
+/// 数式は区別しない（これらにはインライン数式を探さないため）。
+pub fn push_line_text(
+    input: &Input,
+    out: &mut Vec<u8>,
+    prev: Option<&Line>,
+    line: &Line,
+    words: &HyphenWords,
+    sep: &[u8],
+) {
+    if let Some(prev) = prev {
+        match hyphen_split(input, prev, line, words).map(|s| s.remove) {
+            Some(true) => {
+                for h in [&b"-"[..], &[0xC2, 0xAD][..]] {
+                    if out.ends_with(h) {
+                        out.truncate(out.len().saturating_sub(h.len()));
+                        break;
+                    }
+                }
+            }
+            Some(false) => {}
+            None => out.extend_from_slice(sep),
+        }
+    }
+    out.extend_from_slice(&lines::decompose_ligatures(&lines::line_text(input, line)));
 }
 
 /// 段落の候補の行から、[`Inline`] の列を作る。
@@ -412,25 +602,15 @@ pub fn inlines(
     let line_count = group.lines.len();
     for (li, line) in group.lines.iter().enumerate() {
         let next = group.lines.get(li + 1);
-        // 行末のハイフンとその前の英字の字形、または次の行の先頭の字形が数式なら、ハイフンのつなぎ直しをしない。
-        // `hyphen_join` は数式を区別しない行の文字列から前後の語を読むので、数式の `-` や変数を語の一部と取り違えるため。
+        // 行末のハイフンの字形、ハイフンの前の語の字形、次の行の先頭の字形のどれかが数式なら、ハイフンのつなぎ直しをしない。
+        // `hyphen_split` は数式を区別しない行の文字列から前後の語を読むので、数式の `-` や変数を語の一部と取り違えるため。
         let in_math =
             |gi: Option<&usize>| gi.is_some_and(|g| math.iter().any(|(_, s)| s.glyphs.contains(g)));
-        let tail_in_math = in_math(line.glyphs.last())
-            || line
-                .glyphs
-                .iter()
-                .rev()
-                .skip(1)
-                .take_while(|&&gi| {
-                    let t = input.glyph_text(gi);
-                    !t.is_empty()
-                        && core::str::from_utf8(t).is_ok_and(|t| t.chars().all(char::is_alphabetic))
-                })
-                .any(|gi| in_math(Some(gi)));
         let hyphen = next
-            .filter(|n| !tail_in_math && !in_math(n.glyphs.first()))
-            .and_then(|n| hyphen_join(input, line, n, words));
+            .filter(|n| !in_math(n.glyphs.first()))
+            .and_then(|n| hyphen_split(input, line, n, words))
+            .filter(|s| !in_math(Some(&s.hyphen)) && !s.before.iter().any(|g| in_math(Some(g))))
+            .map(|s| s.remove);
         let mut prev_right: Option<i32> = None;
         let glyph_count = line.glyphs.len();
         for (k, &gi) in line.glyphs.iter().enumerate() {
@@ -503,7 +683,8 @@ impl TextRun {
     }
 }
 
-/// 段落の候補の文字列（見出しの判定、題名、`alt` などに使う）。行を空白でつなぎ、合字を構成する文字に分ける。
+/// 段落の候補の文字列（見出しの判定などに使う）。行を空白でつなぎ、合字を構成する文字に分ける。
+/// 行末のハイフンはそのまま残す。見出しの番号の照合のように、PDF の文字列のまま比べる判定に使うため。
 pub fn group_text(input: &Input, group: &LineGroup) -> Vec<u8> {
     let mut out = Vec::new();
     for (i, line) in group.lines.iter().enumerate() {
@@ -511,6 +692,18 @@ pub fn group_text(input: &Input, group: &LineGroup) -> Vec<u8> {
             out.push(b' ');
         }
         out.extend_from_slice(&lines::decompose_ligatures(&lines::line_text(input, line)));
+    }
+    out
+}
+
+/// 題名、著者、代替文字列にする行の列の文字列（設計書 7 章「題名、著者、概要」、「段組みと読み順の復元」の 10）。
+/// 行を空白でつなぎ、合字を構成する文字に分け、行末のハイフンを手順 10 の規則でつなぐ。
+pub fn group_text_joined(input: &Input, group: &LineGroup, words: &HyphenWords) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut prev: Option<&Line> = None;
+    for line in &group.lines {
+        push_line_text(input, &mut out, prev, line, words, b" ");
+        prev = Some(line);
     }
     out
 }

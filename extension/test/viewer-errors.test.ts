@@ -25,6 +25,20 @@ describe('errorMessage', () => {
   });
 });
 
+describe('errorMessage（file:// の PDF）', () => {
+  it('ファイルの URL へのアクセスがオフなら、拡張の詳細でオンにするよう案内する', () => {
+    expect(errorMessage({ kind: 'file-access' })).toBe(
+      'PC に保存した PDF を読むには、拡張の詳細で『ファイルの URL へのアクセスを許可』をオンにしてください。',
+    );
+  });
+
+  it('file:///* の権限をまだ許可していなければ、ローカルのファイルの読み込みを許可するよう案内する', () => {
+    expect(errorMessage({ kind: 'file-permission' })).toBe(
+      'PC に保存した PDF を読むには、ローカルのファイルの読み込みを許可してください。',
+    );
+  });
+});
+
 describe('regionFailureMessage', () => {
   it('図、画像にする表、画像にする数式で、描けなかったものの名前を出す', () => {
     expect(regionFailureMessage('figure')).toBe('図を描けませんでした。');

@@ -1,0 +1,136 @@
+% acmart の journal 形式（acmtog）の 2 段組みで、段の中の図と、ヘッダーとフッターと、余白の論文番号を確かめる（設計書 7 章「段組みと読み順の復元」の 4、6）。
+% 段の中の図は tikz で描き、外接矩形が段間や隣の段にはみ出す形にする。
+% - クリップした曲線の図。曲線のパスはクリップの外まで伸び、外接矩形が隣の段の本文に重なる。
+% - 段の幅より少し広く描き、段間に 1 em ほどはみ出す図。
+% - ページの上に左右の段で並ぶ 2 つの図。左の図のクリップした曲線は、右の段に少し入る。
+% 1 ページ目の右の余白には、学会誌の論文番号のタブをまねて、本文より大きな数字だけの行を、本文の行の間の高さに刷る。
+% ランニングヘッダーを偶数と奇数のページでそれぞれ 2 ページ以上に刷るため、5 ページにする。
+% ランニングヘッダーとフッターは acmart が刷る（上端と下端から 6% より内側に来る）。文章はすべて fixture のために書いた。
+% コアの単体テスト（crates/pdf2html-core/tests/fixtures.rs）が、抽出した fixtures/extracted/acm-columns.json を使う。
+\pdftrailerid{pdf2html-acm-columns}
+\documentclass[acmtog]{acmart}
+\usepackage{tikz}
+\setcopyright{none}
+\acmJournal{TOG}
+\acmVolume{9}\acmNumber{1}\acmArticle{42}\acmYear{2026}\acmMonth{1}
+\acmDOI{10.0000/0000042}
+\newcommand{\filler}{The words after the opening of this paragraph were written for the fixture only, and they keep the line full so that the paragraph runs over several lines of the column. }
+% クリップした曲線。パスはクリップの矩形の左の外から始まり、右は引数の位置で終わる。制御点はクリップの矩形の高さの中に置く。
+\newcommand{\clippedcurve}[1]{%
+\begin{tikzpicture}
+\clip (0,0) rectangle (0.9\columnwidth,2.5cm);
+\draw[thick] (-9,1) .. controls (-3,2.4) and (3,0.2) .. (#1,2);
+\end{tikzpicture}}
+% 段の幅より 1 em 広い楕円。Rule にならないよう、直線を使わない。
+\newcommand{\wideellipse}{%
+\begin{tikzpicture}
+\draw (0.5\columnwidth+0.5em,1) ellipse ({0.5\columnwidth+0.5em} and 1cm);
+\end{tikzpicture}}
+% 浮動させずに、ソースの位置の段に置く図。段のどこに図を置くかを決めるため。
+\newcommand{\inlinefigure}[2]{%
+\par\medskip\noindent\begin{minipage}{\columnwidth}#1\captionof{figure}{#2}\end{minipage}\par\medskip}
+\begin{document}
+\title{Reading Two Columns Beside Figures That Spill Over}
+\author{Alice Example}
+\affiliation{\institution{Example University}\country{Nowhere}}
+\author{Bob Example}
+\affiliation{\institution{Sample Lab}\country{Elsewhere}}
+\begin{abstract}
+This fixture checks that a two column journal page is read one column after the other even when the drawings in a figure spill into the gap or the other column. \filler
+\end{abstract}
+\keywords{reading order, columns, figures}
+\maketitle
+\section{Introduction}
+Paragraph 1 begins here and opens the body of the fixture. \begin{tikzpicture}[remember picture,overlay]\node[font=\fontsize{12}{14}\selectfont\bfseries] at ([xshift=-0.35in,yshift=-5pt]current page.east) {42};\end{tikzpicture}\filler\filler
+
+\inlinefigure{\clippedcurve{0.9\columnwidth+9cm}}{A clipped curve whose path runs far into both columns.}
+
+Paragraph 2 begins here and continues the introduction. \filler\filler\filler
+
+Paragraph 3 begins here and leads to the figures. \filler\filler\filler
+
+Paragraph 4 begins here and ends the introduction. \filler\filler\filler
+
+\section{Clipped Drawings}
+Paragraph 5 begins here and describes the first drawing. \filler\filler\filler
+
+\begin{figure*}[t]
+\begin{tikzpicture}
+\draw (0.5\textwidth,1) ellipse ({0.45\textwidth} and 0.8cm);
+\end{tikzpicture}
+\caption{A wide drawing that spans both columns of the page.}
+\end{figure*}
+
+Paragraph 6 begins here and keeps the column busy. \filler\filler\filler
+
+\subsection{Spilling Frames}
+Paragraph 7 begins here and introduces a wide frame. \filler\filler
+
+Paragraph 8 begins here and comes before the frame. \filler\filler\filler
+
+Paragraph 9 begins here and fills more of the page. \filler
+
+\inlinefigure{\wideellipse}{An ellipse that is one em wider than the column.}
+
+Paragraph 10 begins here and follows the frame. \filler\filler\filler
+
+\subsection{More Text}
+Paragraph 11 begins here and adds text before the pair. \filler\filler\filler
+
+Paragraph 12 begins here and pushes the pair down. \filler\filler\filler
+
+Paragraph 13 begins here and pushes the pair further. \filler\filler\filler
+
+Paragraph 14 begins here and keeps the right column busy. \filler\filler\filler
+
+Paragraph 15 begins here and ends the second section. \filler\filler
+
+% \newpage は 2 段組みでは段を終える。左右の段の上に図を 1 つずつ並べるため、図の前で段を終える。
+\newpage
+\section{Side by Side}
+Paragraph 16 begins here and introduces the pair. \filler
+
+\inlinefigure{\clippedcurve{0.9\columnwidth+2cm}}{The left drawing of a pair beside each other.}
+
+Paragraph 17 begins here and talks about the pair. \filler\filler\filler
+
+Paragraph 18 begins here and ends the left column early. \filler\filler
+
+\newpage
+\inlinefigure{\centering\begin{tikzpicture}\draw (0,0) circle (1cm);\draw (2.5,0) circle (0.8cm);\end{tikzpicture}\par}{The right drawing of a pair beside each other.}
+
+Paragraph 19 begins here and follows the pair. \filler\filler\filler
+
+Paragraph 20 begins here and adds one more block. \filler\filler\filler
+
+\section{Conclusion}
+Paragraph 21 begins here and closes the fixture. \filler\filler\filler
+
+Paragraph 22 begins here and goes on. \filler\filler\filler
+
+Paragraph 23 begins here and goes on again. \filler\filler\filler
+
+Paragraph 24 begins here and fills the fourth page. \filler\filler\filler\filler
+
+Paragraph 25 begins here and keeps filling the page. \filler\filler\filler\filler
+
+Paragraph 26 begins here and adds still more text. \filler\filler\filler\filler
+
+Paragraph 27 begins here and goes on to the next page. \filler\filler\filler\filler
+
+Paragraph 28 begins here and nears the end. \filler\filler\filler\filler
+
+Paragraph 29 begins here and comes just before the end. \filler\filler\filler\filler
+
+Paragraph 30 begins here and keeps the fourth page full. \filler\filler\filler\filler
+
+Paragraph 31 begins here and runs over the column. \filler\filler\filler\filler
+
+Paragraph 32 begins here and adds a few more lines. \filler\filler\filler\filler
+
+Paragraph 33 begins here and moves to the last page. \filler\filler\filler\filler
+
+Paragraph 34 begins here and is nearly the end. \filler\filler\filler\filler
+
+Paragraph 35 begins here and is the last one. \filler\filler
+\end{document}

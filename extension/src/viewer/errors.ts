@@ -11,6 +11,7 @@ export type ViewerError =
   | { kind: 'downgrade' }
   | { kind: 'http'; status: number }
   | { kind: 'file-access' }
+  | { kind: 'file-permission' }
   | { kind: 'too-large' }
   | { kind: 'limit'; item: string; limit: number }
   | { kind: 'password' }
@@ -34,6 +35,8 @@ export function errorMessage(e: ViewerError): string {
       return `PDF を取得できませんでした（HTTP ${String(e.status)}）。元の PDF が開けるかを確かめてください。`;
     case 'file-access':
       return 'PC に保存した PDF を読むには、拡張の詳細で『ファイルの URL へのアクセスを許可』をオンにしてください。';
+    case 'file-permission':
+      return 'PC に保存した PDF を読むには、ローカルのファイルの読み込みを許可してください。';
     case 'too-large':
       return `PDF が大きすぎて変換できません（上限は ${String(MAX_PDF_BYTES / 1024 / 1024)} MB）。`;
     case 'limit': {

@@ -87,8 +87,14 @@ function resolvedImageSize(objs: ObjectsLike, objId: string): readonly [number, 
   return typeof w === 'number' && typeof h === 'number' ? [w, h] : null;
 }
 
-/** 文書の全ページから受け渡しの型を作る。上限を超えたら LimitError を投げる。 */
-export async function extractDocument(doc: DocumentLike): Promise<Extracted> {
+/**
+ * 文書の全ページから受け渡しの型を作る。上限を超えたら LimitError を投げる。
+ * @param onPage 1 ページを処理し終えるたびに、処理し終えたページの数と文書のページの数で呼ぶ（viewer の進み具合の表示）。
+ */
+export async function extractDocument(
+  doc: DocumentLike,
+  onPage?: (done: number, total: number) => void,
+): Promise<Extracted> {
   if (doc.numPages > MAX_PAGES) throw new LimitError('pages', MAX_PAGES);
   const builder = new ExtractBuilder();
   // pdf.js の内部のフォント名（loadedName）から、フォントの情報へ。フォントは文書で共有される（commonObjs）。
@@ -147,6 +153,7 @@ export async function extractDocument(doc: DocumentLike): Promise<Extracted> {
       // 復号した画像などのページの資源を Worker に残さない（設計書 5 章「ページの後始末」）。途中で上限を超えたときも解放する。
       page.cleanup();
     }
+    onPage?.(p, doc.numPages);
   }
   return builder.build();
 }

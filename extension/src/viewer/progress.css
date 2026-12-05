@@ -1,0 +1,61 @@
+/* 変換中の進捗バーと状態の文言（設計書 9 章「変換中の状態」、docs/dev/ui.md）。色と間隔は tokens.css の名前だけを使う。
+ * 進捗バーの長さは main.ts が transform: scaleX() で入れ、百分率が分からないあいだは .is-indeterminate で短い区間を往復させる。
+ */
+
+.progress-area {
+  max-width: var(--column-max);
+  margin: var(--space-6) auto 0;
+  padding: 0 var(--space-4);
+}
+
+.progress {
+  height: 4px;
+  border-radius: 999px;
+  background: var(--color-surface-sunken);
+  overflow: hidden;
+}
+
+.progress-bar {
+  width: 100%;
+  height: 100%;
+  background: var(--color-accent);
+  /* main.ts が値を入れる前は空の進捗バーにする。 */
+  transform: scaleX(0);
+  transform-origin: left;
+  transition: transform var(--duration) var(--ease-out);
+}
+
+.progress.is-indeterminate .progress-bar {
+  width: 30%;
+  transition: none;
+  animation: progress-slide var(--loading-duration) var(--ease-out) infinite;
+}
+
+@keyframes progress-slide {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    /* 動く帯は 30% の幅なので、track の右端の外まで動かすには自分の幅の 100 / 30 倍を動かす。 */
+    transform: translateX(calc(100% * 100 / 30));
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .progress-bar {
+    transition: none;
+  }
+
+  /* 動かさず、30% の区間を止めて出す。 */
+  .progress.is-indeterminate .progress-bar {
+    animation: none;
+    transform: none;
+  }
+}
+
+/* viewer.css の .status は単独で置いたときの余白を持つので、進捗バーの下に置くときは打ち消す。 */
+.progress-area .status {
+  margin: var(--space-2) 0 0;
+  padding: 0;
+  max-width: none;
+}

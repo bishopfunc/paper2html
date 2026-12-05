@@ -1,0 +1,103 @@
+% Eurographics の Computer Graphics Forum に似た組み方の 2 段組みで、ページの下端の著作権の行と、1 ページ目のランニングヘッダーと、
+% CCS Concepts の札を確かめる（設計書 7 章「段組みと読み順の復元」の 6、「目次と見出し」）。
+% どのページの下端にも、丸で囲んだ c の著作権の行を 2 行（1 ページ目は 3 行）重ねて刷る。
+% 1 行目は全ページで同じ文字列で、中心が下端から 12% より内側にあり、ページの最も下の行でもない。
+% 1 ページ目の 2 行目と 3 行目は、ほかのページと折り返しが違い、1 ページ目にしか現れない。
+% 1 ページ目だけ、上端に学会の名前と巻と号のランニングヘッダーを、本文より小さいフォントで 2 行刷る。2 ページ目からは別のヘッダーにする。
+% 概要は太字の Abstract の見出しの後ろに置き、その後ろに太字の CCS Concepts の札の行を置く。
+% 段落は「Paragraph 番号」で始め、テストは段落の最初の 5 語の順を確かめる。文章はすべて fixture のために書き、実在の論文の文言を写さない。
+% コアの単体テスト（crates/pdf2html-core/tests/fixtures.rs）が、抽出した fixtures/extracted/cgf-footer.json を使う。
+% ページを小さくするのは、抽出した JSON を小さく保つため。
+\pdftrailerid{pdf2html-cgf-footer}
+\documentclass[9pt,twocolumn,twoside]{extarticle}
+\usepackage{times}
+\usepackage[paperwidth=420pt,paperheight=560pt,top=62pt,bottom=96pt,inner=30pt,outer=30pt,
+  headheight=20pt,headsep=14pt,footskip=34pt,columnsep=16pt]{geometry}
+\usepackage{fancyhdr}
+\newcommand{\cc}{\textcircled{c}}
+\newcommand{\footfont}{\fontsize{6}{7.5}\selectfont}
+\newcommand{\pagefoot}{\parbox[b]{220pt}{\footfont
+  \cc{} 2026 The Author(s)\\
+  Example Graphics Journal \cc{} 2026 The Example Association and Example Press Ltd.}}
+\newcommand{\firstfoot}{\parbox[b]{170pt}{\footfont
+  \cc{} 2026 The Author(s)\\
+  Example Graphics Journal \cc{} 2026 The Example Association and\\
+  Example Press Ltd. Published by Example Press Ltd.}}
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[C]{\footnotesize A. Example \& B. Example / Furniture in Two Columns}
+\fancyfoot[LO]{\pagefoot}
+\fancyfoot[RE]{\raggedleft\pagefoot}
+\renewcommand{\headrulewidth}{0pt}
+\fancypagestyle{first}{%
+  \fancyhf{}%
+  \fancyhead[L]{\parbox[t]{200pt}{\footnotesize EXAMPLECONF 2026 / C. Editor and D. Editor\\(Guest Editors)}}%
+  \fancyhead[R]{\footnotesize Volume 1 (2026), Number 1}%
+  \fancyfoot[L]{\firstfoot}%
+  \renewcommand{\headrulewidth}{0pt}}
+\newcounter{para}
+\newcommand{\para}{\stepcounter{para}Paragraph \arabic{para} begins here}
+\newcommand{\filler}{and continues in the same column for a while.
+The sentences after the opening were written for this fixture only, and they keep the column full
+so that the paragraph runs over many lines and sometimes over the foot of the page.
+A converter must keep the notice at the foot of each page out of the sentences that run past it.}
+\begin{document}
+\twocolumn[
+  \begin{center}
+    {\LARGE Furniture at the Foot of Each Page\par}
+    \vspace{10pt}
+    {\normalsize Alice Example and Bob Example\par}
+    \vspace{10pt}
+  \end{center}
+  {\noindent\bfseries Abstract\par}
+  \vspace{2pt}
+  {\noindent\itshape This abstract was written for the fixture. The pages carry a copyright notice at the foot
+  and a running head at the top, and the first page also names the conference and the volume above the title.
+  None of them belongs to the body text.\par}
+  \vspace{6pt}
+  {\leftskip=20pt\noindent\bfseries CCS Concepts\par}
+  {\leftskip=20pt\noindent\bfseries\itshape $\bullet$Computing methodologies $\rightarrow$ Page layout; Text processing;\par}
+  \vspace{10pt}
+]
+\thispagestyle{first}
+
+\section{Introduction}
+\para{} \filler
+
+\para{} \filler
+
+\para{} \filler
+
+\para{} \filler
+
+\section{Method}
+\para{} \filler
+
+\para{} \filler
+
+\para{} \filler
+
+\para{} \filler
+
+\section{Results}
+\para{} \filler
+
+\para{} \filler
+
+\para{} \filler
+
+\para{} \filler
+
+\section{Conclusion}
+\para{} \filler
+
+\para{} \filler
+
+\para{} \filler
+
+\para{} \filler
+
+\para{} \filler
+
+\para{} \filler
+\end{document}

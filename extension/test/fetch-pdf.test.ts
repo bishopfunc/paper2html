@@ -215,3 +215,85 @@ describe('fetchPdf（制限時間）', () => {
     await expect(promise).rejects.toMatchObject({ kind: 'network' });
   });
 });
+
+describe('fetchPdf（進み具合）', () => {
+  it('チャンクを受け取るたびに、受け取ったバイト数と Content-Length の全体のバイト数で onProgress を呼ぶ', async () => {
+    const { body } = streamOf([enc.encode('%PDF-1.7\n'), enc.encode('rest')]);
+    const r = response(body, { headers: { 'Content-Length': '13' } });
+    const calls: [number, number | null][] = [];
+    await fetchPdf(SRC, {
+      fetch: queuedFetch([r]),
+      onProgress: (received, total) => {
+        calls.push([received, total]);
+      },
+    });
+    expect(calls).toEqual([
+      [9, 13],
+      [13, 13],
+    ]);
+  });
+
+  it('Content-Length がないか、整数でないか、0 のときは、全体のバイト数を null にする', async () => {
+    // 上限を超える Content-Length は、本体を読む前に too-large になる（上の「セキュリティ」のテスト）。
+    for (const length of [null, 'abc', '1.5', '0']) {
+      const { body } = streamOf([enc.encode('%PDF-1.7\n')]);
+      const headers: Record<string, string> = length === null ? {} : { 'Content-Length': length };
+      const calls: [number, number | null][] = [];
+      await fetchPdf(SRC, {
+        fetch: queuedFetch([response(body, { headers })]),
+        onProgress: (received, total) => {
+          calls.push([received, total]);
+        },
+      });
+      expect(calls).toEqual([[9, null]]);
+    }
+  });
+
+  it('Content-Encoding のある応答では、Content-Length を全体のバイト数にせず null にする', async () => {
+    // gzip の応答の Content-Length は圧縮した大きさで、受け取る本体（展開したあと）より小さい。
+    const { body } = streamOf([enc.encode('%PDF-1.7\n'), enc.encode('rest')]);
+    const r = response(body, { headers: { 'Content-Length': '5', 'Content-Encoding': 'gzip' } });
+    const calls: [number, number | null][] = [];
+    await fetchPdf(SRC, {
+      fetch: queuedFetch([r]),
+      onProgress: (received, total) => {
+        calls.push([received, total]);
+      },
+    });
+    expect(calls).toEqual([
+      [9, null],
+      [13, null],
+    ]);
+  });
+
+  it('受け取ったバイト数が Content-Length を超えたら、全体のバイト数を null にする', async () => {
+    const { body } = streamOf([enc.encode('%PDF-1.7\n'), enc.encode('rest')]);
+    const r = response(body, { headers: { 'Content-Length': '10' } });
+    const calls: [number, number | null][] = [];
+    await fetchPdf(SRC, {
+      fetch: queuedFetch([r]),
+      onProgress: (received, total) => {
+        calls.push([received, total]);
+      },
+    });
+    expect(calls).toEqual([
+      [9, 10],
+      [13, null],
+    ]);
+  });
+
+  it('受け取ったバイト数が上限を超えたチャンクでは onProgress を呼ばない', async () => {
+    const { body } = streamOf([enc.encode('%PDF-1.7\n'), new Uint8Array(1500)]);
+    const calls: number[] = [];
+    await expect(
+      fetchPdf(SRC, {
+        fetch: queuedFetch([response(body)]),
+        maxBytes: 1000,
+        onProgress: (received) => {
+          calls.push(received);
+        },
+      }),
+    ).rejects.toMatchObject({ kind: 'too-large' });
+    expect(calls).toEqual([9]);
+  });
+});

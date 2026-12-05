@@ -31,7 +31,7 @@
         目次
       </button>
       <div class="topbar-text">
-        <h1 id="reader-title" class="topbar-title" data-testid="reader-title"></h1>
+        <p id="reader-title" class="topbar-title" data-testid="reader-title"></p>
         <p id="reader-authors" class="topbar-authors" data-testid="reader-authors"></p>
       </div>
     </header>
@@ -41,7 +41,13 @@
     </section>
     <div id="reader-layout" class="layout">
       <nav id="reader-toc" class="toc" aria-label="目次" data-testid="reader-toc" hidden></nav>
-      <main id="reader-article" class="article" data-testid="reader-article"></main>
+      <main id="reader-article-column" class="article-column">
+        <header id="reader-doc-header" class="doc-header" data-testid="reader-doc-header" hidden>
+          <h1 id="reader-doc-title" class="doc-title" data-testid="reader-doc-title"></h1>
+          <p id="reader-doc-authors" class="doc-authors" data-testid="reader-doc-authors"></p>
+        </header>
+        <article id="reader-article" class="article" data-testid="reader-article"></article>
+      </main>
     </div>
   </body>
 </html>

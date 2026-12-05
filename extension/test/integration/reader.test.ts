@@ -1,15 +1,14 @@
 // @vitest-environment jsdom
 // fixtures の PDF を WASM のコアで変換した結果から viewer が組み立てる reader の中身が、reader の応答の検査と
 // 本文の組み立てを通ることを確かめる（ADR-0008、設計書 14 章「reader」、docs/dev/testing.md「テストの層」）。
-// 入力は fixtures/pdf/ の PDF を、抽出 Worker と同じ関数（extractDocument）で受け渡しの型にしたもの。
+// 入力は fixtures/extracted/ の受け渡しの型（scripts/extract-fixtures.ts が抽出 Worker と同じ処理で作ったもの）。
 
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import * as pdfjs from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { convert } from '../../pkg/pdf2html_wasm.js';
 import type { ConvertOutput } from '../../src/shared/convert.ts';
-import { extractDocument } from '../../src/extract/extract.ts';
+import type { Extracted } from '../../src/shared/layout.ts';
 import { parseReaderDocumentResponse } from '../../src/shared/reader-messages.ts';
 import { buildReaderDocument } from '../../src/viewer/export-reader.ts';
 import type { RenderedRegion } from '../../src/viewer/regions.ts';
@@ -20,20 +19,24 @@ beforeAll(() => {
   loadWasm();
 });
 
-const root = join(import.meta.dirname, '..', '..', '..');
-const dist = join(root, 'node_modules', 'pdfjs-dist');
+const extractedDir = join(import.meta.dirname, '..', '..', '..', 'fixtures', 'extracted');
 
-/** fixtures/pdf/ の PDF を、抽出 Worker と同じ関数で受け渡しの型にし、コアで変換する。 */
-async function convertFixture(name: string): Promise<ConvertOutput> {
-  const doc = await pdfjs.getDocument({
-    data: new Uint8Array(readFileSync(join(root, 'fixtures', 'pdf', name))),
-    fontExtraProperties: true,
-    standardFontDataUrl: `${dist}/standard_fonts/`,
-    cMapUrl: `${dist}/cmaps/`,
-    cMapPacked: true,
-    verbosity: 0,
-  }).promise;
-  const e = await extractDocument(doc);
+function loadExtracted(name: string): Extracted {
+  const raw = JSON.parse(readFileSync(join(extractedDir, `${name}.json`), 'utf8')) as Record<string, number[]>;
+  const ints = (key: string): Int32Array => Int32Array.from(raw[key] ?? []);
+  return {
+    pages: ints('pages'),
+    glyphs: ints('glyphs'),
+    rules: ints('rules'),
+    paths: ints('paths'),
+    images: ints('images'),
+    fonts: ints('fonts'),
+    strings: Uint8Array.from(raw['strings'] ?? []),
+    offsets: ints('offsets'),
+  };
+}
+
+function run(e: Extracted): ConvertOutput {
   return convert(e.pages, e.glyphs, e.rules, e.paths, e.images, e.fonts, e.strings, e.offsets) as ConvertOutput;
 }
 
@@ -45,13 +48,13 @@ function png(): Blob {
 }
 
 describe('変換の結果 → buildReaderDocument → reader の検査', () => {
-  // math-cm.pdf は TeX にする数式を、figures.pdf は図を確かめる。
+  // math-cm は TeX にする数式を、acm-figures は図を確かめる。
   for (const [name, has] of [
-    ['math-cm.pdf', 'tex'],
-    ['figures.pdf', 'figure'],
+    ['math-cm', 'tex'],
+    ['acm-figures', 'figure'],
   ] as const) {
     it(`${name} の変換の結果から組み立てた中身が、parseReaderDocumentResponse と buildReaderView を通る`, async () => {
-      const output = await convertFixture(name);
+      const output = run(loadExtracted(name));
       const regions: RenderedRegion[] = [
         ...output.figures.map((f) => ({ kind: 'figure' as const, index: f.index, blob: png(), displayWidth: 300 })),
         ...output.math.filter((m) => m.tex === null).map((m) => ({ kind: 'math' as const, index: m.index, blob: png(), displayWidth: 40 })),
@@ -71,7 +74,7 @@ describe('変換の結果 → buildReaderDocument → reader の検査', () => {
       expect(response.doc.images.length).toBe(regions.length);
       const texCount = output.math.filter((m) => m.tex !== null).length;
       expect(box.querySelectorAll('[data-tex]').length).toBe(texCount);
-      // TeX のある数式は reader が KaTeX で描く。
+      // TeX のある数式は reader が KaTeX で描く（math-cm には数式があり、acm-figures にはない）。
       expect(box.querySelectorAll('.katex').length > 0).toBe(texCount > 0);
       expect(box.querySelectorAll('.katex-error').length).toBe(0);
     });

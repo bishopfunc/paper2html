@@ -23,6 +23,7 @@
     "type": "module"
   },
   "permissions": ["activeTab"],
+  "optional_host_permissions": ["file:///*"],
   "externally_connectable": {
     "matches": ["https://bishopfunc.github.io/pdf2html_chrome_extension/reader/*"]
   },

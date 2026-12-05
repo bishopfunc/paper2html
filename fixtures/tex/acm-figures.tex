@@ -1,0 +1,131 @@
+% acmart の journal 形式（acmtog）の 2 段組みで、クリップで切っていない図の外接矩形が図の外の文字まで広がる形を確かめる（設計書 7 章「図の範囲」）。
+% 図はどれも tikz の曲線をクリップして描き、曲線の制御点をクリップの矩形の上下の遠くに置く。
+% 抽出 Worker は PathBox をクリップで切らないので、外接矩形は制御点まで広がる。
+% - 2 段にわたる図（ページの上）。外接矩形は、上はランニングヘッダーの上まで、下はキャプションとその下の左右の段の本文まで広がる。
+% - 段の中の図。外接矩形は、上は前の段落の本文まで、下はキャプションとその下の段落まで広がる。
+% - 小節の見出しのすぐ下に置いた段の中の図。外接矩形は、上は見出しの上まで広がる。
+% 図に文字はないので、図の範囲に字形が入れば、それは図の外の文字である。
+% ランニングヘッダーを偶数と奇数のページでそれぞれ 2 ページ以上に刷るため、5 ページにする。文章はすべて fixture のために書いた。
+% コアの単体テスト（crates/pdf2html-core/tests/fixtures.rs）が、抽出した fixtures/extracted/acm-figures.json を使う。
+\pdftrailerid{pdf2html-acm-figures}
+\documentclass[acmtog]{acmart}
+\usepackage{tikz}
+\setcopyright{none}
+\acmJournal{TOG}
+\acmVolume{9}\acmNumber{1}\acmArticle{43}\acmYear{2026}\acmMonth{1}
+\acmDOI{10.0000/0000043}
+\newcommand{\filler}{The words after the opening of this paragraph were written for the fixture only, and they keep the line full so that the paragraph runs over several lines of the column. }
+% クリップした曲線。制御点はクリップの矩形の上下に、引数の長さだけ離して置く。
+% 上下の離れ方を同じにして、外接矩形の縦の中心がクリップの矩形の中に来るようにする。
+\newcommand{\reachingcurve}[2]{%
+\begin{tikzpicture}
+\clip (0,0) rectangle (#1,2cm);
+\draw[thick] (0.1,1) .. controls (0.3*#1,1cm+#2) and (0.7*#1,1cm-#2) .. (#1-0.1cm,1);
+\end{tikzpicture}}
+% 浮動させずに、ソースの位置の段に置く図。
+\newcommand{\inlinefigure}[2]{%
+\par\medskip\noindent\begin{minipage}{\columnwidth}#1\captionof{figure}{#2}\end{minipage}\par\medskip}
+\begin{document}
+\title{Figures Whose Curves Reach Beyond Their Clip}
+\author{Alice Example}
+\affiliation{\institution{Example University}\country{Nowhere}}
+\begin{abstract}
+This fixture checks that the region of a figure stops at the text around it even when the curves of the drawing reach far beyond the clip. \filler
+\end{abstract}
+\keywords{figures, clipping, regions}
+\maketitle
+\section{Introduction}
+Paragraph 1 begins here and opens the body of the fixture. \filler\filler\filler
+
+Paragraph 2 begins here and leads to the first figure. \filler\filler
+
+\inlinefigure{\reachingcurve{0.9\columnwidth}{5cm}}{A curve whose control points reach the text above and below.}
+
+Paragraph 3 begins here and follows the first figure. \filler\filler\filler
+
+Paragraph 4 begins here and keeps the column busy. \filler\filler\filler
+
+\begin{figure*}[t]
+\reachingcurve{\textwidth}{4cm}
+\caption{A wide curve whose control points reach the header and both columns.}
+\end{figure*}
+
+Paragraph 5 begins here and fills the first page. \filler\filler\filler
+
+Paragraph 6 begins here and goes on to the next page. \filler\filler\filler
+
+Paragraph 7 begins here and sits under the wide figure. \filler\filler\filler
+
+Paragraph 8 begins here and ends the introduction. \filler\filler\filler
+
+\section{Curves Under Headings}
+Paragraph 9 begins here and comes before the subsection. \filler\filler\filler
+
+Paragraph 10 begins here and adds text to the section. \filler\filler\filler
+
+Paragraph 11 begins here and moves the subsection down. \filler\filler\filler
+
+\subsection{A Figure Right Below}
+\inlinefigure{\reachingcurve{0.9\columnwidth}{3cm}}{A curve whose control points reach above the heading.}
+
+Paragraph 12 begins here and follows the figure under the heading. \filler\filler\filler
+
+\section{Conclusion}
+Paragraph 13 begins here and closes the fixture. \filler\filler\filler\filler
+
+Paragraph 14 begins here and goes on. \filler\filler\filler\filler
+
+Paragraph 15 begins here and goes on again. \filler\filler\filler\filler
+
+Paragraph 16 begins here and fills the third page. \filler\filler\filler\filler
+
+Paragraph 17 begins here and keeps filling the page. \filler\filler\filler\filler
+
+Paragraph 18 begins here and adds still more lines. \filler\filler\filler\filler
+
+Paragraph 19 begins here and moves to the next page. \filler\filler\filler\filler
+
+Paragraph 20 begins here and nears the end. \filler\filler\filler\filler
+
+Paragraph 21 begins here and comes just before the end. \filler\filler\filler\filler
+
+Paragraph 22 begins here and keeps the fourth page full. \filler\filler\filler\filler
+
+Paragraph 23 begins here and runs over the column. \filler\filler\filler\filler
+
+Paragraph 24 begins here and adds a few more lines. \filler\filler\filler\filler
+
+Paragraph 25 begins here and moves to the last page. \filler\filler\filler\filler
+
+Paragraph 26 begins here and is nearly the end. \filler\filler\filler\filler
+
+Paragraph 27 begins here and adds another block. \filler\filler\filler\filler
+
+Paragraph 28 begins here and keeps the fifth page going. \filler\filler\filler\filler
+
+Paragraph 29 begins here and goes on once more. \filler\filler\filler\filler
+
+Paragraph 30 begins here and adds yet more lines. \filler\filler\filler\filler
+
+Paragraph 31 begins here and keeps the column full. \filler\filler\filler\filler
+
+Paragraph 32 begins here and runs on a little longer. \filler\filler\filler\filler
+
+Paragraph 33 begins here and adds a block of words. \filler\filler\filler\filler
+
+Paragraph 34 begins here and keeps the page busy. \filler\filler\filler\filler
+
+Paragraph 35 begins here and goes on to fill space. \filler\filler\filler\filler
+
+Paragraph 36 begins here and adds lines near the end. \filler\filler\filler\filler
+
+Paragraph 37 begins here and is close to the end. \filler\filler\filler\filler
+
+Paragraph 38 begins here and is very close to the end. \filler\filler\filler\filler
+
+Paragraph 39 begins here and is almost the last. \filler\filler\filler\filler
+
+Paragraph 40 begins here and comes right before the last. \filler\filler\filler\filler
+
+Paragraph 41 begins here and is the last one. \filler\filler
+\end{document}

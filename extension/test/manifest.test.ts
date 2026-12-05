@@ -1,4 +1,4 @@
-// manifest の権限が ADR-0003、ADR-0008 で決めたものから広がっていないこと（設計書 12 章「manifest の権限」）。
+// manifest の権限が ADR-0003、ADR-0007、ADR-0008 で決めたものから広がっていないこと（設計書 12 章「manifest の権限」）。
 // 権限を広げる変更は ADR を書いてから行うので、ここの期待値も ADR と一緒に直す。
 
 import { readFileSync } from 'node:fs';
@@ -21,8 +21,8 @@ describe('manifest の権限', () => {
     expect(manifest['host_permissions']).toBeUndefined();
   });
 
-  it('optional_host_permissions を書かない', () => {
-    expect(readManifest()['optional_host_permissions']).toBeUndefined();
+  it('optional_host_permissions は、file:// の PDF を読むための file:///* だけ（ADR-0007）', () => {
+    expect(readManifest()['optional_host_permissions']).toEqual(['file:///*']);
   });
 
   it('web_accessible_resources を書かない（Web のページから viewer を開けないようにする）', () => {

@@ -4,6 +4,7 @@
 // - ローカルの HTTP サーバーと拡張のほかへの要求は遮断して記録し、あればテストを失敗させる。
 //   GitHub Pages の reader の URL（READER_URL の下）だけは、npm run build:site で作った dist-site/reader/ のファイルで
 //   その場で応答し、外には出さない（ADR-0008、docs/dev/e2e.md「reader」）。
+//   file:// は、配る PDF と同じファイル（fixtures/pdf/ の PDF と、引数で渡した手元の PDF）の URL だけを通す（ADR-0007）。
 // - ページ、抽出 Worker、service worker のエラーとコンソールのエラーを集め、テストのあとで空であることを確かめる。
 
 import { test as base, chromium, expect, type BrowserContext, type Page, type Worker } from '@playwright/test';
@@ -12,6 +13,7 @@ import { readFile } from 'node:fs/promises';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { extname, join, resolve, sep } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { READER_URL } from '../extension/src/shared/reader-messages.ts';
 
 const repoRoot = join(import.meta.dirname, '..');
@@ -149,7 +151,7 @@ export const test = base.extend<Fixtures, WorkerFixtures>({
   // playwright.config.ts の use（ロケール、タイムゾーン、配色、動きを減らす設定、画面の大きさ）を、
   // 持続的なコンテキストにも渡す（docs/dev/e2e.md「環境をそろえる」）。
   context: async (
-    { pdfOrigin, externalRequests, pageErrors, locale, timezoneId, colorScheme, reducedMotion, viewport },
+    { pdfOrigin, extraPdfs, externalRequests, pageErrors, locale, timezoneId, colorScheme, reducedMotion, viewport },
     use,
   ) => {
     if (!existsSync(join(distDir, 'manifest.json'))) {
@@ -170,10 +172,18 @@ export const test = base.extend<Fixtures, WorkerFixtures>({
       reducedMotion,
       viewport,
     });
+    // Playwright の route は、拡張のページからの file:// の取得も捕まえる（Playwright 1.65.2、2026-12-04 の実測）。
+    // file:// の PDF を読む流れ（ADR-0007）を確かめるため、配る PDF と同じファイルの URL だけを完全に一致するときに通す。
+    // ディレクトリの接頭辞で通さないので、ほかのローカルのファイルを読む要求は外への要求として遮断して記録する。
+    const localPdfUrls = new Set(
+      [...fixturePdfNames().map((name) => join(fixturePdfDir, name)), ...Object.values(extraPdfs)].map(
+        (path) => pathToFileURL(path).href,
+      ),
+    );
     try {
       await context.route('**/*', async (route) => {
         const url = route.request().url();
-        if (url.startsWith(`${pdfOrigin}/`) || url.startsWith('chrome-extension://')) {
+        if (url.startsWith(`${pdfOrigin}/`) || url.startsWith('chrome-extension://') || localPdfUrls.has(url)) {
           await route.continue();
         } else if (url.startsWith(READER_URL) && readerFilePath(url) !== null) {
           // reader は GitHub Pages の代わりに dist-site/reader/ から応答する。外の名前の解決はしない。

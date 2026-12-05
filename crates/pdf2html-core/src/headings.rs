@@ -176,6 +176,11 @@ fn candidate(
     if group.lines.is_empty() || group.lines.len() > 2 {
         return None;
     }
+    // 行頭がメタ情報の札（CCS Concepts など）のブロックは、太字でも見出しにせず段落に残す。
+    // Kim18a では、Abstract の見出しの後ろの太字の CCS Concepts が見出しになり、目次の最初の項目になっていたため。
+    if starts_with_front_label(input, group) {
+        return None;
+    }
     let raw = paragraph::group_text(input, group);
     let text = core::str::from_utf8(&raw).ok()?.trim();
     if text.is_empty() || text.ends_with(['.', '?', '!', ':']) {
@@ -493,6 +498,19 @@ pub fn front_matter(
     // 概要。
     let abstract_heading =
         (after_title..blocks.len()).find(|&i| heading_name(i) == Some(b"abstract"));
+    // 著者を止める段落らしいブロック。題名から最初の見出しまでの間の、1 ページ目にあるもの。
+    // 番号も名前もない見出しの後ろまで探すと、`Introduction` のような見出しの後ろの本文の段落を概要にしてしまうため、
+    // どの見出しでも探すのをやめる。
+    let first_heading = (after_title..blocks.len()).find(|&i| is_heading(i));
+    let paragraph_stop = if fm.title.is_empty() {
+        None
+    } else {
+        let limit = first_heading.unwrap_or(blocks.len());
+        (after_title..limit).find(|&i| on_first_page(i) && body_like(input, blocks, i, body_size))
+    };
+    // 段落らしいブロックから概要を始めるのは、後ろに見出しがあるときだけにする。
+    // 見出しの見つからない文書（メモなど）では、本文の段落が同じフォントサイズで続き、本文が丸ごと概要に入るため。
+    let abstract_start = paragraph_stop.filter(|_| first_heading.is_some());
     if let Some(h) = abstract_heading {
         fm.abstract_heading = Some(h);
         let first_size = block_size(input, blocks, h + 1);
@@ -501,6 +519,23 @@ pub fn front_matter(
             && !is_heading(i)
             && block_size(input, blocks, i) == first_size
         {
+            fm.abstract_blocks.push(i);
+            i += 1;
+        }
+    } else if let Some(p) = abstract_start {
+        // 見出しのない概要は、段落らしいブロックから、同じフォントサイズで続く 1 ページ目のブロックを、
+        // 行頭がメタ情報の札に当たる手前までにする（acmart の CCS Concepts とキーワード、IEEE の Index Terms）。
+        let first_size = block_size(input, blocks, p);
+        fm.abstract_blocks.push(p);
+        let mut i = p + 1;
+        while let Some(DraftBlock::Lines(g)) = blocks.get(i) {
+            if is_heading(i)
+                || !on_first_page(i)
+                || block_size(input, blocks, i) != first_size
+                || starts_with_front_label(input, g)
+            {
+                break;
+            }
             fm.abstract_blocks.push(i);
             i += 1;
         }
@@ -518,11 +553,22 @@ pub fn front_matter(
             && !is_heading(p)
             && on_first_page(p)
             && matches!(blocks.get(p), Some(DraftBlock::Lines(_)))
+            // 見出しの後ろの最初の段落より大きいフォントサイズのブロックは、題名の直後の著者なので概要にしない。
+            // 概要のない 1 段組みの論文（標準の `article`）では、12 pt の著者が最初の見出しの直前に来るため。
+            // 文書全体の本文のフォントサイズと比べないのは、参考文献の項目の多い文書では、本文のフォントサイズが
+            // 参考文献の小さいフォントサイズになり、概要まで大きいとみなされるため（`acm-float-refs.tex`）。
+            && block_size(input, blocks, p).is_some_and(|s| {
+                let after = (f + 1..blocks.len())
+                    .find(|&i| !is_heading(i) && matches!(blocks.get(i), Some(DraftBlock::Lines(_))))
+                    .and_then(|i| block_size(input, blocks, i))
+                    .unwrap_or(body_size);
+                s <= after
+            })
         {
             fm.abstract_blocks.push(p);
         }
     }
-    // 著者：題名と、概要か最初の見出しとの間にあるブロック。
+    // 著者：題名と、概要か最初の見出しとの間にあるブロック。その手前でも、段落らしいブロックで止める。
     if !fm.title.is_empty() {
         let numbered_or_named = |i: usize| {
             headings
@@ -538,6 +584,7 @@ pub fn front_matter(
             .min()
             .filter(|&s| on_first_page(s))
             .or_else(|| (after_title..blocks.len()).find(|&i| is_heading(i) && on_first_page(i)));
+        let stop = stop.into_iter().chain(paragraph_stop).min();
         for i in after_title..blocks.len() {
             if stop.is_some_and(|s| i >= s) {
                 break;
@@ -560,6 +607,53 @@ pub fn front_matter(
         }
     }
     fm
+}
+
+/// 見出しのない概要を止めるメタ情報の札（設計書 7 章「題名、著者、概要」）。小文字で書き、大文字小文字を区別せずに前方一致で比べる。
+const FRONT_LABELS: &[&[u8]] = &[
+    b"ccs concepts",
+    b"additional key words",
+    b"keywords",
+    b"key words",
+    b"index terms",
+    b"acm reference format",
+];
+
+/// ブロックの文字列が、メタ情報の札で始まるか。
+fn starts_with_front_label(input: &Input, group: &LineGroup) -> bool {
+    let raw = paragraph::group_text(input, group);
+    let start = raw
+        .iter()
+        .position(|b| !b.is_ascii_whitespace())
+        .unwrap_or(raw.len());
+    let text = raw.get(start..).unwrap_or(&[]);
+    FRONT_LABELS.iter().any(|label| {
+        text.get(..label.len())
+            .is_some_and(|head| head.eq_ignore_ascii_case(label))
+    })
+}
+
+/// 段落らしいブロックか（設計書 7 章「題名、著者、概要」）。
+///
+/// 本文と同じかより小さいフォントサイズで、3 行以上あり、最後の行を除く行の右端が、
+/// ブロックの行の右端の最大値から本文のフォントサイズの半分以内にそろうブロック（両端揃えの段落）。
+/// 著者の行は 1 行か、中央か左にそろえた短い行なので当たらない。
+fn body_like(input: &Input, blocks: &[DraftBlock], i: usize, body_size: i32) -> bool {
+    let Some(DraftBlock::Lines(g)) = blocks.get(i) else {
+        return false;
+    };
+    if g.lines.len() < 3 || block_style(input, g).size > body_size {
+        return false;
+    }
+    let right = |l: &crate::types::Line| i64::from(l.bbox.x) + i64::from(l.bbox.w);
+    let Some(max) = g.lines.iter().map(right).max() else {
+        return false;
+    };
+    let tolerance = i64::from(body_size) / 2;
+    g.lines
+        .iter()
+        .take(g.lines.len() - 1)
+        .all(|l| max - right(l) <= tolerance)
 }
 
 /// ブロックのフォントサイズの最頻値。段落の候補でなければ `None`。

@@ -104,7 +104,12 @@ self.addEventListener('message', (event: MessageEvent<unknown>) => {
     case 'extract': {
       current = open(request.pdf, request.resources);
       current
-        .then((doc) => extractDocument(doc))
+        .then((doc) =>
+          // 進み具合はページごとに送る。open（作り直した Worker の開き直し）では送らない。
+          extractDocument(doc, (done, total) => {
+            post({ type: 'progress', done, total });
+          }),
+        )
         .then((data) => {
           post({ type: 'extracted', data }, transferables(data));
         })

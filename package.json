@@ -14,7 +14,8 @@
     "build": "node scripts/check-toolchain.ts && npm run build:wasm && vite build",
     "build:site": "vite build -c vite.site.config.ts",
     "e2e": "npm run build && npm run build:site && playwright test",
-    "bench": "npm run build && node bench/run.ts",
+    "e2e:real": "npm run build && npm run build:site && node e2e/real/run.ts",
+    "bench": "npm run build && npm run build:site && node bench/run.ts",
     "fixtures": "node scripts/fixtures.ts",
     "icons": "node scripts/make-icons.ts",
     "package": "node scripts/package.ts"

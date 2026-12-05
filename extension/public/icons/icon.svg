@@ -1,21 +1,22 @@
 <!--
   拡張のアイコンの元の図（設計書 9 章「アイコン」）。PNG は scripts/make-icons.ts（npm run icons）がこの SVG から作る。
-  上は角を折った明るい紙に 2 段の行（論文の PDF）、下はアクセントの色の面に幅いっぱいの 1 段の行（変換した HTML）を描く。
+  アクセントの色の角の丸い四角の上に、右上の角を折った白い紙を置く。
+  紙の中は、上に淡い色の 2 段の短い行（論文の PDF の段組み）、下にアクセントの色の幅いっぱいの 1 段の行（変換した HTML）を描く。
+  色はアクセント #1f5aa6、白 #ffffff、淡い青灰 #9db8dc の 3 色だけにする。
   座標は 8 の倍数にそろえ、16 px で 1 画素の格子に乗るようにする。外周の 16 は透明の余白（Chrome Web Store の 128 px のアイコンの決まり）。
 -->
 <svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
-  <path d="M28 16H88L104 32V72H24V20A4 4 0 0 1 28 16Z" fill="#a9bfd4"/>
-  <path d="M88 16V32H104Z" fill="#fbfaf7"/>
-  <path d="M24 72H104V108A4 4 0 0 1 100 112H28A4 4 0 0 1 24 108Z" fill="#2f5d8a"/>
-  <g fill="#2f5d8a">
-    <rect x="32" y="24" width="40" height="8" rx="2"/>
-    <rect x="32" y="40" width="24" height="8" rx="2"/>
-    <rect x="72" y="40" width="24" height="8" rx="2"/>
-    <rect x="32" y="56" width="24" height="8" rx="2"/>
-    <rect x="72" y="56" width="24" height="8" rx="2"/>
+  <rect x="16" y="16" width="96" height="96" rx="24" fill="#1f5aa6"/>
+  <path d="M36 24H80L96 40V100A4 4 0 0 1 92 104H36A4 4 0 0 1 32 100V28A4 4 0 0 1 36 24Z" fill="#ffffff"/>
+  <path d="M80 24V40H96Z" fill="#9db8dc"/>
+  <g fill="#9db8dc">
+    <rect x="40" y="40" width="16" height="8" rx="2"/>
+    <rect x="72" y="40" width="16" height="8" rx="2"/>
+    <rect x="40" y="56" width="16" height="8" rx="2"/>
+    <rect x="72" y="56" width="16" height="8" rx="2"/>
   </g>
-  <g fill="#fbfaf7">
-    <rect x="32" y="80" width="64" height="8" rx="2"/>
-    <rect x="32" y="96" width="64" height="8" rx="2"/>
+  <g fill="#1f5aa6">
+    <rect x="40" y="72" width="48" height="8" rx="2"/>
+    <rect x="40" y="88" width="48" height="8" rx="2"/>
   </g>
 </svg>

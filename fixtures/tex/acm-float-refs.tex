@@ -1,0 +1,97 @@
+% acmart の journal 形式（acmtog）の 2 段組みで、参考文献が始まった後のページの上に図が刷られる形を確かめる（設計書 7 章「参考文献の一覧」）。
+% 結論の節の終わりに 2 段にわたる図（figure*[t]）と段の中の図（figure[t]）を置く。
+% 浮動の図は次のページの上に送られ、そのページでは参考文献の項目が続いている。
+% 抽出した読み順では、2 つの図は参考文献の見出しと最後の項目の間に来る。
+% 参考文献は、図を次のページに送るのに足りる長さにするため、架空の項目を 44 個並べる。文章と項目はすべて fixture のために書いた。
+% コアの単体テスト（crates/pdf2html-core/tests/fixtures.rs）が、抽出した fixtures/extracted/acm-float-refs.json を使う。
+\pdftrailerid{pdf2html-acm-float-refs}
+\documentclass[acmtog]{acmart}
+\usepackage{tikz}
+\setcopyright{none}
+\acmJournal{TOG}
+\acmVolume{9}\acmNumber{1}\acmArticle{43}\acmYear{2026}\acmMonth{1}
+\acmDOI{10.0000/0000043}
+\newcommand{\filler}{The words after the opening of this paragraph were written for the fixture only, and they keep the line full so that the paragraph runs over several lines of the column. }
+\newcommand{\blob}[2]{\begin{tikzpicture}\draw[thick] (0,0) .. controls (#1*0.3,#2) and (#1*0.7,0) .. (#1,#2*0.8);\draw (0,#2) ellipse (0.4 and 0.2);\end{tikzpicture}}
+\title{Floats After the Reference Heading}
+\author{Alice Example}
+\affiliation{\institution{Example Lab}\country{Nowhere}}
+\begin{document}
+\begin{abstract}
+This abstract was written for the fixture. \filler
+\end{abstract}
+\maketitle
+\section{Introduction}
+Paragraph one opens the body. \filler\filler\filler\filler
+Paragraph two continues the body. \filler\filler\filler\filler
+
+Paragraph three continues the body. \filler\filler\filler\filler
+
+\section{Results}
+Paragraph four describes results shown in Figure~\ref{fig:wide} and Figure~\ref{fig:narrow}. \filler\filler\filler\filler
+
+Paragraph five continues the results. \filler\filler\filler\filler
+
+Paragraph six continues the results. \filler\filler\filler
+
+\section{Conclusion}
+Paragraph seven concludes the paper. \filler\filler\filler
+\begin{figure*}[t]
+\centering\blob{14}{3}
+\caption{A wide gallery placed after the references begin.}
+\label{fig:wide}
+\end{figure*}
+\begin{figure}[t]
+\centering\blob{6}{2}
+\caption{A narrow failure case placed after the references begin.}
+\label{fig:narrow}
+\end{figure}
+Paragraph eight ends the conclusion. \filler
+
+\begin{thebibliography}{99}
+\bibitem[Writer1(2001)]{r1} Pat Writer1 and Sam Author. 2001. A made-up title number 1 about drawing strokes and reading order. \textit{Imaginary Journal of Fixtures} 1, 2 (2001), 10--20.
+\bibitem[Writer2(2002)]{r2} Pat Writer2 and Sam Author. 2002. A made-up title number 2 about drawing strokes and reading order. \textit{Imaginary Journal of Fixtures} 2, 2 (2002), 10--20.
+\bibitem[Writer3(2003)]{r3} Pat Writer3 and Sam Author. 2003. A made-up title number 3 about drawing strokes and reading order. \textit{Imaginary Journal of Fixtures} 3, 2 (2003), 10--20.
+\bibitem[Writer4(2004)]{r4} Pat Writer4 and Sam Author. 2004. A made-up title number 4 about drawing strokes and reading order. \textit{Imaginary Journal of Fixtures} 4, 2 (2004), 10--20.
+\bibitem[Writer5(2005)]{r5} Pat Writer5 and Sam Author. 2005. A made-up title number 5 about drawing strokes and reading order. \textit{Imaginary Journal of Fixtures} 5, 2 (2005), 10--20.
+\bibitem[Writer6(2006)]{r6} Pat Writer6 and Sam Author. 2006. A made-up title number 6 about drawing strokes and reading order. \textit{Imaginary Journal of Fixtures} 6, 2 (2006), 10--20.
+\bibitem[Writer7(2007)]{r7} Pat Writer7 and Sam Author. 2007. A made-up title number 7 about drawing strokes and reading order. \textit{Imaginary Journal of Fixtures} 7, 2 (2007), 10--20.
+\bibitem[Writer8(2008)]{r8} Pat Writer8 and Sam Author. 2008. A made-up title number 8 about drawing strokes and reading order. \textit{Imaginary Journal of Fixtures} 8, 2 (2008), 10--20.
+\bibitem[Writer9(2009)]{r9} Pat Writer9 and Sam Author. 2009. A made-up title number 9 about drawing strokes and reading order. \textit{Imaginary Journal of Fixtures} 9, 2 (2009), 10--20.
+\bibitem[Writer10(2010)]{r10} Pat Writer10 and Sam Author. 2010. A made-up title number 10 about drawing strokes and reading order. \textit{Imaginary Journal of Fixtures} 10, 2 (2010), 10--20.
+\bibitem[Writer11(2011)]{r11} Pat Writer11 and Sam Author. 2011. A made-up title number 11 about drawing strokes and reading order. \textit{Imaginary Journal of Fixtures} 11, 2 (2011), 10--20.
+\bibitem[Writer12(2012)]{r12} Pat Writer12 and Sam Author. 2012. A made-up title number 12 about drawing strokes and reading order. \textit{Imaginary Journal of Fixtures} 12, 2 (2012), 10--20.
+\bibitem[Writer13(2013)]{r13} Pat Writer13 and Sam Author. 2013. A made-up title number 13 about drawing strokes and reading order. \textit{Imaginary Journal of Fixtures} 13, 2 (2013), 10--20.
+\bibitem[Writer14(2014)]{r14} Pat Writer14 and Sam Author. 2014. A made-up title number 14 about drawing strokes and reading order. \textit{Imaginary Journal of Fixtures} 14, 2 (2014), 10--20.
+\bibitem[Writer15(2015)]{r15} Pat Writer15 and Sam Author. 2015. A made-up title number 15 about drawing strokes and reading order. \textit{Imaginary Journal of Fixtures} 15, 2 (2015), 10--20.
+\bibitem[Writer16(2016)]{r16} Pat Writer16 and Sam Author. 2016. A made-up title number 16 about drawing strokes and reading order. \textit{Imaginary Journal of Fixtures} 16, 2 (2016), 10--20.
+\bibitem[Writer17(2017)]{r17} Pat Writer17 and Sam Author. 2017. A made-up title number 17 about drawing strokes and reading order. \textit{Imaginary Journal of Fixtures} 17, 2 (2017), 10--20.
+\bibitem[Writer18(2018)]{r18} Pat Writer18 and Sam Author. 2018. A made-up title number 18 about drawing strokes and reading order. \textit{Imaginary Journal of Fixtures} 18, 2 (2018), 10--20.
+\bibitem[Writer19(2019)]{r19} Pat Writer19 and Sam Author. 2019. A made-up title number 19 about drawing strokes and reading order. \textit{Imaginary Journal of Fixtures} 19, 2 (2019), 10--20.
+\bibitem[Writer20(2020)]{r20} Pat Writer20 and Sam Author. 2020. A made-up title number 20 about drawing strokes and reading order. \textit{Imaginary Journal of Fixtures} 20, 2 (2020), 10--20.
+\bibitem[Writer21(2021)]{r21} Pat Writer21 and Sam Author. 2021. A made-up title number 21 about drawing strokes and reading order. \textit{Imaginary Journal of Fixtures} 21, 2 (2021), 10--20.
+\bibitem[Writer22(2022)]{r22} Pat Writer22 and Sam Author. 2022. A made-up title number 22 about drawing strokes and reading order. \textit{Imaginary Journal of Fixtures} 22, 2 (2022), 10--20.
+\bibitem[Writer23(2023)]{r23} Pat Writer23 and Sam Author. 2023. A made-up title number 23 about drawing strokes and reading order. \textit{Imaginary Journal of Fixtures} 23, 2 (2023), 10--20.
+\bibitem[Writer24(2024)]{r24} Pat Writer24 and Sam Author. 2024. A made-up title number 24 about drawing strokes and reading order. \textit{Imaginary Journal of Fixtures} 24, 2 (2024), 10--20.
+\bibitem[Writer25(2025)]{r25} Pat Writer25 and Sam Author. 2025. A made-up title number 25 about drawing strokes and reading order. \textit{Imaginary Journal of Fixtures} 25, 2 (2025), 10--20.
+\bibitem[Writer26(2026)]{r26} Pat Writer26 and Sam Author. 2026. A made-up title number 26 about drawing strokes and reading order. \textit{Imaginary Journal of Fixtures} 26, 2 (2026), 10--20.
+\bibitem[Writer27(2027)]{r27} Pat Writer27 and Sam Author. 2027. A made-up title number 27 about drawing strokes and reading order. \textit{Imaginary Journal of Fixtures} 27, 2 (2027), 10--20.
+\bibitem[Writer28(2028)]{r28} Pat Writer28 and Sam Author. 2028. A made-up title number 28 about drawing strokes and reading order. \textit{Imaginary Journal of Fixtures} 28, 2 (2028), 10--20.
+\bibitem[Writer29(2029)]{r29} Pat Writer29 and Sam Author. 2029. A made-up title number 29 about drawing strokes and reading order. \textit{Imaginary Journal of Fixtures} 29, 2 (2029), 10--20.
+\bibitem[Writer30(2000)]{r30} Pat Writer30 and Sam Author. 2000. A made-up title number 30 about drawing strokes and reading order. \textit{Imaginary Journal of Fixtures} 30, 2 (2000), 10--20.
+\bibitem[Writer31(2001)]{r31} Pat Writer31 and Sam Author. 2001. A made-up title number 31 about drawing strokes and reading order. \textit{Imaginary Journal of Fixtures} 31, 2 (2001), 10--20.
+\bibitem[Writer32(2002)]{r32} Pat Writer32 and Sam Author. 2002. A made-up title number 32 about drawing strokes and reading order. \textit{Imaginary Journal of Fixtures} 32, 2 (2002), 10--20.
+\bibitem[Writer33(2003)]{r33} Pat Writer33 and Sam Author. 2003. A made-up title number 33 about drawing strokes and reading order. \textit{Imaginary Journal of Fixtures} 33, 2 (2003), 10--20.
+\bibitem[Writer34(2004)]{r34} Pat Writer34 and Sam Author. 2004. A made-up title number 34 about drawing strokes and reading order. \textit{Imaginary Journal of Fixtures} 34, 2 (2004), 10--20.
+\bibitem[Writer35(2005)]{r35} Pat Writer35 and Sam Author. 2005. A made-up title number 35 about drawing strokes and reading order. \textit{Imaginary Journal of Fixtures} 35, 2 (2005), 10--20.
+\bibitem[Writer36(2006)]{r36} Pat Writer36 and Sam Author. 2006. A made-up title number 36 about drawing strokes and reading order. \textit{Imaginary Journal of Fixtures} 36, 2 (2006), 10--20.
+\bibitem[Writer37(2007)]{r37} Pat Writer37 and Sam Author. 2007. A made-up title number 37 about drawing strokes and reading order. \textit{Imaginary Journal of Fixtures} 37, 2 (2007), 10--20.
+\bibitem[Writer38(2008)]{r38} Pat Writer38 and Sam Author. 2008. A made-up title number 38 about drawing strokes and reading order. \textit{Imaginary Journal of Fixtures} 38, 2 (2008), 10--20.
+\bibitem[Writer39(2009)]{r39} Pat Writer39 and Sam Author. 2009. A made-up title number 39 about drawing strokes and reading order. \textit{Imaginary Journal of Fixtures} 39, 2 (2009), 10--20.
+\bibitem[Writer40(2010)]{r40} Pat Writer40 and Sam Author. 2010. A made-up title number 40 about drawing strokes and reading order. \textit{Imaginary Journal of Fixtures} 40, 2 (2010), 10--20.
+\bibitem[Writer41(2011)]{r41} Pat Writer41 and Sam Author. 2011. A made-up title number 41 about drawing strokes and reading order. \textit{Imaginary Journal of Fixtures} 41, 2 (2011), 10--20.
+\bibitem[Writer42(2012)]{r42} Pat Writer42 and Sam Author. 2012. A made-up title number 42 about drawing strokes and reading order. \textit{Imaginary Journal of Fixtures} 42, 2 (2012), 10--20.
+\bibitem[Writer43(2013)]{r43} Pat Writer43 and Sam Author. 2013. A made-up title number 43 about drawing strokes and reading order. \textit{Imaginary Journal of Fixtures} 43, 2 (2013), 10--20.
+\bibitem[Writer44(2014)]{r44} Pat Writer44 and Sam Author. 2014. A made-up title number 44 about drawing strokes and reading order. \textit{Imaginary Journal of Fixtures} 44, 2 (2014), 10--20.
+\end{thebibliography}
+\end{document}

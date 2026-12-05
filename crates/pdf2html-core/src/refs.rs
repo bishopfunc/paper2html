@@ -26,6 +26,12 @@ pub struct RefDraft {
 /// 参考文献の節の、項目に分けた結果。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RefSection {
+    /// 参考文献の見出しの位置（`drafts` の中の位置）。
+    pub heading: usize,
+    /// 参考文献の見出しと最後の項目の間にある図と表（[`DraftBlock::Figure`]、[`DraftBlock::Table`]）の位置（昇順）。
+    /// 呼び出し側は、これらを参考文献の見出しの直前の節の末尾に元の順で置き、元の位置では出さない
+    /// （設計書 7 章「参考文献の一覧」）。最後の項目より後ろの図と表は含めない。
+    pub floats: Vec<usize>,
     /// 参考文献にした [`DraftBlock::Lines`] の位置（昇順）。呼び出し側は、最初の位置に
     /// [`Block::References`] を 1 つ置き、残りの位置のブロックは出さない。
     pub blocks: Vec<usize>,
@@ -95,7 +101,23 @@ pub fn find_references(
             },
         });
     }
-    Some(RefSection { blocks, items })
+    // 浮動の図と表は、参考文献が始まった後のページの上に刷られると、読み順では項目の間に来る。
+    // 最後の項目より後ろの図と表は、付録の見出しの前に来た付録の図かもしれないので動かさない。
+    let last = blocks.last().copied().unwrap_or(start);
+    let floats = (start.saturating_add(1)..last)
+        .filter(|&i| {
+            matches!(
+                drafts.get(i),
+                Some(DraftBlock::Figure(_) | DraftBlock::Table(_))
+            )
+        })
+        .collect();
+    Some(RefSection {
+        heading: start,
+        floats,
+        blocks,
+        items,
+    })
 }
 
 fn is_reference_heading(text: &[u8]) -> bool {
