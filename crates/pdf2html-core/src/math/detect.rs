@@ -241,8 +241,11 @@ fn footnote_marks(glyphs: &[G<'_>], baseline: Coord, body: Coord) -> Vec<bool> {
                 let near =
                     gap(adj, first) <= thresholds::SPACE_GAP.of(first.size.max(adj.size)) || spaced;
                 let pair = gap(before, p) <= thresholds::SPACE_GAP.of(p.size);
-                word_before =
-                    near && p.is_letter() && before.is_letter() && pair && !p.kind.is_math();
+                // 句読点をはさんだ閉じ括弧の後ろ（`[Macrini et al. 2011].²`）。句読点の後ろの上付きは数式としては読めない。
+                let closing = k + 2 == start && matches!(p.ch, Some(')' | ']'));
+                word_before = near
+                    && ((p.is_letter() && before.is_letter() && pair && !p.kind.is_math())
+                        || closing);
             }
         }
         // 行の先頭にあり、すぐ後ろに英字が続くもの（脚注の本文の先頭の記号）。
