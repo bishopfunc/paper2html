@@ -1,21 +1,32 @@
 <!--
-  拡張のアイコンの元の図（設計書 9 章「アイコン」）。PNG は scripts/make-icons.ts（npm run icons）がこの SVG から作る。
-  右上の角を折ったアクセントの色の紙を置き、折った角を淡い色にする。外に四角は置かない（16 px で行を広く描くため）。
-  紙の中は、上に淡い色の 2 段の短い行を 2 行（論文の PDF の段組み）、下に白の 1 段の行を 2 行（変換した HTML）描く。
-  色はアクセント #1f5aa6、白 #ffffff、淡い青灰 #9db8dc の 3 色だけにする。
-  座標は 8 の倍数にそろえ、16 px で 1 画素の格子に乗るようにする。外周の 16 は透明の余白（Chrome Web Store の 128 px のアイコンの決まり）。
+  拡張のアイコンの 32 px 以上の元の図（設計書 9 章「アイコン」）。16 px は icon-small.svg。
+  PNG は scripts/make-icons.ts（npm run icons）が作る。48 px と 128 px の外周の透明の余白は scripts/icons.ts が置く。
+  アクセントの色 #1f5aa6 の角丸の四角に、白で「PAPER」と「2HTML」の 2 行を書く。
+  文字はフォントを使わず、縦 6 マスの画素の字形を 1 マスの rect で描く（線を画素の格子に乗せ、にじませないため）。
+  色はアクセントと白の 2 色だけにする。
 -->
-<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
-  <path d="M32 16H80L104 40V104A8 8 0 0 1 96 112H32A8 8 0 0 1 24 104V24A8 8 0 0 1 32 16Z" fill="#1f5aa6"/>
-  <path d="M80 16V32A8 8 0 0 0 88 40H104Z" fill="#9db8dc"/>
-  <g fill="#9db8dc">
-    <rect x="40" y="48" width="16" height="8" rx="2"/>
-    <rect x="72" y="48" width="16" height="8" rx="2"/>
-    <rect x="40" y="64" width="16" height="8" rx="2"/>
-    <rect x="72" y="64" width="16" height="8" rx="2"/>
-  </g>
+<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32">
+  <rect width="32" height="32" rx="6" fill="#1f5aa6"/>
   <g fill="#ffffff">
-    <rect x="40" y="80" width="48" height="8" rx="2"/>
-    <rect x="40" y="96" width="32" height="8" rx="2"/>
+    <!-- P -->
+    <rect x="4" y="8" width="3" height="1"/><rect x="4" y="9" width="1" height="1"/><rect x="7" y="9" width="1" height="1"/><rect x="4" y="10" width="1" height="1"/><rect x="7" y="10" width="1" height="1"/><rect x="4" y="11" width="3" height="1"/><rect x="4" y="12" width="1" height="1"/><rect x="4" y="13" width="1" height="1"/>
+    <!-- A -->
+    <rect x="10" y="8" width="2" height="1"/><rect x="9" y="9" width="1" height="1"/><rect x="12" y="9" width="1" height="1"/><rect x="9" y="10" width="1" height="1"/><rect x="12" y="10" width="1" height="1"/><rect x="9" y="11" width="4" height="1"/><rect x="9" y="12" width="1" height="1"/><rect x="12" y="12" width="1" height="1"/><rect x="9" y="13" width="1" height="1"/><rect x="12" y="13" width="1" height="1"/>
+    <!-- P -->
+    <rect x="14" y="8" width="3" height="1"/><rect x="14" y="9" width="1" height="1"/><rect x="17" y="9" width="1" height="1"/><rect x="14" y="10" width="1" height="1"/><rect x="17" y="10" width="1" height="1"/><rect x="14" y="11" width="3" height="1"/><rect x="14" y="12" width="1" height="1"/><rect x="14" y="13" width="1" height="1"/>
+    <!-- E -->
+    <rect x="19" y="8" width="4" height="1"/><rect x="19" y="9" width="1" height="1"/><rect x="19" y="10" width="3" height="1"/><rect x="19" y="11" width="1" height="1"/><rect x="19" y="12" width="1" height="1"/><rect x="19" y="13" width="4" height="1"/>
+    <!-- R -->
+    <rect x="24" y="8" width="3" height="1"/><rect x="24" y="9" width="1" height="1"/><rect x="27" y="9" width="1" height="1"/><rect x="24" y="10" width="1" height="1"/><rect x="27" y="10" width="1" height="1"/><rect x="24" y="11" width="3" height="1"/><rect x="24" y="12" width="1" height="1"/><rect x="26" y="12" width="1" height="1"/><rect x="24" y="13" width="1" height="1"/><rect x="27" y="13" width="1" height="1"/>
+    <!-- 2 -->
+    <rect x="4" y="18" width="2" height="1"/><rect x="3" y="19" width="1" height="1"/><rect x="6" y="19" width="1" height="1"/><rect x="6" y="20" width="1" height="1"/><rect x="5" y="21" width="1" height="1"/><rect x="4" y="22" width="1" height="1"/><rect x="3" y="23" width="4" height="1"/>
+    <!-- H -->
+    <rect x="8" y="18" width="1" height="1"/><rect x="11" y="18" width="1" height="1"/><rect x="8" y="19" width="1" height="1"/><rect x="11" y="19" width="1" height="1"/><rect x="8" y="20" width="4" height="1"/><rect x="8" y="21" width="1" height="1"/><rect x="11" y="21" width="1" height="1"/><rect x="8" y="22" width="1" height="1"/><rect x="11" y="22" width="1" height="1"/><rect x="8" y="23" width="1" height="1"/><rect x="11" y="23" width="1" height="1"/>
+    <!-- T -->
+    <rect x="13" y="18" width="5" height="1"/><rect x="15" y="19" width="1" height="1"/><rect x="15" y="20" width="1" height="1"/><rect x="15" y="21" width="1" height="1"/><rect x="15" y="22" width="1" height="1"/><rect x="15" y="23" width="1" height="1"/>
+    <!-- M -->
+    <rect x="19" y="18" width="1" height="1"/><rect x="23" y="18" width="1" height="1"/><rect x="19" y="19" width="2" height="1"/><rect x="22" y="19" width="2" height="1"/><rect x="19" y="20" width="1" height="1"/><rect x="21" y="20" width="1" height="1"/><rect x="23" y="20" width="1" height="1"/><rect x="19" y="21" width="1" height="1"/><rect x="23" y="21" width="1" height="1"/><rect x="19" y="22" width="1" height="1"/><rect x="23" y="22" width="1" height="1"/><rect x="19" y="23" width="1" height="1"/><rect x="23" y="23" width="1" height="1"/>
+    <!-- L -->
+    <rect x="25" y="18" width="1" height="1"/><rect x="25" y="19" width="1" height="1"/><rect x="25" y="20" width="1" height="1"/><rect x="25" y="21" width="1" height="1"/><rect x="25" y="22" width="1" height="1"/><rect x="25" y="23" width="4" height="1"/>
   </g>
 </svg>
