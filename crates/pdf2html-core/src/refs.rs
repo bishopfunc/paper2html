@@ -369,7 +369,8 @@ fn last_and(s: &[u8]) -> Option<(usize, usize)> {
     }
 }
 
-/// 文の終わりの `. `（2 字以上の語の後ろの `. `）の `.` の位置。`A. M. Turing` のイニシャルの後ろでは切らない。
+/// 文の終わりの `. `（`.` を含まない 2 字以上の語の後ろの `. `）の `.` の位置。
+/// `A. M. Turing` や `J.-Y. Zhu` のイニシャルの後ろでは切らない。
 fn sentence_end(s: &[u8]) -> Option<usize> {
     let mut start = 0usize;
     for (i, w) in s.windows(2).enumerate() {
@@ -379,7 +380,7 @@ fn sentence_end(s: &[u8]) -> Option<usize> {
         if w == b". " {
             let word = s.get(start..i).unwrap_or(&[]);
             let chars = core::str::from_utf8(word).map_or(word.len(), |t| t.chars().count());
-            if chars >= 2 {
+            if chars >= 2 && !word.contains(&b'.') {
                 return Some(i);
             }
         }

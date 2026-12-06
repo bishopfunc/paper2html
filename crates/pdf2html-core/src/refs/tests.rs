@@ -793,3 +793,20 @@ fn 著者が_1_人の_acl_の書式の項目も本文の著者と年の引用か
         ]
     );
 }
+
+// `J.-Y. Zhu` のようなハイフンでつないだイニシャルの後ろの `. ` は文の終わりとみなさない。
+// 文の終わりとみなすと最初の著者の姓が取れず、本文の `Zhu et al. (2017)` がリンクにならず、一覧のすべてが順番のラベルになる。
+#[test]
+fn ハイフンでつないだイニシャルの後ろでは文の終わりとみなさない() {
+    let body = b"J.-Y. Zhu, T. Park, P. Isola, and A. A. Efros. Unpaired image translation. In ICCV, 2017.";
+    assert_eq!(first_surname(body), Some(b"Zhu".to_vec()));
+    let mut refs = unlabeled(&[
+        "J.-Y. Zhu, T. Park, P. Isola, and A. A. Efros. Unpaired image translation. In ICCV, 2017.",
+        "M.-H. Yang and N. Ahuja. Face detection. In CVPR, 2000.",
+    ]);
+    label_unlabeled(&mut refs);
+    assert_eq!(
+        labels(&refs),
+        vec!["[Zhu et al., 2017]", "[Yang and Ahuja, 2000]"]
+    );
+}
