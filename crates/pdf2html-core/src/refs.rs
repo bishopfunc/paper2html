@@ -303,11 +303,13 @@ pub fn label_unlabeled(references: &mut [Reference]) {
         Some(labels) => {
             for (r, inner) in references.iter_mut().zip(labels) {
                 r.label = bracketed(&inner);
+                r.label_generated = true;
             }
         }
         None => {
             for (k, r) in references.iter_mut().enumerate() {
                 r.label = bracketed((k + 1).to_string().as_bytes());
+                r.label_generated = true;
             }
         }
     }
@@ -418,8 +420,13 @@ pub fn link(doc: &mut Document) {
         let old = core::mem::take(v);
         for inline in old {
             match inline {
-                Inline::Text { text, bold, italic } => {
-                    v.extend(ctx.split(&text, bold, italic));
+                Inline::Text {
+                    text,
+                    bold,
+                    italic,
+                    mono,
+                } => {
+                    v.extend(ctx.split(&text, bold, italic, mono));
                 }
                 other => v.push(other),
             }
@@ -553,7 +560,7 @@ impl LinkCtx {
     }
 
     /// 文字列を、文字列とリンクの列に分ける。
-    fn split(&self, s: &[u8], bold: bool, italic: bool) -> Vec<Inline> {
+    fn split(&self, s: &[u8], bold: bool, italic: bool, mono: bool) -> Vec<Inline> {
         let mut links: Vec<LinkSpan> = Vec::new();
         let mut i = 0usize;
         while i < s.len() {
@@ -579,7 +586,15 @@ impl LinkCtx {
                 && let Some((end, id)) = self.author_year(s, i)
             {
                 links.push((i, end, id));
+                let surname = s
+                    .get(i..i + name_len(s.get(i..).unwrap_or(&[])))
+                    .unwrap_or(&[]);
                 i = end;
+                // `(Shannon, 1948, 1951)` のように `, ` で続く年も、同じ姓の項目へのリンクにする。
+                while let Some((a, b, id)) = self.following_year(s, i, surname) {
+                    links.push((a, b, id));
+                    i = b;
+                }
                 continue;
             }
             i += 1;
@@ -592,6 +607,7 @@ impl LinkCtx {
                     text: s.get(last..a).unwrap_or(&[]).to_vec(),
                     bold,
                     italic,
+                    mono,
                 });
             }
             out.push(Inline::Link {
@@ -605,6 +621,7 @@ impl LinkCtx {
                 text: s.get(last..).unwrap_or(&[]).to_vec(),
                 bold,
                 italic,
+                mono,
             });
         }
         out
@@ -796,6 +813,33 @@ impl LinkCtx {
             return None;
         }
         Some((k, id.clone()))
+    }
+
+    /// 著者と年の引用の直後（`end`）に `,` と空白で続く年が、姓 `surname` とその年でちょうど 1 つの項目に当たれば、
+    /// 年の範囲とその項目の ID を返す（設計書 7 章「本文の引用」）。
+    fn following_year(&self, s: &[u8], end: usize, surname: &[u8]) -> Option<(usize, usize, Id)> {
+        if s.get(end) != Some(&b',') {
+            return None;
+        }
+        let spaces = s.get(end + 1..)?.iter().take_while(|&&b| b == b' ').count();
+        if spaces == 0 {
+            return None;
+        }
+        let start = end + 1 + spaces;
+        let y = year_len(s.get(start..)?);
+        if y == 0 {
+            return None;
+        }
+        let year = s.get(start..start + y)?;
+        let mut hits = self
+            .author_years
+            .iter()
+            .filter(|(n, yr, _)| n.as_slice() == surname && yr.as_slice() == year);
+        let (_, _, id) = hits.next()?;
+        if hits.next().is_some() {
+            return None;
+        }
+        Some((start, start + y, id.clone()))
     }
 }
 

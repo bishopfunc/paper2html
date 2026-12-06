@@ -183,3 +183,14 @@ pub const TABLE_WIDE_RULE: Ratio = Ratio::new(80, 100);
 pub const TABLE_COLUMN_GAP: Ratio = Ratio::new(1, 1);
 /// 表の列の境とみなす行の割合：8 割以上。
 pub const TABLE_COLUMN_ROW_SHARE: Ratio = Ratio::new(8, 10);
+
+// --- 7 章「題名、著者、概要」の著者の格子 ---
+
+/// 著者の行を断片（セル）に分ける字形の間の隙間：フォントサイズの 1 倍以上。
+pub const AUTHOR_CELL_GAP: Ratio = Ratio::new(1, 1);
+/// 著者の行を同じ段にするベースラインの差：フォントサイズの 1.6 倍以下。
+pub const AUTHOR_BAND_SPACING: Ratio = Ratio::new(8, 5);
+/// 著者の欄の上付きとみなす字形のフォントサイズ：行のフォントサイズの 0.8 倍以下。
+pub const AUTHOR_SUP_SIZE: Ratio = Ratio::new(4, 5);
+/// 著者の欄の上付きとみなすベースラインの上がり：行のフォントサイズの 0.1 倍以上。
+pub const AUTHOR_SUP_RAISE: Ratio = Ratio::new(1, 10);

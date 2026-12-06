@@ -43,6 +43,12 @@ export const ALLOWED_CLASSES: ReadonlySet<string> = new Set([
   'footnote',
   'footnote-mark',
   'footnote-ref',
+  'authors',
+  'author-row',
+  'author',
+  'author-line',
+  'mono',
+  'reference-hanging',
 ]);
 
 export const ALLOWED_TEST_IDS: ReadonlySet<string> = new Set([

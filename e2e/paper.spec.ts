@@ -246,6 +246,16 @@ test.describe('viewer（2 段組みの論文）', () => {
     await expect(references).toHaveCount(3);
     await expect(references.first()).toHaveText(/^\[1\]\s*A\. Example\. Averaging readings over a fixed window\./);
     await expect(references.first()).toHaveAttribute('id', 'bib-1');
+    // 刷られた番号の項目は、PDF と同じく番号を左端に出し、2 行目からを番号の幅だけ下げる（ぶら下げ）。
+    const hang = await references.first().evaluate((li) => {
+      const label = li.querySelector('.reference-label');
+      return {
+        padding: parseFloat(getComputedStyle(li).paddingLeft),
+        offset: label === null ? Number.NaN : label.getBoundingClientRect().left - li.getBoundingClientRect().left,
+      };
+    });
+    expect(hang.padding).toBeGreaterThan(0);
+    expect(Math.abs(hang.offset)).toBeLessThan(1);
     // 一覧の項目の番号のリンク（参考文献のカードを開く）は除き、本文の引用だけを数える。
     const article = page.getByTestId('viewer-article');
     const cites = (id: string) => article.locator(`a[href="#${id}"]:not([data-testid="viewer-reference-label-link"])`);

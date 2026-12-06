@@ -25,7 +25,7 @@
 //! | 11 | [`math::find_inline`]、[`math::assemble`]、[`paragraph::inlines`]（段落ごと） | 7 章「数式の TeX 化」、「段組みと読み順の復元」の 10 | 数式、コアの文字の流れ |
 //! | 11a | [`math::find_marks`]（段落ごと。右肩の記号を [`paragraph::inlines`] に渡す） | 7 章「右肩の記号とリンク」 | コアの文字の流れ |
 //! | 12 | [`notes::link`]、[`refs::link`] | 7 章「脚注」「参考文献と相互参照のリンク」 | コアの文字の流れ、図・表・参考文献 |
-//! | 13 | [`html::render_document`]、[`output::build`] | 5 章「変換の出力」「HTML のエスケープと許可するタグ」 | 土台 |
+//! | 13 | [`authors::grid`]、[`html::render_authors`]、[`html::render_document`]、[`output::build`] | 5 章「変換の出力」「HTML のエスケープと許可するタグ」 | 土台 |
 //!
 //! しきい値は [`thresholds`]、上限は [`limits`] に集める（設計書 4 章「コアの書き方」）。
 //!
@@ -37,6 +37,7 @@
 //!   Aeneas が扱える書き方にする（設計書 4 章「コアの書き方」、15 章 U14）。
 //!   ほかのモジュールは普通の safe Rust で書いてよい。
 
+pub mod authors;
 pub mod figures;
 pub mod headings;
 pub mod html;
@@ -405,7 +406,18 @@ pub fn convert(input: &Input) -> Result<ConvertOutput, ConvertError> {
     notes::link(&mut doc, !front.title.is_empty());
     refs::link(&mut doc);
 
-    let html = html::render_document(&doc);
+    // 著者の欄の格子を本文の HTML の先頭に置く（設計書 7 章「題名、著者、概要」の著者の格子）。
+    let author_lines: Vec<&types::Line> = front
+        .authors
+        .iter()
+        .filter_map(|&i| match drafts.get(i) {
+            Some(DraftBlock::Lines(g)) => Some(g.lines.iter()),
+            _ => None,
+        })
+        .flatten()
+        .collect();
+    let mut html = html::render_authors(&authors::grid(input, &author_lines));
+    html.extend(html::render_document(&doc));
     let caption_lines: Vec<&types::Line> =
         all_regions.iter().flat_map(|r| r.caption.iter()).collect();
     let table_line_refs: Vec<&types::Line> = table_lines.iter().collect();
@@ -516,6 +528,7 @@ impl Builder<'_> {
             self.doc.references.push(Reference {
                 id: item.id.clone(),
                 label: item.label.clone(),
+                label_generated: false,
                 body,
             });
         }

@@ -1,6 +1,6 @@
 /* viewer の色、フォント、間隔のトークン（docs/dev/ui.md「見た目の土台」、設計書 9 章）。画面の CSS からは名前で参照する。
  * 論文を読む面は白にし（利用者の決定、2026-12-04）、文字はわずかに青みのある黒、アクセントは拡張のアイコンと同じ青の 1 色だけにする。
- * 本文はセリフ体、見出しと論文の題名はサンセリフ、上部のバー、目次、ボタンなどの操作の部品はシステムのサンセリフにする。
+ * 本文と論文の題名はセリフ体、見出しはサンセリフ、上部のバー、目次、ボタンなどの操作の部品はシステムのサンセリフにする。
  */
 :root {
   /* 面。白の上に、浮かせる面と沈める面を、ごく薄い寒色の灰で置く。 */
@@ -30,6 +30,8 @@
   /* フォント。拡張はフォントを同梱しないので（CSP の font-src 'self'）、手元に入っているものから順に選ばれる。 */
   --font-body: 'Noto Serif', 'Noto Serif JP', 'Source Serif 4', 'Iowan Old Style', Charter, Georgia, 'Hiragino Mincho ProN', 'Yu Mincho', serif;
   --font-heading: 'Noto Sans', 'Noto Sans JP', system-ui, -apple-system, 'Helvetica Neue', 'Hiragino Sans', 'Yu Gothic', sans-serif;
+  /* PDF の等幅の字形（メール、URL、コード）。 */
+  --font-mono: ui-monospace, 'SF Mono', Menlo, Consolas, 'Noto Sans Mono', monospace;
   --font-ui: system-ui, -apple-system, 'Helvetica Neue', 'Hiragino Sans', 'Yu Gothic UI', sans-serif;
 
   --font-size-body: 1rem;
@@ -81,6 +83,11 @@
   /* 本文の列と目次が並ぶ幅（64rem）と、余白を詰める幅（40rem）は、CSS の変数を @media に書けないので viewer.css の @media に直接書く。 */
   /* 参考文献のカード（設計書 9 章「表示の状態」）。幅の上限と、左の文書のアイコンの四角の大きさ。 */
   --reference-card-width: 26rem;
+  /* 参考文献の一覧の、刷られたラベルの幅と、ラベルのない項目のぶら下げの幅（2 行目からの下げ）。 */
+  --reference-label-width: 2.25em;
+  --reference-hang: 1em;
+  /* 題名の脚注の上に引く、PDF の脚注の欄の短い線の幅。 */
+  --footnote-rule-width: 6rem;
   --reference-card-icon: 2.5rem;
   /* 本文の上に重ねる面の影。色を付けず、面の明るさの差だけで重なりを示す（docs/dev/ui.md「使わない見た目」）。 */
   --shadow-raised: 0 2px 10px oklch(28% 0.008 255 / 0.14);

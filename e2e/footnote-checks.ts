@@ -45,6 +45,9 @@ export async function expectFootnotes(page: Page, prefix: 'viewer' | 'reader'): 
   await expect(authorLinks).toHaveText(['∗', '∗', '†']);
   expect(await authorLinks.evaluateAll((as) => as.map((a) => a.getAttribute('href')))).toEqual(['#fn-1', '#fn-1', '#fn-2']);
   await expect(authors).toHaveText('Alice Example∗ Bob Example∗ Carol Example†');
+  // 著者の欄は、横に並ぶ 3 人を 3 つのセルにした格子にし、記号を上付きにする（設計書 9 章「表示の状態」の題名の見出し）。
+  await expect(authors.locator('.authors .author')).toHaveText(['Alice Example∗', 'Bob Example∗', 'Carol Example†']);
+  await expect(authors.locator('sup > a')).toHaveCount(3);
   await authorLinks.nth(2).click();
   await expect(page).toHaveURL(/#fn-2$/);
 

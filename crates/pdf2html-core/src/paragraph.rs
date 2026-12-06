@@ -632,20 +632,38 @@ fn starts_lowercase(input: &Input, group: &LineGroup) -> bool {
 /// 文書の中で、行の途中にハイフンを含んで現れた語（英小文字にしたもの）の集合（手順 10）。
 ///
 /// 行末のハイフンが本来のハイフンか、語を行末で分けたものかを、辞書を持たずに見分けるために使う。
+/// あわせて、語の途中に大文字のある語（`McCandlish`）も、大文字小文字を区別して集める。
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct HyphenWords(BTreeSet<Vec<u8>>);
+pub struct HyphenWords {
+    hyphenated: BTreeSet<Vec<u8>>,
+    inner_capital: BTreeSet<Vec<u8>>,
+}
 
 impl HyphenWords {
     /// `word`（英小文字にしたもの）が、行の途中にハイフンを含んで現れたか。
     pub fn contains(&self, word: &[u8]) -> bool {
-        self.0.contains(word)
+        self.hyphenated.contains(word)
     }
+
+    /// `word`（大文字小文字は元のまま）が、語の途中に大文字のある語として行の途中に現れたか。
+    fn contains_inner_capital(&self, word: &[u8]) -> bool {
+        self.inner_capital.contains(word)
+    }
+}
+
+/// 語の途中（2 文字目より後ろ）に、小文字の直後の大文字があるか（`McCandlish`、`DeepMind`）。
+fn has_inner_capital(word: &str) -> bool {
+    let chars: Vec<char> = word.chars().collect();
+    chars
+        .windows(2)
+        .any(|w| matches!(w, [a, b] if a.is_lowercase() && b.is_uppercase()))
 }
 
 /// 読み順の行から、行の途中にハイフンを含んで現れた語を集める（手順 10）。
 /// 語は、英字の続きを `-` でつないだもの（両側に英字のある `-` を 1 つ以上含む）とする。
 pub fn hyphenated_words(input: &Input, order: &ReadingOrder) -> HyphenWords {
     let mut set = BTreeSet::new();
+    let mut inner_capital = BTreeSet::new();
     for column in &order.columns {
         for line in &column.lines {
             let text = lines::decompose_ligatures(&lines::line_text(input, line));
@@ -656,11 +674,16 @@ pub fn hyphenated_words(input: &Input, order: &ReadingOrder) -> HyphenWords {
                 let token = token.trim_matches('-');
                 if token.contains('-') && !token.contains("--") {
                     set.insert(token.to_lowercase().into_bytes());
+                } else if !token.contains('-') && has_inner_capital(token) {
+                    inner_capital.insert(token.as_bytes().to_vec());
                 }
             }
         }
     }
-    HyphenWords(set)
+    HyphenWords {
+        hyphenated: set,
+        inner_capital,
+    }
 }
 
 /// 行の最後の字形が、つなぎ直すハイフン（`-` か U+00AD）か。
@@ -716,6 +739,23 @@ fn hyphen_split(
     before_glyphs.dedup();
     let next_text = lines::decompose_ligatures(&lines::line_text(input, next));
     let next_text = core::str::from_utf8(&next_text).ok()?;
+    if next_text.chars().next().is_some_and(char::is_uppercase) {
+        // 次の行が大文字から始まっても、ハイフンを除いてつないだ語が、語の途中に大文字のある語として文書のほかの場所に
+        // 現れるならつなぐ。LLaMA の参考文献の `Sam Mc-` と `Candlish` が `Mc- Candlish` と表示されていたため（2026-12-07）。
+        let after: String = next_text
+            .chars()
+            .take_while(|c| c.is_alphabetic())
+            .collect();
+        let joined = format!("{before}{after}");
+        if words.contains_inner_capital(joined.as_bytes()) {
+            return Some(HyphenSplit {
+                before: before_glyphs,
+                hyphen,
+                remove: true,
+            });
+        }
+        return None;
+    }
     if !next_text.chars().next().is_some_and(char::is_lowercase) {
         return None;
     }
@@ -767,8 +807,8 @@ pub fn push_line_text(
 ///   行の途中にハイフンを含んで現れた語の集合 `words`（[`hyphenated_words`]）。
 /// - 出力：読み順の [`Inline`] の列。数式の字形は、その数式の最初の字形の位置に [`Inline::Math`] を 1 つ置き、
 ///   文字列には入れない。行と行の間には空白を 1 つ入れる。
-///   合字を構成する文字に分け、行末のハイフンをつなぐ（手順 10）。太字と斜体は字形のフォントから決め、
-///   太字と斜体の組が変わるところで [`Inline::Text`] を分ける。
+///   合字を構成する文字に分け、行末のハイフンをつなぐ（手順 10）。太字、斜体、等幅は字形のフォントから決め、
+///   太字、斜体、等幅の組が変わるところで [`Inline::Text`] を分ける。
 ///   右肩の記号 `marks`（[`math::find_marks`] の字形の続き）は、続きの最初の字形の位置に
 ///   [`Inline::FootnoteRef`]（指す脚注はまだ決めない）を 1 つ置き、文字列には入れない。
 pub fn inlines(
@@ -838,17 +878,18 @@ pub fn inlines(
             if hyphen == Some(true) && k + 1 == glyph_count {
                 continue;
             }
-            let (bold, italic) = input
-                .glyph_font(gi)
-                .map_or((false, false), |f| (f.bold(), f.italic()));
+            let (bold, italic, mono) = input.glyph_font(gi).map_or((false, false, false), |f| {
+                (f.bold(), f.italic(), crate::authors::mono_font(&f.name))
+            });
             if space {
                 run.text.push(b' ');
             }
-            if !run.text.is_empty() && (run.bold, run.italic) != (bold, italic) {
+            if !run.text.is_empty() && (run.bold, run.italic, run.mono) != (bold, italic, mono) {
                 run.flush(&mut out);
             }
             run.bold = bold;
             run.italic = italic;
+            run.mono = mono;
             run.text
                 .extend_from_slice(&lines::decompose_ligatures(input.glyph_text(gi)));
         }
@@ -866,6 +907,7 @@ struct TextRun {
     text: Vec<u8>,
     bold: bool,
     italic: bool,
+    mono: bool,
 }
 
 impl TextRun {
@@ -877,10 +919,12 @@ impl TextRun {
                 text: core::mem::take(&mut self.text),
                 bold: self.bold,
                 italic: self.italic,
+                mono: self.mono,
             });
         }
         self.bold = false;
         self.italic = false;
+        self.mono = false;
     }
 }
 
