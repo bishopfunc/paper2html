@@ -442,12 +442,20 @@ fn footnote_items(input: &Input, items: &[Item], body_size: i32) -> Vec<FootArea
             _ => false,
         });
         if any_marked {
-            let notes = run.iter().any(|&i| match items.get(i) {
-                Some(Item::Lines { group, .. }) => merge_mark_lines(input, group.lines.clone())
-                    .iter()
-                    .any(|l| leading_mark(input, l) > 0),
-                _ => false,
-            });
+            // 記号だけの行が別の段落の候補に分かれていても見つけられるよう、欄の行を上から順に並べてからつなぐ
+            // （run は後ろから集めたので、逆にたどる）。
+            let lines: Vec<Line> = run
+                .iter()
+                .rev()
+                .filter_map(|&i| match items.get(i) {
+                    Some(Item::Lines { group, .. }) => Some(group.lines.iter().cloned()),
+                    _ => None,
+                })
+                .flatten()
+                .collect();
+            let notes = merge_mark_lines(input, lines)
+                .iter()
+                .any(|l| leading_mark(input, l) > 0);
             let area = if notes {
                 FootArea::Notes
             } else {

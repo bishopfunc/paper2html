@@ -726,3 +726,11 @@ fn 本文との間が広く記号だけの行になった上付きの記号も�
         ]
     );
 }
+
+#[test]
+fn 脚注が_1_つで記号だけの行が別の段落の候補になっても脚注の欄にする() {
+    // 記号と本文の間 6 pt で、記号だけの行が本文の行と別の段落の候補になる（Codex のレビュー、PR #74）。
+    let input = page_with_notes(&[("∗", 6, "Equal work.")]);
+    let texts = block_texts(&input, &test_flow::blocks(&input));
+    assert_eq!(texts[1..], ["[note ∗] Equal work.".to_string()]);
+}
