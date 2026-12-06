@@ -4,6 +4,7 @@
 //! 証明の対象ではないので、普通の safe Rust で書く（設計書 4 章「コアの書き方」、15 章 U14）。
 
 use crate::math::symbols::{self, FontKind, Sym};
+use crate::math::tex::Delim;
 use crate::thresholds;
 use crate::types::{Coord, DisplayMath, Input, Line, LineGroup, MathSpan, Rect};
 
@@ -54,7 +55,7 @@ impl G<'_> {
     }
 
     fn is_space(&self) -> bool {
-        self.ch.is_some_and(char::is_whitespace)
+        self.ch.is_some_and(symbols::is_space_char)
     }
 }
 
@@ -1032,8 +1033,10 @@ pub(crate) fn find_display(
         // 対になる右の区切りが同じ行にない左の区切り：(区切りの右端, 区切りの左端, 縦の範囲)
         let mut unpaired: Vec<(Coord, Coord, Rect)> = Vec::new();
         for (k, g) in info.glyphs.iter().enumerate().take(info.body_len()) {
-            if let Sym::Delim(_, true, _) = symbols::lookup(g.kind, g.text) {
-                if g.kind != FontKind::LargeSymbol {
+            if let Sym::Delim(d, true, _) = symbols::lookup(g.kind, g.text) {
+                // 縦線（cmex10 の 0x0C）は左右が同じ字形で、`\left|` では部品が縦に積まれて別々の行の断片に入るので、
+                // 行の中では対を決められない。行列と cases の区切りとしては扱わない。
+                if g.kind != FontKind::LargeSymbol || d == Delim::Vert {
                     continue;
                 }
                 let partner = info.glyphs.iter().skip(k + 1).find(|h| {
@@ -1041,7 +1044,11 @@ pub(crate) fn find_display(
                         && matches!(symbols::lookup(h.kind, h.text), Sym::Delim(_, false, _))
                 });
                 match partner {
-                    Some(h) => paired.push((g.right, h.x)),
+                    // 本文の行の対になる区切り（インライン数式の `\bigl\{ … \bigr\}`）は行列にしない。
+                    // 上の別行数式と下の本文の行が本文の行にまとまり、段落が別行数式に呑まれるため
+                    // （DPO の論文 arXiv 2305.18290v3 の 3 章で起きた、2026-12-07）。
+                    Some(h) if info.mathish() => paired.push((g.right, h.x)),
+                    Some(_) => {}
                     // 本文の行の区切り（行末で分かれたインライン数式の `\bigl\{`）は cases にしない。
                     // 下の別行数式が本文の行にまとまり、数式の字形の割合を満たさなくなるため（レビューの指摘、2026-12-05）。
                     None if info.mathish() => {

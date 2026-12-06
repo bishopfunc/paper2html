@@ -21,6 +21,7 @@ const MSBM: usize = 4;
 const TIMES_ITALIC: usize = 5;
 const CMBX: usize = 6;
 const SYMBOL: usize = 7;
+const TIMES: usize = 8;
 
 /// 1 ページの入力を組み立てる。
 struct B {
@@ -51,6 +52,7 @@ impl B {
                     font("NimbusRomNo9L-ReguItal", FONT_ITALIC, MathClass::None),
                     font("CMBX10", FONT_BOLD, MathClass::None),
                     font("StandardSymL", 0, MathClass::Symbol),
+                    font("NimbusRomNo9L-Regu", 0, MathClass::None),
                 ],
                 ..Input::default()
             },
@@ -1263,4 +1265,76 @@ proptest! {
             }
         }
     }
+}
+
+// --- 2026-12-07 の崩れ（issue #78） ---
+
+/// 語を 1 文字 5 pt の間隔で、語の間を 5 pt 空けて置く（座標は 0.1 pt 単位）。置いた後の x を返す。
+fn words(b: &mut B, font: usize, x: i32, y: i32, text: &str) -> i32 {
+    let mut x = x;
+    for w in text.split(' ') {
+        for c in w.chars() {
+            b.g(&c.to_string(), font, x, y, 100);
+            x += 50;
+        }
+        x += 50;
+    }
+    x
+}
+
+#[test]
+fn 縦に積んだ_cmex_の縦線の部品を_1_つの縦線にして左右を対にする() {
+    // `large.tex` の `\left| \hat{\theta}_{n} - \theta \right|`：0x0C の字形が 3 つずつ縦に積まれて返った。
+    let mut b = B::new();
+    for y in [960, 1000, 1040] {
+        b.g("\u{c}", CMEX, 1000, y, 100);
+    }
+    b.g("x", CMMI, 1080, 1000, 100);
+    for y in [960, 1000, 1040] {
+        b.g("\u{c}", CMEX, 1160, y, 100);
+    }
+    assert_eq!(b.assemble(true).as_deref(), Ok("\\left| x \\right|"));
+}
+
+#[test]
+fn 制御文字の_cmex_の字形を空白にせず区切りにする() {
+    // DPO の論文の `\bigl\{ … \bigr\}`：ToUnicode のない CMEX の 0x09（`\bigr\}`）はタブの文字として返る。
+    let mut b = B::new();
+    b.g("\u{8}", CMEX, 1000, 920, 100);
+    b.g("x", CMMI, 1060, 1000, 100);
+    b.g("\t", CMEX, 1120, 920, 100);
+    let tex = b.assemble(false).expect("組み立てる");
+    assert!(tex.contains("\\}"), "{tex}");
+}
+
+#[test]
+fn 本文の行の対になる区切りは_上の別行数式と本文の行をまとめない() {
+    // DPO の論文の 3 章：別行数式のすぐ下の本文の行に対になる区切り（`\biggl\{ … \biggr\}`）があり、
+    // 区切りの間に横の中央がある別行数式の行が本文の行と 1 つの候補になり、別行数式が消えていた。
+    let mut b = B::new();
+    b.g("a", CMMI, 2900, 1100, 100);
+    b.g("=", CMR, 2980, 1100, 100);
+    b.g("b", CMMI, 3080, 1100, 100);
+    let body = b.input.glyphs.len();
+    words(
+        &mut b,
+        TIMES,
+        1340,
+        1220,
+        "we have a dataset of comparisons",
+    );
+    b.g("\u{1a}", CMEX, 2700, 1140, 100);
+    b.g("x", CMMI, 2760, 1220, 100);
+    b.g("\u{1b}", CMEX, 3500, 1140, 100);
+    words(&mut b, TIMES, 3600, 1220, "sampled from it");
+    let end = b.input.glyphs.len();
+    let mut ids: Vec<usize> = (body..end).collect();
+    ids.sort_by_key(|&i| b.input.glyphs[i].x);
+    let lines = vec![
+        crate::lines::make_line(&b.input, 0, (0..body).collect()).expect("行"),
+        crate::lines::make_line(&b.input, 0, ids).expect("行"),
+    ];
+    let found = find_display_in_column(&b.input, &lines, d(1340), d(4750), d(100));
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].lines, vec![0]);
 }

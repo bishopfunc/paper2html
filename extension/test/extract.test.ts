@@ -88,6 +88,10 @@ describe('glyphTextKind', () => {
     expect(glyphTextKind('fi')).toBe('base');
     expect(glyphTextKind('𝐱')).toBe('base');
   });
+
+  it('タブや改行の制御文字は空白にせず base にする（CMEX の文字コードがそのまま返った区切り）', () => {
+    for (const c of ['\t', '\n', '\v', '\f', '\r']) expect(glyphTextKind(c)).toBe('base');
+  });
 });
 
 describe('truncateGlyphText', () => {

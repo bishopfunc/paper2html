@@ -139,6 +139,9 @@ const CMEX_DELIMS: &[(u8, Delim, bool, DelimSize)] = &[
     (0x09, Delim::Brace, false, DelimSize::Big1),
     (0x0A, Delim::Angle, true, DelimSize::Big1),
     (0x0B, Delim::Angle, false, DelimSize::Big1),
+    // 縦線は左右が同じ字形なので、左右は組み立ての 9 で、開いた縦線があるかで決める。
+    // `\left|` の伸ばす部品にもなり、組み立ての 0 で縦に積んだ列を 1 つにまとめる（`large.tex`、2026-12-07）。
+    (0x0C, Delim::Vert, true, DelimSize::Big1),
     (0x10, Delim::Paren, true, DelimSize::Big2),
     (0x11, Delim::Paren, false, DelimSize::Big2),
     (0x12, Delim::Paren, true, DelimSize::Big3),
@@ -415,6 +418,13 @@ pub const OPERATOR_NAMES: &[&[u8]] = &[
 /// 演算子の名前か。
 pub fn is_operator_name(s: &[u8]) -> bool {
     OPERATOR_NAMES.contains(&s)
+}
+
+/// 空白の字形の文字か。制御文字（タブ、改行など）は空白に数えない。
+/// ToUnicode のない CMEX の字形は文字コードがそのまま文字になり、cmex10 の 0x09（`\bigr\}`）などがタブや改行の文字になるため
+/// （設計書 5 章「Glyph の分け方」の空白、DPO の論文 arXiv 2305.18290v3 で実測、2026-12-07）。
+pub fn is_space_char(c: char) -> bool {
+    c.is_whitespace() && !c.is_control()
 }
 
 /// 文字列がちょうど 1 文字なら、その文字。

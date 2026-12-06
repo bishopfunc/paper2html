@@ -76,7 +76,7 @@ pub(crate) fn build(
         .glyphs
         .iter()
         .filter_map(|&id| detect::glyph(input, id))
-        .filter(|g| !g.ch.is_some_and(char::is_whitespace) && !g.text.is_empty())
+        .filter(|g| !g.ch.is_some_and(symbols::is_space_char) && !g.text.is_empty())
         .collect();
     let rules: Vec<Rect> = span
         .rules
@@ -99,6 +99,7 @@ pub(crate) fn build(
         display,
         stack: Vec::new(),
     };
+    merge_vert_stacks(&mut b.glyphs, body);
     b.check_delimiter_stacks()?;
     let mut items = Vec::new();
     for k in 0..b.glyphs.len() {
@@ -135,6 +136,56 @@ pub(crate) fn build(
         return Err(MathError::TooDeep);
     }
     Ok(b.tree)
+}
+
+/// 「TeX の組み立て」の 0：cmex10 の縦線（0x0C）を縦に積んだ列を、1 つの縦線の字形にまとめる。
+/// TeX は `\left|` を、縦線の字形を伸ばす部品として縦に積んで描く。まとめずに積んだままにすると、
+/// 区切りの部品の列として組み立てを打ち切り、まとめる前は（ToUnicode のない PDF で）縦線が空白として抽出から落ちていた
+/// （`large.tex` の `\left| \hat{\theta}_{n} - \theta \right|`、2026-12-07）。
+fn merge_vert_stacks(glyphs: &mut Vec<G<'_>>, body: Coord) {
+    let dx = thresholds::DELIM_STACK_DX.of(body);
+    let dy = thresholds::DELIM_STACK_DY.of(body);
+    let mut idx: Vec<usize> = (0..glyphs.len())
+        .filter(|&k| {
+            glyphs
+                .get(k)
+                .is_some_and(|g| g.kind == FontKind::LargeSymbol && g.text == b"\x0c")
+        })
+        .collect();
+    idx.sort_by_key(|&k| glyphs.get(k).map(|g| (g.x, g.y)));
+    let mut remove = vec![false; glyphs.len()];
+    // まとめている列の先頭の位置と、列の最後の部品のベースライン。
+    let mut head: Option<(usize, Coord)> = None;
+    for k in idx {
+        let Some(g) = glyphs.get(k).copied() else {
+            continue;
+        };
+        if let Some((h, last_y)) = head
+            && let Some(hg) = glyphs.get(h).copied()
+            && (i64::from(g.x) - i64::from(hg.x)).abs() <= dx
+            && i64::from(g.y) - i64::from(last_y) > 0
+            && i64::from(g.y) - i64::from(last_y) <= dy
+        {
+            if let Some(slot) = glyphs.get_mut(h) {
+                slot.top = slot.top.min(g.top);
+                slot.bottom = slot.bottom.max(g.bottom);
+                slot.y = slot.y.max(g.y);
+                slot.right = slot.right.max(g.right);
+            }
+            if let Some(r) = remove.get_mut(k) {
+                *r = true;
+            }
+            head = Some((h, g.y));
+        } else {
+            head = Some((k, g.y));
+        }
+    }
+    let mut k = 0;
+    glyphs.retain(|_| {
+        let keep = !remove.get(k).copied().unwrap_or(false);
+        k += 1;
+        keep
+    });
 }
 
 /// 箱の木の深さ（根から葉までの道で、[`Node::Row`] を除いた箱の数の最大）。
@@ -1514,6 +1565,25 @@ impl<'a> Builder<'a> {
         for e in entries {
             match e {
                 Entry::Node(id) => {
+                    if let Some((_, v)) = frames.last_mut() {
+                        v.push(id);
+                    }
+                }
+                // 縦線は左右が同じ字形なので、いちばん内側に開いた縦線があれば右、なければ左とする。
+                Entry::Delim(Delim::Vert, _, size)
+                    if !matches!(frames.last(), Some((Some((Delim::Vert, _)), _))) =>
+                {
+                    if frames.len() > limits::MAX_MATH_DEPTH {
+                        return Err(MathError::TooDeep);
+                    }
+                    frames.push((Some((Delim::Vert, size)), Vec::new()));
+                }
+                Entry::Delim(Delim::Vert, _, _) => {
+                    let Some((Some((left, _)), inner)) = frames.pop() else {
+                        return Err(MathError::Unsupported);
+                    };
+                    let row = self.alloc(Node::Row(inner));
+                    let id = self.alloc(Node::LeftRight(left, row, Delim::Vert));
                     if let Some((_, v)) = frames.last_mut() {
                         v.push(id);
                     }
