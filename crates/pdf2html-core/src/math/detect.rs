@@ -53,9 +53,15 @@ impl G<'_> {
         self.ch.is_some_and(|c| c.is_alphabetic())
     }
 
-    fn is_space(&self) -> bool {
-        self.ch.is_some_and(char::is_whitespace)
+    pub(crate) fn is_space(&self) -> bool {
+        self.ch.is_some_and(is_space_char)
     }
+}
+
+/// 空白の文字か。C0 の制御文字（タブと改行）は、文字の対応のないフォント（CMEX10 の大きい `}` は 0x09）の
+/// 文字コードをそのまま文字にしたものなので、空白にしない（設計書 5 章「空白」）。
+pub(crate) fn is_space_char(c: char) -> bool {
+    c.is_whitespace() && !c.is_control()
 }
 
 /// `a` と `b` の中央。i64 で計算するので桁あふれしない（結果は `a` と `b` の間なので Coord に収まる）。
@@ -778,6 +784,18 @@ impl LineInfo<'_> {
         total > 0 && self.math_count() * 2 >= total
     }
 
+    /// 数式の字形でない、フォントサイズが本文の 0.85 倍以上の英字を含むか（本文の行）。
+    fn body_text(&self, body: Coord) -> bool {
+        self.glyphs
+            .iter()
+            .zip(&self.math)
+            .take(self.body_len())
+            .any(|(g, &m)| {
+                !m && g.is_letter()
+                    && thresholds::SCRIPT_SIZE.ge(i64::from(g.size), i64::from(body))
+            })
+    }
+
     /// 数式の字形が半分以上か、英字を含まない行の断片（別行数式の ∫ の右下の `0` など）。
     fn mathish(&self) -> bool {
         self.math_dominant()
@@ -1041,7 +1059,14 @@ pub(crate) fn find_display(
                         && matches!(symbols::lookup(h.kind, h.text), Sym::Delim(_, false, _))
                 });
                 match partner {
-                    Some(h) => paired.push((g.right, h.x)),
+                    // 本文の行の中で対になった区切り（インライン数式の `\bigl\{…\bigr\}`）も、ほかの行をまとめない。
+                    // 上の別行数式が本文の行にまとまり、数式の字形の割合を満たさなくなるため（DPO の論文の PDF、2026-12-07）。
+                    // 本文の行は、数式の字形でない本文の大きさの英字を含む行とする。下の括弧の説明の文字（`\text` の小さい字）の行は
+                    // 本文の行にしない。
+                    Some(h) if info.mathish() || !info.body_text(body) => {
+                        paired.push((g.right, h.x));
+                    }
+                    Some(_) => {}
                     // 本文の行の区切り（行末で分かれたインライン数式の `\bigl\{`）は cases にしない。
                     // 下の別行数式が本文の行にまとまり、数式の字形の割合を満たさなくなるため（レビューの指摘、2026-12-05）。
                     None if info.mathish() => {

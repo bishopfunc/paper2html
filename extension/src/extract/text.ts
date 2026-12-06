@@ -7,6 +7,8 @@ import { MAX_GLYPH_TEXT_CODEPOINTS } from '../shared/limits.ts';
 
 const COMBINING_START = /^\p{M}/u;
 const SPACE_ONLY = /^\s+$/u;
+/** C0 の制御文字の空白（U+0009〜U+000D）だけの文字列。 */
+const CONTROL_SPACE_ONLY = /^[\t\n\v\f\r]+$/u;
 
 /** 字形の Unicode の分け方。 */
 export type GlyphTextKind =
@@ -22,6 +24,9 @@ export type GlyphTextKind =
 /** 字形の Unicode の種類を決める。 */
 export function glyphTextKind(unicode: string): GlyphTextKind {
   if (unicode === '') return 'empty';
+  // 文字の対応のないフォントの字形は、pdf.js が文字コードをそのまま文字にして返す。
+  // CMEX10 の大きい } （0x09）や ⟨、⟩（0x0A、0x0B）がタブと改行になるので、空白として捨てない（設計書 5 章「空白」）。
+  if (CONTROL_SPACE_ONLY.test(unicode)) return 'base';
   if (SPACE_ONLY.test(unicode)) return 'space';
   if (COMBINING_START.test(unicode)) return 'combining';
   return 'base';
