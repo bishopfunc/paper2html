@@ -1,7 +1,7 @@
 // アイコンを押されたタブの URL から viewer の URL を決める（設計書 7 章「ワンクリック変換」の 2、3、ADR-0003）。
 
 import { describe, expect, it } from 'vitest';
-import { viewerUrlFor } from '../src/background/url.ts';
+import { viewerUrlFor, withClickedAt } from '../src/background/url.ts';
 
 const VIEWER = 'chrome-extension://abc/viewer.html';
 
@@ -39,5 +39,15 @@ describe('viewerUrlFor', () => {
 
   it('タブの URL がなく、ファイルの URL へのアクセスが許可されていれば、何もしない', () => {
     expect(viewerUrlFor(undefined, VIEWER, true)).toBeNull();
+  });
+});
+
+describe('withClickedAt', () => {
+  it('viewer の URL に、押した時刻を clicked として足し、ほかの値は変えない', () => {
+    const url = viewerUrlFor('https://example.com/a.pdf', VIEWER, true);
+    expect(url).not.toBeNull();
+    const out = new URL(withClickedAt(url ?? '', 1_765_000_000_123.9));
+    expect(out.searchParams.get('src')).toBe('https://example.com/a.pdf');
+    expect(out.searchParams.get('clicked')).toBe('1765000000123');
   });
 });

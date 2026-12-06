@@ -74,5 +74,6 @@ ADR（Architecture Decision Record）には、決めたことと、その理由�
 | [0017](0017-speed-per-paper-and-papers-cache.md) | 変換の速さは実在の論文 2 本の 1 本ごとの総合で示し、論文の PDF はリポジトリの外のキャッシュに置く | 承認（ADR-0016 の PDF の置き場を置き換える） |
 | [0018](0018-papers-in-private-repo.md) | ベンチマークの論文の PDF を非公開のリポジトリに置き、キャッシュにないときはそこから取得する | 置き換え（ADR-0019） |
 | [0019](0019-papers-from-public-urls.md) | ベンチマークの論文の PDF は公開の URL からだけ取得し、非公開のリポジトリを使わない | 承認（ADR-0018 を置き換える） |
+| [0020](0020-one-second-from-icon-click.md) | 1 秒の目標を、アイコンを押してから本文と数式を表示し終えるまでにし、PDF の実 URL からの取得を含める | 承認 |
 
 新しい ADR は [0000-template.md](0000-template.md) を写して作る。

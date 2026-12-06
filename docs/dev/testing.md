@@ -12,7 +12,7 @@ E2E の作法は [e2e.md](e2e.md) に分ける。
 | 結合（TypeScript と WASM） | ビルドしたコアの WASM を TypeScript から呼ぶと、決めておいた受け渡しの型の入力から、期待どおりの HTML と TeX ができること。受け渡しの並べ方と上限の定数が TypeScript と Rust で同じこと。生成した TeX と許可リストのコマンドを、KaTeX が例外を出さずに描けること | Vitest（`extension/test/integration/`）。`npm run check` が `npm run build:wasm` の後に流す。KaTeX は `renderToString` で DOM なしに呼ぶ | 動く |
 | 出力の読み直し | 出力の HTML をコアとは別の実装で読んだときに、HTML として正しいこと | 未定 | 道具がなければ飛ばす |
 | E2E | 拡張を読み込んだ Chromium で、テスト用 PDF を変換した viewer の表示 | Playwright（`e2e/`） | 動く |
-| 速さ | `fixtures/pdf/` の各 PDF で、PDF の取得を終えてから本文と数式を表示し終えるまでが 1 秒以内に終わること（設計書 14 章「速さ」、15 章 U16） | `npm run bench`（`bench/`） | 未定 |
+| 速さ | `fixtures/pdf/` の各 PDF で、viewer を開いてから取得を含めて本文と数式を表示し終えるまでが 1 秒以内に終わること。実在の論文は本物の URL から取得して段階ごとに測る（設計書 14 章「速さ」、ADR-0020） | `npm run bench`（`bench/speed/`） | 未定 |
 | 見た目 | 実在の論文（arXiv 1706.03762v7）の表示が元の PDF とどれだけ同じに見えるか。ケースごとのルールの点と VLM の点（設計書 14 章「見た目」、ADR-0016） | `npm run bench:quality`（`bench/quality/`） | `--no-vlm` で、報告を artifact に残す（コア、拡張のコード、bench/quality/ と、表示を変えうる依存を変える PR。条件は `quality-bench.yml` の `paths`） |
 | 証明 | コアの性質（ADR-0006 の候補） | h5i（`proofs/`） | 未定（ADR-0006 は提案） |
 | 手動 | 実在の論文の PDF での変換、本物の Chrome の PDF ビューアのタブからの操作、配布物（zip）として動くこと | 手元の Chrome | 動かさない |

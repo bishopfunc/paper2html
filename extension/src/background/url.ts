@@ -34,6 +34,16 @@ export function viewerUrlFor(
   return withQuery(viewerPage, 'src', tabUrl);
 }
 
+/**
+ * viewer の URL に、アイコンを押した時刻（Date.now() の ms）を clicked として足す（設計書 7 章「ワンクリック変換」の 3、9、ADR-0020）。
+ * viewer は、押してから表示し終えるまでの時間（1 秒の目標と比べる値）を、この時刻から求める。
+ */
+export function withClickedAt(viewerUrl: string, clickedAt: number): string {
+  const url = new URL(viewerUrl);
+  url.searchParams.set('clicked', String(Math.trunc(clickedAt)));
+  return url.href;
+}
+
 function withQuery(page: string, key: string, value: string): string {
   return `${page}?${key}=${encodeURIComponent(value)}`;
 }

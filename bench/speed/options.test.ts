@@ -203,9 +203,10 @@ describe('結果のまとめ', () => {
     title,
     chromium: 'Chrome/159',
     runs: 5,
-    afterFetch: { median, min: median - 10, max: median + 10, first: median + 50 },
+    total: { median, min: median - 10, max: median + 10, first: median + 50 },
+    afterFetch: { median: median - 60, min: median - 70, max: median - 50, first: median },
     readerDocument: null,
-    stages: { 'pdf2html:fetch': 50, 'pdf2html:extract': 200 } as Record<string, number>,
+    stages: { 'pdf2html:download': 50, 'pdf2html:extract': 200 } as Record<string, number>,
     ok: median <= 1000,
   });
 
@@ -228,8 +229,8 @@ describe('結果のまとめ', () => {
   it('論文ごとの表は、総合と段階ごとの中央値を並べ、配るパスの添え字を除く', () => {
     const md = buildSpeedMarkdown({ ...meta, kind: 'papers' }, [result('Attention Is All You Need（local-2.pdf）', 412.34)]);
     expect(md).toContain('### 変換の速さ（論文ごとの総合）');
-    expect(md).toContain('| 論文 | 総合 (ms) | 開いてから表示まで | 取得 | 抽出 | 図の描画 | reader に渡す文書まで | 目標 |');
-    expect(md).toContain('| Attention Is All You Need | **412.3** | — | 50.0 | 200.0 | — | — | 以内 |');
+    expect(md).toContain('| 論文 | 総合 (ms) | 起動 | 取得 | 抽出 | WASM の待ち | 変換 | 組み立て | 描画 | 目標 | 図の描画（目標の外） |');
+    expect(md).toContain('| Attention Is All You Need | **412.3** | — | 50.0 | 200.0 | — | — | — | — | 以内 | — |');
   });
 
   it('個別ケースの表は、fixtures の PDF ごとに見出しを分ける', () => {
