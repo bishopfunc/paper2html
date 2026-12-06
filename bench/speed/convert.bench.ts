@@ -1,10 +1,11 @@
-// fixtures/pdf/ の各 PDF と、引数で渡された手元の PDF の変換の時間を測る（設計書 14 章「速さ」、7 章「ワンクリック変換」の 9、15 章 U16）。
-// 1 秒の目標は、PDF の取得を終えてから本文と数式を表示し終えるまで（pdf2html:after-fetch）に当てる（U16）。
+// fixtures/pdf/ の各 PDF と、引数で渡された手元の PDF の変換の時間を測る（設計書 14 章「速さ」、7 章「ワンクリック変換」の 9）。
+// 1 秒の目標は、viewer を開いて（論文ではアイコンを押して）から、本文と数式を表示し終え、図と画像にする表と数式をすべて
+// 描き終えるまで（pdf2html:complete、pdf2html:complete-since-click）に当てる（ADR-0020、ADR-0024）。
 // 各 PDF を、拡張を読み込んだ新しいコンテキストで決まった回数だけ開き直し、中央値を目標と比べる（1 回目は、拡張を読み込んだ直後の冷えた状態）。
 // 取得の時間（viewer の読み込みの開始から pdf2html:fetched の印まで）と、viewer が記録したほかの measure も出す。
 // 段階ごとの measure（Worker と pdf.js と WASM の読み込み、抽出、複製、変換、KaTeX、最初の描画）は、各段階の担当が viewer に足すと、ここに自動で出る。
-// reader に渡す前に図と画像にする数式をすべて描く時間（pdf2html:render-all）と、取得を終えてから reader に渡す文書ができるまで
-// （pdf2html:reader-document）も出す。1 秒の目標とは比べない（設計書 14 章「速さ」、ADR-0011）。
+// 図と画像にする数式をすべて描く時間（pdf2html:render-all）と、取得を終えてから reader に渡す文書ができるまで
+// （pdf2html:reader-document）も出す。reader に渡す文書は 1 秒の目標とは比べない（設計書 14 章「速さ」、ADR-0011）。
 // 入口は bench/speed/run.ts（npm run bench）で、機種と日付はそちらが出す。結果は PR の本文に書く（docs/dev/testing.md）。
 
 import type { CDPSession, Page } from '@playwright/test';
@@ -38,8 +39,8 @@ if (ONLY_PAPERS && benchExtensionDir !== undefined && benchExtensionDir !== '') 
 /** 1 回の変換で読んだ時間（ms）。 */
 interface Run {
   /**
-   * 1 秒の目標と比べる時間。押した時刻（clicked）があれば押してから表示まで（pdf2html:since-click）、
-   * なければ viewer の読み込みの開始から表示まで（pdf2html:convert、取得を含む）。
+   * 1 秒の目標と比べる時間。押した時刻（clicked）があれば押してから（pdf2html:complete-since-click）、
+   * なければ viewer の読み込みの開始から（pdf2html:complete、取得を含む）、図をすべて描き終えるまで（ADR-0024）。
    */
   total: number;
   /** PDF をどこで取得したか（pdf2html:fetch-source。tab はアイコンを押したタブの中、network は viewer から）。 */
@@ -50,14 +51,14 @@ interface Run {
 }
 
 /**
- * 変換が終わり、reader に渡す文書ができる（pdf2html:after-fetch と pdf2html:reader-document が記録される）か、
+ * 変換が終わり、図をすべて描いて reader に渡す文書ができる（pdf2html:complete と pdf2html:reader-document が記録される）か、
  * エラーの状態になるまで待つ。
  */
 async function waitForConversion(page: Page): Promise<void> {
   const state = () =>
     page.evaluate(() => {
       const recorded = (name: string): boolean => performance.getEntriesByName(name, 'measure').length > 0;
-      if (recorded('pdf2html:after-fetch') && recorded('pdf2html:reader-document')) return 'done';
+      if (recorded('pdf2html:complete') && recorded('pdf2html:reader-document')) return 'done';
       const error = document.querySelector('[data-testid="viewer-error"]');
       return error instanceof HTMLElement && !error.hidden ? `error: ${error.textContent ?? ''}` : 'running';
     });
@@ -78,8 +79,8 @@ async function readRun(page: Page): Promise<Run> {
     source: String((performance.getEntriesByName('pdf2html:fetch-source', 'mark')[0] as PerformanceMark | undefined)?.detail ?? ''),
   }));
   const afterFetch = measures['pdf2html:after-fetch'];
-  const total = measures['pdf2html:since-click'] ?? measures['pdf2html:convert'];
-  if (afterFetch === undefined || total === undefined) throw new Error('pdf2html:after-fetch か pdf2html:convert の measure がない');
+  const total = measures['pdf2html:complete-since-click'] ?? measures['pdf2html:complete'];
+  if (afterFetch === undefined || total === undefined) throw new Error('pdf2html:after-fetch か pdf2html:complete の measure がない');
   return { total, source, afterFetch, fetch: fetched, measures };
 }
 
@@ -91,7 +92,7 @@ async function chromiumVersion(cdp: CDPSession): Promise<string> {
 const ms = (v: number): string => `${v.toFixed(1)} ms`;
 
 for (const target of targets) {
-  test(`${target.title} の変換が、viewer を開いてから取得を含めて 1 秒以内に終わる（${String(RUNS)} 回の中央値）`, async ({
+  test(`${target.title} の変換が、viewer を開いてから取得と図の描画を含めて 1 秒以内に終わる（${String(RUNS)} 回の中央値）`, async ({
     page,
     viewerUrl,
     extensionId,
@@ -191,7 +192,7 @@ for (const target of targets) {
     // 本物の URL の論文は、取得の時間が回線しだいで大きく揺れる（Goldsmiths の 6.8 MB が、同じ日に 1.3〜5.2 秒）ので、
     // 目標を超えても失敗させず、表に「超過」と出す（ADR-0020）。ローカルから配る PDF だけを目標と比べて失敗させる。
     if (url === undefined) {
-      expect(center, `${target.title} の viewer を開いてから表示までの時間の中央値が ${String(TARGET_MS)} ms を超えた`).toBeLessThanOrEqual(
+      expect(center, `${target.title} の viewer を開いてから図を描き終えるまでの時間の中央値が ${String(TARGET_MS)} ms を超えた`).toBeLessThanOrEqual(
         TARGET_MS,
       );
     } else if (center > TARGET_MS) {

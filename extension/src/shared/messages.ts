@@ -19,6 +19,7 @@ import {
   MAX_PAGES,
   MAX_PATHS,
   MAX_PDF_BYTES,
+  MAX_REGIONS_PER_RENDER,
   MAX_RENDER_PX,
   MAX_RENDERED_BLOB_BYTES,
   MAX_RULES,
@@ -82,16 +83,22 @@ export interface LimitPagesRequest {
   end: number;
 }
 
-/** viewer → Worker：ページの一部を描く。 */
-export interface RenderRegionRequest {
-  type: 'renderRegion';
-  requestId: number;
-  kind: RegionKind;
-  index: number;
-  page: number;
+/** 描く範囲（1/64 pt）と、描く幅と高さ（px）。 */
+export interface RegionSpec {
   rect: RectUnits;
   width: number;
   height: number;
+}
+
+/**
+ * viewer → Worker：同じページの範囲を、まとめて描く（設計書 7 章「描き方」、ADR-0024）。
+ * Worker は、範囲を合わせた矩形を 1 回描いてから範囲ごとに切り分け、regionsRendered で regions と同じ順に返す。
+ */
+export interface RenderRegionsRequest {
+  type: 'renderRegions';
+  requestId: number;
+  page: number;
+  regions: RegionSpec[];
 }
 
 export type WorkerRequest =
@@ -100,7 +107,7 @@ export type WorkerRequest =
   | LoadRequest
   | ExtractPagesRequest
   | LimitPagesRequest
-  | RenderRegionRequest;
+  | RenderRegionsRequest;
 
 /** Worker → viewer：抽出の結果。 */
 export interface ExtractedResponse {
@@ -128,13 +135,11 @@ export interface PagesLimitedResponse {
   end: number;
 }
 
-/** Worker → viewer：描いた画像。 */
-export interface RegionRenderedResponse {
-  type: 'regionRendered';
+/** Worker → viewer：描いた画像。blobs は renderRegions の regions と同じ順で、描けなかった範囲は null。 */
+export interface RegionsRenderedResponse {
+  type: 'regionsRendered';
   requestId: number;
-  kind: RegionKind;
-  index: number;
-  blob: Blob;
+  blobs: (Blob | null)[];
 }
 
 /**
@@ -150,7 +155,7 @@ export type FailureKind = 'parse' | 'password' | 'limit' | 'render';
 export interface FailedResponse {
   type: 'failed';
   kind: FailureKind;
-  /** renderRegion の失敗では必ず入れ、extractPages の失敗（parse か limit）でも入れる。extract、open、load の失敗では入れない。 */
+  /** renderRegions の失敗では必ず入れ、extractPages の失敗（parse か limit）でも入れる。extract、open、load の失敗では入れない。 */
   requestId?: number;
   /** limit のとき、超えた項目（convert.ts の LIMIT_LABELS のキー）。 */
   limitItem?: string;
@@ -170,7 +175,7 @@ export type WorkerResponse =
   | LoadedResponse
   | PagesExtractedResponse
   | PagesLimitedResponse
-  | RegionRenderedResponse
+  | RegionsRenderedResponse
   | FailedResponse
   | ProgressResponse;
 
@@ -181,7 +186,6 @@ export interface PageRange {
 }
 
 const FAILURE_KINDS: readonly string[] = ['parse', 'password', 'limit', 'render'];
-const REGION_KINDS: readonly string[] = ['figure', 'math'];
 
 function isRecord(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -239,6 +243,24 @@ function parseRect(v: unknown): RectUnits | null {
   return { x, y, w, h };
 }
 
+function parseRegionSpec(v: unknown): RegionSpec | null {
+  if (!isRecord(v)) return null;
+  const { width, height } = v;
+  const rect = parseRect(v['rect']);
+  if (
+    rect === null ||
+    !isIndex(width) ||
+    !isIndex(height) ||
+    width < 1 ||
+    height < 1 ||
+    width > MAX_RENDER_PX ||
+    height > MAX_RENDER_PX
+  ) {
+    return null;
+  }
+  return { rect, width, height };
+}
+
 /**
  * Worker が受け取るメッセージを確かめる。
  * @param origin Worker のオリジン（self.location.origin）。資源の URL はこのオリジンに限る。
@@ -267,36 +289,25 @@ export function parseWorkerRequest(data: unknown, origin: string): WorkerRequest
       if (!isIndex(requestId) || !isIndex(end) || end < 1 || end > MAX_PAGES) return null;
       return { type: 'limitPages', requestId, end };
     }
-    case 'renderRegion': {
-      const { requestId, kind, index, page, width, height } = data;
-      const rect = parseRect(data['rect']);
+    case 'renderRegions': {
+      const { requestId, page, regions } = data;
       if (
         !isIndex(requestId) ||
-        typeof kind !== 'string' ||
-        !REGION_KINDS.includes(kind) ||
-        !isIndex(index) ||
         !isIndex(page) ||
         page >= MAX_PAGES ||
-        rect === null ||
-        !isIndex(width) ||
-        !isIndex(height) ||
-        width < 1 ||
-        height < 1 ||
-        width > MAX_RENDER_PX ||
-        height > MAX_RENDER_PX
+        !Array.isArray(regions) ||
+        regions.length < 1 ||
+        regions.length > MAX_REGIONS_PER_RENDER
       ) {
         return null;
       }
-      return {
-        type: 'renderRegion',
-        requestId,
-        kind: kind as RegionKind,
-        index,
-        page,
-        rect,
-        width,
-        height,
-      };
+      const specs: RegionSpec[] = [];
+      for (const region of regions as unknown[]) {
+        const spec = parseRegionSpec(region);
+        if (spec === null) return null;
+        specs.push(spec);
+      }
+      return { type: 'renderRegions', requestId, page, regions: specs };
     }
     default:
       return null;
@@ -374,16 +385,17 @@ export function isExtractedChunk(v: unknown, range: PageRange): v is Extracted {
 }
 
 /**
- * viewer が受け取るメッセージを確かめる。許可リストは extracted、loaded、pagesExtracted、pagesLimited、regionRendered、failed、progress。
+ * viewer が受け取るメッセージを確かめる。許可リストは extracted、loaded、pagesExtracted、pagesLimited、regionsRendered、failed、progress。
  * progress は、type、done、total のほかのキーがなく、ページの数が 1 以上 MAX_PAGES 以下で、
  * 処理し終えた数がページの数以下のときだけ受け取る。
- * @param pending 送った renderRegion の要求の ID。regionRendered と、render の failed は、この中の ID のときだけ受け取る。
+ * @param pending 送った renderRegions の要求の ID と、頼んだ範囲の数。regionsRendered と、render の failed は、この中の ID のときだけ受け取り、
+ *   regionsRendered の blobs は頼んだ範囲の数と同じ長さのときだけ受け取る。
  * @param pagesPending 送った extractPages の要求の ID と範囲。pagesExtracted、pagesLimited と、要求の ID のある parse と limit の failed は、
  *   この中の ID のときだけ受け取る。
  */
 export function parseWorkerResponse(
   data: unknown,
-  pending: ReadonlySet<number>,
+  pending: ReadonlyMap<number, number>,
   pagesPending: ReadonlyMap<number, PageRange> = new Map(),
 ): WorkerResponse | null {
   if (!isRecord(data)) return null;
@@ -414,21 +426,25 @@ export function parseWorkerResponse(
       if (range === undefined || end <= range.start || end > range.end) return null;
       return { type: 'pagesLimited', requestId, end };
     }
-    case 'regionRendered': {
-      const { requestId, kind, index, blob } = data;
-      if (
-        !isIndex(requestId) ||
-        !pending.has(requestId) ||
-        typeof kind !== 'string' ||
-        !REGION_KINDS.includes(kind) ||
-        !isIndex(index) ||
-        !(blob instanceof Blob) ||
-        (blob.type !== 'image/webp' && blob.type !== 'image/png') ||
-        blob.size > MAX_RENDERED_BLOB_BYTES
-      ) {
-        return null;
+    case 'regionsRendered': {
+      const { requestId, blobs } = data;
+      if (!isIndex(requestId) || !Array.isArray(blobs) || blobs.length !== pending.get(requestId)) return null;
+      const out: (Blob | null)[] = [];
+      for (const blob of blobs as unknown[]) {
+        if (blob === null) {
+          out.push(null);
+          continue;
+        }
+        if (
+          !(blob instanceof Blob) ||
+          (blob.type !== 'image/webp' && blob.type !== 'image/png') ||
+          blob.size > MAX_RENDERED_BLOB_BYTES
+        ) {
+          return null;
+        }
+        out.push(blob);
       }
-      return { type: 'regionRendered', requestId, kind: kind as RegionKind, index, blob };
+      return { type: 'regionsRendered', requestId, blobs: out };
     }
     case 'failed': {
       const { kind, requestId, limitItem, limit } = data;

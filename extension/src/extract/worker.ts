@@ -1,5 +1,5 @@
 // 抽出 Worker の入口。viewer からのメッセージを確かめ、pdf.js で PDF を開いて受け渡しの型を返し、
-// 頼まれた図の範囲を描く（設計書 3 章、6 章「viewer と抽出 Worker」、7 章「描き方」）。
+// 頼まれた図の範囲を、ページごとにまとめて描く（設計書 3 章、6 章「viewer と抽出 Worker」、7 章「描き方」、ADR-0024）。
 // 長い PDF では、load で開いて extractPages で頼まれたページの範囲ずつ返す（6 章「ページごとの抽出の並列」、ADR-0011）。
 //
 // pdf.js の設定は設計書 5 章「pdf.js の設定」に従う。
@@ -16,21 +16,21 @@ import {
   type ExtractPagesRequest,
   type FailedResponse,
   type PdfjsResources,
-  type RenderRegionRequest,
+  type RenderRegionsRequest,
   type WorkerResponse,
 } from '../shared/messages.ts';
 import { NoFilterFactory, OffscreenCanvasFactory } from './canvas.ts';
 import { extractDocument, extractPages, limitEnd, newExtractCache, type ExtractCache, type PagesControl } from './extract.ts';
 import { LimitError, transferables } from './pack.ts';
-import { renderRegion } from './render.ts';
+import { renderRegions } from './render.ts';
 
 declare const self: DedicatedWorkerGlobalScope;
 
-/** 開いている文書。open と extract が差し替え、renderRegion はこれを待ってから描く。 */
+/** 開いている文書。open と extract が差し替え、renderRegions はこれを待ってから描く。 */
 let current: Promise<PDFDocumentProxy> | null = null;
 /** 開いている文書で、かたまりをまたいで持つフォントと画像の画素数（extract.ts の ExtractCache）。文書を開き直したら作り直す。 */
 let cache: ExtractCache = newExtractCache();
-/** renderRegion と extractPages を 1 つずつ処理するための列（前の処理を待ってから次を始める）。 */
+/** renderRegions と extractPages を 1 つずつ処理するための列（前の処理を待ってから次を始める）。 */
 let queue: Promise<void> = Promise.resolve();
 /** 処理中の extractPages。limitPages が終わりを縮める（ADR-0022）。 */
 let active: { requestId: number; start: number; control: PagesControl } | null = null;
@@ -128,7 +128,7 @@ function limit(requestId: number, end: number): void {
   post({ type: 'pagesLimited', requestId, end: limitEnd(active.control, active.start, end) });
 }
 
-async function render(request: RenderRegionRequest): Promise<void> {
+async function render(request: RenderRegionsRequest): Promise<void> {
   const fail = (): void => {
     post({ type: 'failed', kind: 'render', requestId: request.requestId });
   };
@@ -148,14 +148,8 @@ async function render(request: RenderRegionRequest): Promise<void> {
     if (request.page < 0 || request.page >= doc.numPages) throw new Error('ページの番号が範囲外');
     const page = await doc.getPage(request.page + 1);
     // pdf.js の型は描画先を HTMLCanvasElement としているが、Worker の中では OffscreenCanvas に描く（15 章 U11）。
-    const blob = await renderRegion(page, request.rect, request.width, request.height);
-    post({
-      type: 'regionRendered',
-      requestId: request.requestId,
-      kind: request.kind,
-      index: request.index,
-      blob,
-    });
+    const blobs = await renderRegions(page, request.regions);
+    post({ type: 'regionsRendered', requestId: request.requestId, blobs });
   } catch {
     // 例外の文言には PDF の中身が入りうるので、viewer には種類だけを返す（docs/dev/security.md「秘密情報」）。
     fail();
@@ -217,7 +211,7 @@ self.addEventListener('message', (event: MessageEvent<unknown>) => {
       });
       break;
     }
-    case 'renderRegion': {
+    case 'renderRegions': {
       // open を処理し終えてから描く（render の中で current を待つ）。描画は 1 つずつにする。
       queue = queue.then(() => render(request));
       break;

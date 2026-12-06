@@ -59,13 +59,13 @@ ADR（Architecture Decision Record）には、決めたことと、その理由�
 | [0002](0002-pdfjs-extract-rust-layout.md) | PDF の読み込みは pdf.js が、段組みの解析から HTML の組み立てまでは Rust/WASM が受け持つ | 承認 |
 | [0003](0003-toolbar-action-and-minimal-permissions.md) | ツールバーのアイコンを起点にし、Chrome Web Store に出せる最小の権限にする | 承認（ADR-0007 が補う） |
 | [0004](0004-math-to-tex-with-katex.md) | 数式は字形の位置とフォントから TeX を組み立て、KaTeX で描く | 承認 |
-| [0005](0005-image-size-optimization.md) | 画像は表示の大きさに合わせて縮め、WebP にして埋め込む | 承認 |
+| [0005](0005-image-size-optimization.md) | 画像は表示の大きさに合わせて縮め、WebP にして埋め込む | 承認（品質を ADR-0024 が置き換える） |
 | [0006](0006-verifiable-core-with-h5i.md) | Rust のコアを Aeneas が扱える書き方にし、h5i で性質を証明する | 提案 |
 | [0007](0007-file-urls-via-optional-permission.md) | file:// の PDF は、optional_host_permissions の file:///* を viewer のボタンで求めてから読む | 承認（ADR-0003 を補う） |
 | [0008](0008-reader-page-on-github-pages.md) | 変換した論文を、GitHub Pages の表示用のページにブラウザの中で渡して開けるようにする | 承認（ADR-0001 を補う。起点を ADR-0009 が、URL を ADR-0012 が置き換える） |
 | [0009](0009-open-reader-automatically.md) | 変換を終えたら、ボタンを押さなくても GitHub Pages の reader を自動で開く | 承認（ADR-0008 の「渡し方」の起点を置き換える。viewer のタブを残す決定を ADR-0010 が置き換える） |
 | [0010](0010-close-viewer-after-reader-shows.md) | reader が論文を表示したら、viewer のタブを自分で閉じる | 承認（ADR-0009 の viewer のタブを残す決定を置き換える） |
-| [0011](0011-parallel-workers.md) | 図の描画とページの抽出を、複数の抽出 Worker で並列にする | 承認 |
+| [0011](0011-parallel-workers.md) | 図の描画とページの抽出を、複数の抽出 Worker で並列にする | 承認（同時に描く数を ADR-0024 が置き換える） |
 | [0012](0012-rename-repository-paper2html.md) | リポジトリ名を paper2html にし、reader の URL を https://bishopfunc.github.io/paper2html/reader/ にする | 承認（ADR-0008 の reader の URL を置き換える） |
 | [0013](0013-sizes-like-pdf-at-125-percent.md) | 本文、図、表、数式、キャプションを、Chrome で PDF を 125% で見たときの大きさにする | 承認（倍率を ADR-0014 が置き換える） |
 | [0014](0014-sizes-like-pdf-at-150-percent.md) | 本文、図、表、数式、キャプションの基準の倍率を、PDF を 150% で見たときにする | 承認（倍率を ADR-0023 が置き換える） |
@@ -74,9 +74,10 @@ ADR（Architecture Decision Record）には、決めたことと、その理由�
 | [0017](0017-speed-per-paper-and-papers-cache.md) | 変換の速さは実在の論文 2 本の 1 本ごとの総合で示し、論文の PDF はリポジトリの外のキャッシュに置く | 承認（ADR-0016 の PDF の置き場を置き換える） |
 | [0018](0018-papers-in-private-repo.md) | ベンチマークの論文の PDF を非公開のリポジトリに置き、キャッシュにないときはそこから取得する | 置き換え（ADR-0019） |
 | [0019](0019-papers-from-public-urls.md) | ベンチマークの論文の PDF は公開の URL からだけ取得し、非公開のリポジトリを使わない | 承認（ADR-0018 を置き換える） |
-| [0020](0020-one-second-from-icon-click.md) | 1 秒の目標を、アイコンを押してから本文と数式を表示し終えるまでにし、PDF の実 URL からの取得を含める | 承認 |
+| [0020](0020-one-second-from-icon-click.md) | 1 秒の目標を、アイコンを押してから本文と数式を表示し終えるまでにし、PDF の実 URL からの取得を含める | 承認（目標の終わりを ADR-0024 が置き換える） |
 | [0021](0021-fetch-pdf-in-clicked-tab.md) | アイコンを押したタブの中で PDF を取得するため、`scripting` の権限を足す | 承認（ADR-0003 の権限に `scripting` を足す） |
 | [0022](0022-extract-work-stealing.md) | ページごとの抽出で、手の空いた Worker がほかの Worker のまだ始めていないページを引き取る | 承認（ADR-0011 のかたまりの割り振りに足す） |
 | [0023](0023-sizes-like-pdf-at-125-percent-again.md) | 本文、図、表、数式、キャプションの基準の倍率を、PDF を 125% で見たときに戻す | 承認（ADR-0014 の倍率を置き換える） |
+| [0024](0024-count-figures-in-one-second.md) | 1 秒の目標に、図と画像にする表と数式をすべて描き終えるまでを含め、同じページの図をまとめて 1 回で描く | 承認（ADR-0020 の目標の終わり、ADR-0005 の品質、ADR-0011 の同時に描く数を置き換える） |
 
 新しい ADR は [0000-template.md](0000-template.md) を写して作る。

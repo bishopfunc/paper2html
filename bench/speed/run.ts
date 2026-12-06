@@ -95,7 +95,7 @@ console.log(`日付：${date}`);
 console.log(`機種：${machine}`);
 console.log(`Node：${process.version}`);
 console.log(
-  `測り方：各 PDF を ${String(options.runs)} 回開き、取得を終えてから本文と数式を表示し終えるまで（pdf2html:after-fetch）の中央値を ${String(TARGET_MS)} ms と比べる`,
+  `測り方：各 PDF を ${String(options.runs)} 回開き、viewer を開いて（論文ではアイコンを押して）から、本文と数式を表示し終え、図と画像にする表と数式をすべて描き終えるまで（pdf2html:complete）の中央値を ${String(TARGET_MS)} ms と比べる`,
 );
 if (options.pdfs.length > 0) console.log(`手元の PDF：${options.pdfs.map((p) => p.label).join('、')}`);
 console.log('');

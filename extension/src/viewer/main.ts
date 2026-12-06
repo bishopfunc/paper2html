@@ -220,7 +220,7 @@ function startRegions(targets: RegionTarget[], client: ExtractClient): RegionRen
   // 描く対象が 1 つ以下なら、同時に描くものがないので、描画の補助の Worker を止める（ADR-0011）。
   if (targets.length < 2) client.stopHelper();
   const renderer = new RegionRenderer(targets, {
-    render: (request) => client.renderRegion(request),
+    render: (requests) => client.renderRegions(requests),
     createObserver: createViewportObserver,
     createObjectURL: (blob) => URL.createObjectURL(blob),
     revokeObjectURL: (url) => {
@@ -322,7 +322,7 @@ async function readerTabPlacement(): Promise<Pick<chrome.tabs.CreateProperties, 
  * 変換を終えたら 1 回だけ自動で開き（ADR-0009）、ボタンは開き直すために残す。
  * 自動で開けなかったときも自動では開き直さず、ボタンの右に文言を出す（タブを開き続けないため。ADR-0009）。
  */
-function setupOpenReader(output: ConvertOutput, renderer: RegionRenderer): void {
+function setupOpenReader(output: ConvertOutput, renderer: RegionRenderer, onFirstRendered: (end: number) => void): void {
   // bench が読む時間は、自動で開く 1 回目だけ記録する（押して開き直したときの時間を混ぜないため。設計書 14 章「速さ」）。
   let measured = false;
   const open = (): void => {
@@ -337,7 +337,11 @@ function setupOpenReader(output: ConvertOutput, renderer: RegionRenderer): void 
         const regions = await renderer.renderAll((done, total) => {
           if (total > 0) ui.openReader.textContent = `図を描いています（${String(done)}/${String(total)}）`;
         });
-        if (measure) performance.measure('pdf2html:render-all', { start: renderStart, end: performance.now() });
+        if (measure) {
+          const renderEnd = performance.now();
+          performance.measure('pdf2html:render-all', { start: renderStart, end: renderEnd });
+          onFirstRendered(renderEnd);
+        }
         ui.openReader.textContent = READER_OPENING_LABEL;
         const result = await buildReaderDocument(output, regions, document);
         if (measure) performance.measure('pdf2html:reader-document', { start: 'pdf2html:fetched', end: performance.now() });
@@ -487,17 +491,32 @@ async function convertPdf(src: URL): Promise<void> {
     setupReferenceCards(ui.article, { prefix: 'viewer', onOpen: (item) => renderer?.renderWithin(item) });
     setProgress('done');
     hideProgress();
+    // 図と画像にする表と数式は、最初の描画を待たずに描き始める。抽出 Worker が描く間に、viewer は最初の描画を進められるため（ADR-0024）。
+    // 変換を終えたら reader に渡すので（ADR-0009）、ここで図と画像にする数式をすべて描き始める。
+    // 1 秒の目標の終わりは、本文と数式を表示し終えた時点と、すべて描き終えた時点の遅いほうにする（設計書 2 章「速さの基準」、ADR-0024）。
+    let paintEnd: number | null = null;
+    let renderEnd: number | null = null;
+    const measureComplete = (): void => {
+      if (paintEnd === null || renderEnd === null) return;
+      const end = Math.max(paintEnd, renderEnd);
+      performance.measure('pdf2html:complete', { start: 0, end });
+      // 押した時点は viewer の読み込みより前なので、start 0 からの長さとして記録する（duration だけを読む）。
+      if (clickToViewer !== null) performance.measure('pdf2html:complete-since-click', { start: 0, duration: clickToViewer + end });
+    };
+    renderer = startRegions(article.targets, client);
+    setupOpenReader(output, renderer, (end) => {
+      renderEnd = end;
+      measureComplete();
+    });
     await afterFirstPaint();
     // 題名、目次、本文を差し込み、最初に描き終えるまで。
     const done = measureSince('pdf2html:paint', buildEnd);
     performance.measure('pdf2html:convert', { start: 0, end: done });
     performance.measure('pdf2html:after-fetch', { start: 'pdf2html:fetched', end: done });
-    // アイコンを押してから表示し終えるまで。1 秒の目標と比べる値（設計書 2 章「速さの基準」、ADR-0020）。
-    // 押した時点は viewer の読み込みより前なので、start 0 からの長さとして記録する（duration だけを読む）。
+    // アイコンを押してから本文と数式を表示し終えるまで（ADR-0020）。目標は図の描画も含めた pdf2html:complete-since-click と比べる（ADR-0024）。
     if (clickToViewer !== null) performance.measure('pdf2html:since-click', { start: 0, duration: clickToViewer + done });
-    // 図と画像にする数式の描画は、変換の 1 秒に含めない（設計書 7 章「描き方」、U4）。
-    renderer = startRegions(article.targets, client);
-    setupOpenReader(output, renderer);
+    paintEnd = done;
+    measureComplete();
   } catch (e) {
     client.release();
     showError(toViewerError(e), src);

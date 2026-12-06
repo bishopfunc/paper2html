@@ -55,75 +55,78 @@ describe('parseWorkerRequest（セキュリティ）', () => {
     expect(parseWorkerRequest('extract', ORIGIN)).toBeNull();
   });
 
-  it('描く画素数が上限の 4096 px を超える renderRegion を捨てる', () => {
-    const base = {
-      type: 'renderRegion',
-      requestId: 1,
-      kind: 'figure',
-      index: 0,
-      page: 0,
-      rect: { x: 0, y: 0, w: 64, h: 64 },
-      width: 4096,
-      height: 10,
-    };
-    expect(parseWorkerRequest(base, ORIGIN)).not.toBeNull();
-    expect(parseWorkerRequest({ ...base, width: 4097 }, ORIGIN)).toBeNull();
+  it('描く画素数が上限の 4096 px を超える範囲を含む renderRegions を捨てる', () => {
+    const region = { rect: { x: 0, y: 0, w: 64, h: 64 }, width: 4096, height: 10 };
+    const base = { type: 'renderRegions', requestId: 1, page: 0, regions: [region, region] };
+    expect(parseWorkerRequest(base, ORIGIN)).toEqual(base);
+    expect(parseWorkerRequest({ ...base, regions: [region, { ...region, width: 4097 }] }, ORIGIN)).toBeNull();
+  });
+
+  it('範囲が 0 個か、上限の 256 個を超える renderRegions を捨てる', () => {
+    const region = { rect: { x: 0, y: 0, w: 64, h: 64 }, width: 10, height: 10 };
+    const base = { type: 'renderRegions', requestId: 1, page: 0 };
+    expect(parseWorkerRequest({ ...base, regions: Array.from({ length: 256 }, () => region) }, ORIGIN)).not.toBeNull();
+    expect(parseWorkerRequest({ ...base, regions: Array.from({ length: 257 }, () => region) }, ORIGIN)).toBeNull();
+    expect(parseWorkerRequest({ ...base, regions: [] }, ORIGIN)).toBeNull();
+    expect(parseWorkerRequest({ ...base, regions: region }, ORIGIN)).toBeNull();
   });
 });
 
 describe('parseWorkerResponse（セキュリティ）', () => {
   it('形の正しい extracted を受け取る', () => {
     const data = extracted();
-    expect(parseWorkerResponse({ type: 'extracted', data }, new Set())).toEqual({ type: 'extracted', data });
+    expect(parseWorkerResponse({ type: 'extracted', data }, new Map())).toEqual({ type: 'extracted', data });
   });
 
   it('区切りの数が文字列の数と合わない extracted を捨てる', () => {
     const data = { ...extracted(), offsets: new Int32Array([0, 1]) };
-    expect(parseWorkerResponse({ type: 'extracted', data }, new Set())).toBeNull();
+    expect(parseWorkerResponse({ type: 'extracted', data }, new Map())).toBeNull();
   });
 
-  it('送っていない要求の ID を持つ regionRendered を捨てる', () => {
+  it('送っていない要求の ID を持つ regionsRendered と、頼んだ範囲の数と blobs の数が違う regionsRendered を捨てる', () => {
     const blob = new Blob([new Uint8Array(4)], { type: 'image/webp' });
-    const message = { type: 'regionRendered', requestId: 7, kind: 'figure', index: 0, blob };
-    expect(parseWorkerResponse(message, new Set([7]))).not.toBeNull();
-    expect(parseWorkerResponse(message, new Set([8]))).toBeNull();
+    const message = { type: 'regionsRendered', requestId: 7, blobs: [blob, null] };
+    expect(parseWorkerResponse(message, new Map([[7, 2]]))).toEqual(message);
+    expect(parseWorkerResponse(message, new Map([[8, 2]]))).toBeNull();
+    expect(parseWorkerResponse(message, new Map([[7, 1]]))).toBeNull();
+    expect(parseWorkerResponse(message, new Map([[7, 3]]))).toBeNull();
   });
 
-  it('type が image/webp でも image/png でもない Blob の regionRendered を捨てる', () => {
+  it('type が image/webp でも image/png でもない Blob と、Blob でも null でもない値を含む regionsRendered を捨てる', () => {
     for (const type of ['image/svg+xml', 'text/html', '']) {
       const blob = new Blob(['<svg/>'], { type });
-      expect(
-        parseWorkerResponse({ type: 'regionRendered', requestId: 1, kind: 'figure', index: 0, blob }, new Set([1])),
-      ).toBeNull();
+      expect(parseWorkerResponse({ type: 'regionsRendered', requestId: 1, blobs: [blob] }, new Map([[1, 1]]))).toBeNull();
     }
+    expect(parseWorkerResponse({ type: 'regionsRendered', requestId: 1, blobs: ['x'] }, new Map([[1, 1]]))).toBeNull();
+    expect(parseWorkerResponse({ type: 'regionsRendered', requestId: 1, blobs: {} }, new Map([[1, 1]]))).toBeNull();
   });
 
-  it('render の failed は送った renderRegion の要求の ID を持つときだけ受け取り、ほかの failed は renderRegion の要求の ID を持てない', () => {
-    expect(parseWorkerResponse({ type: 'failed', kind: 'render', requestId: 3 }, new Set([3]))).toEqual({
+  it('render の failed は送った renderRegions の要求の ID を持つときだけ受け取り、ほかの failed は renderRegions の要求の ID を持てない', () => {
+    expect(parseWorkerResponse({ type: 'failed', kind: 'render', requestId: 3 }, new Map([[3, 1]]))).toEqual({
       type: 'failed',
       kind: 'render',
       requestId: 3,
     });
-    expect(parseWorkerResponse({ type: 'failed', kind: 'render' }, new Set([3]))).toBeNull();
-    expect(parseWorkerResponse({ type: 'failed', kind: 'parse', requestId: 3 }, new Set([3]))).toBeNull();
+    expect(parseWorkerResponse({ type: 'failed', kind: 'render' }, new Map([[3, 1]]))).toBeNull();
+    expect(parseWorkerResponse({ type: 'failed', kind: 'parse', requestId: 3 }, new Map([[3, 1]]))).toBeNull();
   });
 
   it('上限の項目と値のない limit の failed を捨てる', () => {
-    expect(parseWorkerResponse({ type: 'failed', kind: 'limit' }, new Set())).toBeNull();
+    expect(parseWorkerResponse({ type: 'failed', kind: 'limit' }, new Map())).toBeNull();
     expect(
-      parseWorkerResponse({ type: 'failed', kind: 'limit', limitItem: 'pages', limit: 500 }, new Set()),
+      parseWorkerResponse({ type: 'failed', kind: 'limit', limitItem: 'pages', limit: 500 }, new Map()),
     ).toEqual({ type: 'failed', kind: 'limit', limitItem: 'pages', limit: 500 });
   });
 });
 
 describe('parseWorkerResponse の progress（セキュリティ）', () => {
   it('処理し終えたページの数とページの数を持つ progress を受け取る', () => {
-    expect(parseWorkerResponse({ type: 'progress', done: 0, total: 1 }, new Set())).toEqual({
+    expect(parseWorkerResponse({ type: 'progress', done: 0, total: 1 }, new Map())).toEqual({
       type: 'progress',
       done: 0,
       total: 1,
     });
-    expect(parseWorkerResponse({ type: 'progress', done: 500, total: 500 }, new Set())).toEqual({
+    expect(parseWorkerResponse({ type: 'progress', done: 500, total: 500 }, new Map())).toEqual({
       type: 'progress',
       done: 500,
       total: 500,
@@ -141,21 +144,21 @@ describe('parseWorkerResponse の progress（セキュリティ）', () => {
       [1, Number.POSITIVE_INFINITY],
       [undefined, 3],
     ]) {
-      expect(parseWorkerResponse({ type: 'progress', done, total }, new Set())).toBeNull();
+      expect(parseWorkerResponse({ type: 'progress', done, total }, new Map())).toBeNull();
     }
   });
 
   it('done が total を超える progress を捨てる', () => {
-    expect(parseWorkerResponse({ type: 'progress', done: 4, total: 3 }, new Set())).toBeNull();
+    expect(parseWorkerResponse({ type: 'progress', done: 4, total: 3 }, new Map())).toBeNull();
   });
 
   it('total が 0 か、ページの数の上限の 500 を超える progress を捨てる', () => {
-    expect(parseWorkerResponse({ type: 'progress', done: 0, total: 0 }, new Set())).toBeNull();
-    expect(parseWorkerResponse({ type: 'progress', done: 1, total: 501 }, new Set())).toBeNull();
+    expect(parseWorkerResponse({ type: 'progress', done: 0, total: 0 }, new Map())).toBeNull();
+    expect(parseWorkerResponse({ type: 'progress', done: 1, total: 501 }, new Map())).toBeNull();
   });
 
   it('type、done、total のほかのキーを持つ progress を捨てる', () => {
-    expect(parseWorkerResponse({ type: 'progress', done: 1, total: 3, html: '<img>' }, new Set())).toBeNull();
+    expect(parseWorkerResponse({ type: 'progress', done: 1, total: 3, html: '<img>' }, new Map())).toBeNull();
   });
 });
 
@@ -219,45 +222,45 @@ describe('ページごとの抽出のメッセージ（セキュリティ）', (
 
   it('pagesLimited は送った extractPages の要求の ID で、縮めた終わりが範囲の始まりより後で終わり以下のときだけ受け取る（ADR-0022）', () => {
     const pending = new Map([[7, { start: 4, end: 12 }]]);
-    expect(parseWorkerResponse({ type: 'pagesLimited', requestId: 7, end: 8 }, new Set(), pending)).toEqual({
+    expect(parseWorkerResponse({ type: 'pagesLimited', requestId: 7, end: 8 }, new Map(), pending)).toEqual({
       type: 'pagesLimited',
       requestId: 7,
       end: 8,
     });
-    expect(parseWorkerResponse({ type: 'pagesLimited', requestId: 7, end: 12 }, new Set(), pending)).not.toBeNull();
-    expect(parseWorkerResponse({ type: 'pagesLimited', requestId: 7, end: 5 }, new Set(), pending)).not.toBeNull();
-    // 範囲の外、ページを残さない、ID が違う、renderRegion の要求の ID である、整数でない
+    expect(parseWorkerResponse({ type: 'pagesLimited', requestId: 7, end: 12 }, new Map(), pending)).not.toBeNull();
+    expect(parseWorkerResponse({ type: 'pagesLimited', requestId: 7, end: 5 }, new Map(), pending)).not.toBeNull();
+    // 範囲の外、ページを残さない、ID が違う、renderRegions の要求の ID である、整数でない
     for (const end of [13, 4, 3, 8.5, '8']) {
-      expect(parseWorkerResponse({ type: 'pagesLimited', requestId: 7, end }, new Set(), pending)).toBeNull();
+      expect(parseWorkerResponse({ type: 'pagesLimited', requestId: 7, end }, new Map(), pending)).toBeNull();
     }
-    expect(parseWorkerResponse({ type: 'pagesLimited', requestId: 8, end: 8 }, new Set(), pending)).toBeNull();
-    expect(parseWorkerResponse({ type: 'pagesLimited', requestId: 7, end: 8 }, new Set([7]))).toBeNull();
+    expect(parseWorkerResponse({ type: 'pagesLimited', requestId: 8, end: 8 }, new Map(), pending)).toBeNull();
+    expect(parseWorkerResponse({ type: 'pagesLimited', requestId: 7, end: 8 }, new Map([[7, 1]]))).toBeNull();
   });
 
   it('loaded はページの数が 0 以上でページ数の上限以下のときだけ受け取る', () => {
-    expect(parseWorkerResponse({ type: 'loaded', numPages: 57 }, new Set())).toEqual({ type: 'loaded', numPages: 57 });
-    expect(parseWorkerResponse({ type: 'loaded', numPages: 0 }, new Set())).toEqual({ type: 'loaded', numPages: 0 });
+    expect(parseWorkerResponse({ type: 'loaded', numPages: 57 }, new Map())).toEqual({ type: 'loaded', numPages: 57 });
+    expect(parseWorkerResponse({ type: 'loaded', numPages: 0 }, new Map())).toEqual({ type: 'loaded', numPages: 0 });
     for (const numPages of [501, -1, 1.5, '3', undefined]) {
-      expect(parseWorkerResponse({ type: 'loaded', numPages }, new Set())).toBeNull();
+      expect(parseWorkerResponse({ type: 'loaded', numPages }, new Map())).toBeNull();
     }
   });
 
   it('pagesExtracted は送った extractPages の要求の ID と範囲に合うかたまりだけを受け取る', () => {
     const pending = new Map([[7, { start: 4, end: 6 }]]);
     const data = chunk(4, 2);
-    expect(parseWorkerResponse({ type: 'pagesExtracted', requestId: 7, data }, new Set(), pending)).toEqual({
+    expect(parseWorkerResponse({ type: 'pagesExtracted', requestId: 7, data }, new Map(), pending)).toEqual({
       type: 'pagesExtracted',
       requestId: 7,
       data,
     });
-    // 要求の ID が違う、renderRegion の要求の ID である、範囲が違う
-    expect(parseWorkerResponse({ type: 'pagesExtracted', requestId: 8, data }, new Set(), pending)).toBeNull();
-    expect(parseWorkerResponse({ type: 'pagesExtracted', requestId: 7, data }, new Set([7]))).toBeNull();
+    // 要求の ID が違う、renderRegions の要求の ID である、範囲が違う
+    expect(parseWorkerResponse({ type: 'pagesExtracted', requestId: 8, data }, new Map(), pending)).toBeNull();
+    expect(parseWorkerResponse({ type: 'pagesExtracted', requestId: 7, data }, new Map([[7, 1]]))).toBeNull();
     expect(
-      parseWorkerResponse({ type: 'pagesExtracted', requestId: 7, data: chunk(4, 3) }, new Set(), pending),
+      parseWorkerResponse({ type: 'pagesExtracted', requestId: 7, data: chunk(4, 3) }, new Map(), pending),
     ).toBeNull();
     expect(
-      parseWorkerResponse({ type: 'pagesExtracted', requestId: 7, data: chunk(5, 2) }, new Set(), pending),
+      parseWorkerResponse({ type: 'pagesExtracted', requestId: 7, data: chunk(5, 2) }, new Map(), pending),
     ).toBeNull();
   });
 
@@ -280,7 +283,7 @@ describe('ページごとの抽出のメッセージ（セキュリティ）', (
 
   it('extractPages の failed（parse と limit）は送った extractPages の要求の ID を持つときだけ受け取り、password は持てない', () => {
     const pending = new Map([[7, { start: 0, end: 4 }]]);
-    expect(parseWorkerResponse({ type: 'failed', kind: 'parse', requestId: 7 }, new Set(), pending)).toEqual({
+    expect(parseWorkerResponse({ type: 'failed', kind: 'parse', requestId: 7 }, new Map(), pending)).toEqual({
       type: 'failed',
       kind: 'parse',
       requestId: 7,
@@ -288,12 +291,12 @@ describe('ページごとの抽出のメッセージ（セキュリティ）', (
     expect(
       parseWorkerResponse(
         { type: 'failed', kind: 'limit', limitItem: 'operators', limit: 1_000_000, requestId: 7 },
-        new Set(),
+        new Map(),
         pending,
       ),
     ).toEqual({ type: 'failed', kind: 'limit', limitItem: 'operators', limit: 1_000_000, requestId: 7 });
-    expect(parseWorkerResponse({ type: 'failed', kind: 'parse', requestId: 8 }, new Set(), pending)).toBeNull();
-    expect(parseWorkerResponse({ type: 'failed', kind: 'password', requestId: 7 }, new Set(), pending)).toBeNull();
-    expect(parseWorkerResponse({ type: 'failed', kind: 'render', requestId: 7 }, new Set(), pending)).toBeNull();
+    expect(parseWorkerResponse({ type: 'failed', kind: 'parse', requestId: 8 }, new Map(), pending)).toBeNull();
+    expect(parseWorkerResponse({ type: 'failed', kind: 'password', requestId: 7 }, new Map(), pending)).toBeNull();
+    expect(parseWorkerResponse({ type: 'failed', kind: 'render', requestId: 7 }, new Map(), pending)).toBeNull();
   });
 });

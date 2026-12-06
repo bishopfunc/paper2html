@@ -4,7 +4,7 @@
 import { closeSync, openSync, readSync, statSync } from 'node:fs';
 import { basename, isAbsolute, resolve } from 'node:path';
 
-/** 1 秒の目標（設計書 2 章「速さの基準」、15 章 U16）。 */
+/** 1 秒の目標（設計書 2 章「速さの基準」、ADR-0020、ADR-0024）。 */
 export const TARGET_MS = 1000;
 /** 1 つの PDF を開く回数の既定値。 */
 export const DEFAULT_RUNS = 5;
@@ -60,7 +60,8 @@ export interface SpeedResult {
   chromium: string;
   runs: number;
   /**
-   * viewer の読み込みの開始から本文と数式を表示し終えるまで（pdf2html:convert、取得を含む）の ms。1 秒の目標と比べる（ADR-0020）。
+   * 1 秒の目標と比べる時間の ms（ADR-0020、ADR-0024）。押した時刻があれば押してから（pdf2html:complete-since-click）、
+   * なければ viewer の読み込みの開始から（pdf2html:complete、取得を含む）、本文と数式を表示し終え、図と画像にする表と数式をすべて描き終えるまで。
    * Playwright ではアイコンを押せないので、押してから viewer の読み込みまでは含まない。
    */
   total: { median: number; min: number; max: number; first: number };
@@ -240,7 +241,7 @@ function cell(text: string): string {
 
 /**
  * 論文ごとの表に出す段階（viewer の measure）と見出し（設計書 7 章「ワンクリック変換」の 9）。
- * どれも前の段階の終わりから測るので、足すと総合（pdf2html:convert）になる。
+ * どれも前の段階の終わりから測るので、足すと本文と数式の表示まで（pdf2html:convert）になる。
  */
 export const PAPER_STAGES: readonly (readonly [string, string])[] = [
   ['pdf2html:boot', '起動'],
@@ -252,9 +253,13 @@ export const PAPER_STAGES: readonly (readonly [string, string])[] = [
   ['pdf2html:paint', '描画'],
 ];
 
-/** 表の後ろに参考として出す、1 秒の目標の外の段階。 */
-export const OUTSIDE_STAGES: readonly (readonly [string, string])[] = [
-  ['pdf2html:render-all', '図の描画（目標の外）'],
+/**
+ * 表の段階の後ろに出す、本文と数式の表示までと、図と画像にする数式の描画（ADR-0024）。
+ * 図は本文の最初の描画を待たずに描き始めるので、2 つを足すと総合より長くなりうる。
+ */
+export const FIGURE_STAGES: readonly (readonly [string, string])[] = [
+  ['pdf2html:since-click', '本文の表示まで'],
+  ['pdf2html:render-all', '図の描画'],
 ];
 
 /** 論文の結果の名前から、配るパスの添え字（「（local-1.pdf）」）を除く。 */
@@ -264,7 +269,7 @@ export function paperTitle(title: string): string {
 
 /**
  * speed.md の中身。PR のコメントと CI のジョブの要約にそのまま入れる。
- * 1 秒の目標と比べるのは pdf2html:convert（viewer の読み込みの開始から表示まで、取得を含む）の中央値だけで、ほかは参考に出す（ADR-0020）。
+ * 1 秒の目標と比べるのは総合（SpeedResult の total）の中央値だけで、ほかは参考に出す（ADR-0020、ADR-0024）。
  * kind が papers なら論文ごとの総合と段階ごとの内訳を、cases なら fixtures の PDF ごとの中央値、最小、最大、1 回目を表にする。
  */
 export function buildSpeedMarkdown(meta: SpeedMeta, results: readonly SpeedResult[]): string {
@@ -276,8 +281,8 @@ export function buildSpeedMarkdown(meta: SpeedMeta, results: readonly SpeedResul
     '',
     `${cell(meta.date)}、${cell(meta.machine)}、Node ${cell(meta.node)}${chromium === '' ? '' : `、${cell(chromium)}`}`,
     meta.kind === 'papers'
-      ? `各論文を ${String(meta.runs)} 回開いた中央値。論文をタブで開いた状態から、アイコンを押したときと同じく service worker が viewer を開き、総合は押してから本文と数式を表示し終えるまで（pdf2html:since-click、取得を含む）で、${String(TARGET_MS)} ms と比べる。`
-      : `各 PDF を ${String(meta.runs)} 回開いた中央値。総合は、viewer の読み込みの開始から本文と数式を表示し終えるまで（pdf2html:convert、取得を含む）で、${String(TARGET_MS)} ms と比べる。`,
+      ? `各論文を ${String(meta.runs)} 回開いた中央値。論文をタブで開いた状態から、アイコンを押したときと同じく service worker が viewer を開き、総合は押してから本文と数式を表示し終え、図と画像にする表と数式をすべて描き終えるまで（pdf2html:complete-since-click、取得を含む）で、${String(TARGET_MS)} ms と比べる。`
+      : `各 PDF を ${String(meta.runs)} 回開いた中央値。総合は、viewer の読み込みの開始から本文と数式を表示し終え、図と画像にする表と数式をすべて描き終えるまで（pdf2html:complete、取得を含む）で、${String(TARGET_MS)} ms と比べる。`,
     results.length === 0
       ? '結果がない（bench が途中で止まった）。'
       : over === 0
@@ -287,13 +292,13 @@ export function buildSpeedMarkdown(meta: SpeedMeta, results: readonly SpeedResul
   ];
   if (meta.kind === 'papers') {
     lines.push(
-      '段階は順に続くので、押してから viewer の読み込みまで（pdf2html:click-to-viewer）を足すと総合になる（中央値どうしなので少しずれる）。取得元の tab はアイコンを押したタブの中で、network は viewer から本物の URL で取得したこと（ADR-0021）。',
+      '起動から描画までの段階は順に続き、押してから viewer の読み込みまで（pdf2html:click-to-viewer）を足すと本文の表示まで（pdf2html:since-click）になる（中央値どうしなので少しずれる）。図は本文の最初の描画を待たずに描き始めるので、総合は本文の表示までと図の描画の終わりの遅いほうになる。取得元の tab はアイコンを押したタブの中で、network は viewer から本物の URL で取得したこと（ADR-0021）。',
       '',
-      `| 論文 | 総合 (ms) | 取得元 | 押してから viewer まで | ${PAPER_STAGES.map(([, label]) => label).join(' | ')} | 目標 | ${OUTSIDE_STAGES.map(([, label]) => label).join(' | ')} |`,
-      `|---|---:|:---:|---:|${PAPER_STAGES.map(() => '---:').join('|')}|:---:|${OUTSIDE_STAGES.map(() => '---:').join('|')}|`,
+      `| 論文 | 総合 (ms) | 取得元 | 押してから viewer まで | ${PAPER_STAGES.map(([, label]) => label).join(' | ')} | ${FIGURE_STAGES.map(([, label]) => label).join(' | ')} | 目標 |`,
+      `|---|---:|:---:|---:|${PAPER_STAGES.map(() => '---:').join('|')}|${FIGURE_STAGES.map(() => '---:').join('|')}|:---:|`,
       ...results.map(
         (r) =>
-          `| ${cell(paperTitle(r.title))} | **${f(r.total.median)}** | ${cell(r.source === '' ? '—' : r.source)} | ${f(r.stages['pdf2html:click-to-viewer'])} | ${PAPER_STAGES.map(([key]) => f(r.stages[key])).join(' | ')} | ${r.ok ? '以内' : '**超過**'} | ${OUTSIDE_STAGES.map(([key]) => f(r.stages[key])).join(' | ')} |`,
+          `| ${cell(paperTitle(r.title))} | **${f(r.total.median)}** | ${cell(r.source === '' ? '—' : r.source)} | ${f(r.stages['pdf2html:click-to-viewer'])} | ${PAPER_STAGES.map(([key]) => f(r.stages[key])).join(' | ')} | ${FIGURE_STAGES.map(([key]) => f(r.stages[key])).join(' | ')} | ${r.ok ? '以内' : '**超過**'} |`,
       ),
     );
   } else {

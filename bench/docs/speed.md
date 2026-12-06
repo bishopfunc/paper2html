@@ -14,12 +14,13 @@ npm run bench -- --papers --out outputs/speed/papers  # bench/speed/papers.json 
 
 - 最初に、日付、機種、Node の版、測り方を出す。
   各 PDF の行には Chromium の版、1 回ごとの時間、中央値、最小、最大、1 回目、viewer が記録したほかの measure の中央値を出す。
-- viewer の読み込みの開始から、取得を含めて本文と数式を表示し終えるまで（`pdf2html:convert`）の中央値が 1000 ms を超えた PDF があれば失敗する（ADR-0020）。
+- viewer の読み込みの開始から、取得を含めて本文と数式を表示し終え、図と画像にする表と数式をすべて描き終えるまで（`pdf2html:complete`）の中央値が 1000 ms を超えた PDF があれば失敗する（ADR-0020、ADR-0024）。
   1 秒の目標はアイコンを押した時点から数えるが、`fixtures/pdf/` の PDF は viewer を直接開くので、押した時刻がない。
-  押してからの時間（`pdf2html:since-click`）は、下の「論文ごとの総合」で測る。
-- reader に渡す前に図と画像にする数式をすべて描く時間（`pdf2html:render-all`）と、取得を終えてから reader に渡す文書ができるまで（`pdf2html:reader-document`）も出す（ADR-0011）。
+  押してからの時間（`pdf2html:complete-since-click`）は、下の「論文ごとの総合」で測る。
+- 本文と数式の表示まで（`pdf2html:convert`）、図と画像にする数式をすべて描く時間（`pdf2html:render-all`）、取得を終えてから reader に渡す文書ができるまで（`pdf2html:reader-document`）も出す（ADR-0011）。
   取得を終えてから抽出を終えるまで（`pdf2html:extract`。ADR-0011 のページごとの抽出の並列）も出す。
-  この 3 つは 1 秒の目標と比べない。
+  この 4 つは 1 秒の目標と比べない。
+- bench の画面の `devicePixelRatio` は 1 で、Retina の画面より描く画素数が少ないので、図の描画の時間は短く出る。
   1 回ごとに、変換を終えて reader に渡す文書ができるまで待つ。
 - 手元の PDF は、パスが普通のファイルで、100 MB 以下で、先頭の 1024 バイトに `%PDF-` を含むときだけ受け付ける。
   ローカルの HTTP サーバーは、ファイル名ではなく `local-<番号>.pdf` のパスで配る。
@@ -57,9 +58,9 @@ PDF の sha256 が papers.json の値と合わなければ止まる。
   名前の解決は 127.0.0.1 と論文のホスト（`realUrlHosts`）のほかを失敗させるので、ほかの外への要求は届かない。
 
 タブの中で読めずに viewer から取得し直すと、取得の時間は回線しだいで大きく揺れる（Goldsmiths の 6.8 MB を curl で取ると、2026-12-06 の同じ日に 1.3〜5.2 秒）ので、`--papers` は目標を超えても失敗させず、表に「超過」と出す。
-表には、論文ごとに総合（押してから表示し終えるまで、`pdf2html:since-click`。1 秒の目標と比べる）、取得元（`pdf2html:fetch-source`。`tab` はタブの中、`network` は viewer から）、段階ごとの中央値を出す。
-段階は押してから viewer まで（`pdf2html:click-to-viewer`）、起動（`pdf2html:boot`）、取得（`pdf2html:download`）、抽出（`pdf2html:extract`）、WASM の待ち（`pdf2html:wasm-wait`）、変換（`pdf2html:core`）、組み立て（`pdf2html:build`）、描画（`pdf2html:paint`）の順に続くので、足すと総合になる。
-図の描画（`pdf2html:render-all`）は 1 秒の目標の外なので、表の後ろに参考として出す。
+表には、論文ごとに総合（押してから、本文と数式を表示し終え、図と画像にする表と数式をすべて描き終えるまで、`pdf2html:complete-since-click`。1 秒の目標と比べる）、取得元（`pdf2html:fetch-source`。`tab` はタブの中、`network` は viewer から）、段階ごとの中央値を出す。
+段階は押してから viewer まで（`pdf2html:click-to-viewer`）、起動（`pdf2html:boot`）、取得（`pdf2html:download`）、抽出（`pdf2html:extract`）、WASM の待ち（`pdf2html:wasm-wait`）、変換（`pdf2html:core`）、組み立て（`pdf2html:build`）、描画（`pdf2html:paint`）の順に続くので、足すと本文の表示まで（`pdf2html:since-click`）になる。
+図の描画（`pdf2html:render-all`）は本文の最初の描画を待たずに始めるので、総合は、本文の表示までと図の描画の終わりの遅いほうになる（ADR-0024）。
 
 2026-12-06 に MacBook Air（Apple M5、24 GB）、Chromium 159、家庭の回線で、3 回ずつ測った中央値は次のとおりだった。
 
@@ -73,6 +74,18 @@ PDF の sha256 が papers.json の値と合わなければ止まる。
 残りの段階でいちばん長いのは StrokeStyles の抽出である。
 本物の Chrome で、本物のアイコンの操作（`activeTab` だけ）でタブの中で読めることは、まだ確かめていない（設計書 15 章 U20）。
 ACM の出版版で測ったときの点とは別の PDF なので比べない（ADR-0019）。
+
+2026-12-07 に、総合を図の描画まで含めた時間にした（ADR-0024）。
+同じマシンで別の作業が走って負荷が揺れたので、変更の前後のビルドを交互に 3 巡、5 回ずつ測り、負荷のいちばん低かった 1 巡目の中央値を示す（MacBook Air の Apple M5、Chromium 159、家庭の回線）。
+変更前は図の描画を本文の表示のあとに始めていたので、変更前の総合は本文の表示までと図の描画を足した値である。
+
+| 論文 | 変更前の総合 | 変更前の本文の表示まで | 変更前の図の描画 | 変更後の総合 | 変更後の本文の表示まで | 変更後の図の描画 |
+|---|---:|---:|---:|---:|---:|---:|
+| Attention Is All You Need | 432.6 ms | 261.7 | 170.9 | 405.4 ms | 266.4 | 160.1 |
+| StrokeStyles（著者版） | 2854.6 ms | 869.6 | 1985.0 | 1210.9 ms | 744.8 | 493.9 |
+
+StrokeStyles は 1 秒を超える。
+変えたことごとの効きと、残りの案は設計書 15 章 U4 に書いた。
 
 CI の作者の Mac のランナーは、論文ごとの総合を `outputs/speed/papers/` に、fixtures の個別ケースを `outputs/speed/cases/` に分けて書く（[quality.md](quality.md)「CI」）。
 

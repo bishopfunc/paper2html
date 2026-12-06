@@ -46,16 +46,21 @@ export const MAX_PDF_BYTES = 100 * 1024 * 1024;
 export const MAX_SRC_LENGTH = 8192;
 /** 図を描く画素数（幅、高さとも）。 */
 export const MAX_RENDER_PX = 4096;
-/** regionRendered の Blob のバイト数。 */
+/** regionsRendered の Blob 1 つのバイト数。 */
 export const MAX_RENDERED_BLOB_BYTES = 32 * 1024 * 1024;
 /** PDF の取得時間（ミリ秒）。 */
 export const FETCH_TIMEOUT_MS = 60_000;
 /** extract の時間（ミリ秒）。 */
 export const EXTRACT_TIMEOUT_MS = 30_000;
-/** renderRegion の時間（1 回、ミリ秒）。 */
+/** renderRegions の時間（1 回、ミリ秒）。 */
 export const RENDER_TIMEOUT_MS = 10_000;
-/** 全体で同時に描く renderRegion の数（ADR-0011。4096² の canvas は 1 枚で約 64 MB）。 */
-export const MAX_CONCURRENT_RENDERS = 2;
+/** 1 回の renderRegions で頼む範囲の数の上限（ADR-0024）。同じページの範囲をまとめて頼む。 */
+export const MAX_REGIONS_PER_RENDER = 256;
+/**
+ * 全体で同時に描く renderRegions の数（ADR-0011、ADR-0024。4096² の canvas は 1 枚で約 64 MB）。
+ * Worker 0、描画の補助、ページごとの抽出に使った抽出だけの Worker の数の上限（MAX_EXTRACT_WORKERS）と同じにする。
+ */
+export const MAX_CONCURRENT_RENDERS = 3;
 /** 描画の補助の Worker を起動する PDF のバイト数の上限（50 MB、初期値。ADR-0011）。PDF をもう 1 つ持つため。 */
 export const MAX_PDF_BYTES_FOR_HELPER = 50 * 1024 * 1024;
 /** ページごとの抽出に使う抽出 Worker の数の上限（Worker 0 を含む。初期値。ADR-0011）。 */
