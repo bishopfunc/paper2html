@@ -72,8 +72,10 @@ struct Candidate {
 /// 題名のブロックと、題名から最初の番号か名前の見出しまでの 1 ページ目のブロック（著者）は、見出しの候補にしない。
 /// 題名が `100 Years of …` のように番号の形で始まると、後ろの `1 Introduction` が番号の飛んで戻る見出しとして除かれ、
 /// 題名と著者の書式が番号のない見出しの深さの順位を押し下げるため。
+/// 題名より上のブロック（[`above_title_blocks`]）も見出しの候補にしない。
 pub fn detect(input: &Input, blocks: &[DraftBlock], body_size: i32) -> Vec<Option<HeadingInfo>> {
     let title = title_blocks(input, blocks, body_size);
+    let above = above_title_blocks(blocks, &title);
     let mut cands: Vec<Option<Candidate>> = Vec::with_capacity(blocks.len());
     let mut after_refs = false;
     let mut last: BTreeMap<NumberKind, Vec<u32>> = BTreeMap::new();
@@ -86,7 +88,7 @@ pub fn detect(input: &Input, blocks: &[DraftBlock], body_size: i32) -> Vec<Optio
             Some(DraftBlock::Lines(_))
         );
         let cand = match block {
-            DraftBlock::Lines(g) if next_is_lines && !title.contains(&i) => {
+            DraftBlock::Lines(g) if next_is_lines && !title.contains(&i) && !above.contains(&i) => {
                 candidate(input, g, body_size, after_refs)
             }
             _ => None,
@@ -170,6 +172,40 @@ fn title_blocks(input: &Input, blocks: &[DraftBlock], body_size: i32) -> Vec<usi
         }
     }
     out
+}
+
+/// 題名より上のブロック（設計書 7 章「題名、著者、概要」）。
+///
+/// 題名のブロック `title` より前の段落の候補で、行がすべて 1 ページ目にあり、どの行の下端も、題名の最初のブロックの
+/// 1 ページ目の行の上端の最小値より上にあるもの。題名がなければ空。
+/// 行の下端で限るのは、題名を取り違えたときに、題名の左右に並ぶ本文まで題名の脚注にしないため。
+fn above_title_blocks(blocks: &[DraftBlock], title: &[usize]) -> Vec<usize> {
+    let Some(&first) = title.first() else {
+        return Vec::new();
+    };
+    let Some(DraftBlock::Lines(g)) = blocks.get(first) else {
+        return Vec::new();
+    };
+    let Some(top) = g
+        .lines
+        .iter()
+        .filter(|l| l.page == 0)
+        .map(|l| l.bbox.y)
+        .min()
+    else {
+        return Vec::new();
+    };
+    (0..first)
+        .filter(|&i| match blocks.get(i) {
+            Some(DraftBlock::Lines(g)) => {
+                !g.lines.is_empty()
+                    && g.lines
+                        .iter()
+                        .all(|l| l.page == 0 && l.bbox.bottom() <= top)
+            }
+            _ => false,
+        })
+        .collect()
 }
 
 /// 1 つのブロックが見出しの候補かを決める（設計書 7 章「見出しの候補」）。
@@ -479,7 +515,7 @@ fn assign_levels(cands: Vec<Option<Candidate>>) -> Vec<Option<HeadingInfo>> {
 ///
 /// 設計書 7 章「題名、著者、概要」の規則で決める。
 /// 題名は、1 ページ目の上半分で、フォントサイズ（行の最頻値）が最も大きく、本文より 1 pt 以上大きい行のブロックと、
-/// それに続く同じフォントサイズのブロックにする。
+/// それに続く同じフォントサイズのブロックにする。題名より上のブロックは [`above_title_blocks`] で決める。
 pub fn front_matter(
     input: &Input,
     blocks: &[DraftBlock],
@@ -488,6 +524,7 @@ pub fn front_matter(
 ) -> FrontMatter {
     let fm_title = title_blocks(input, blocks, body_size);
     let mut fm = FrontMatter {
+        above_title: above_title_blocks(blocks, &fm_title),
         title: fm_title,
         ..FrontMatter::default()
     };

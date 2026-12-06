@@ -620,6 +620,67 @@ fn 題名と著者の間に図があっても著者を見つける() {
     );
 }
 
+/// 題名の上に、本文より大きい 12 pt の 3 行の注（Attention Is All You Need の許諾の文）を置いた 1 ページ目。
+/// 最後の行は中央に寄せ、字下げの条件で 1、2 行目と別のブロックに分かれる。
+fn notice_above_title_page() -> Input {
+    let mut d = Doc::new();
+    d.page(400, 900);
+    for (r, (x, s)) in [
+        (50, "Permission is hereby granted to reproduce the"),
+        (50, "tables and figures in this paper for use in"),
+        (150, "scholarly works."),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        d.styled(s, x * PT, (60 + 14 * r as i32) * PT, 12 * PT, REGULAR);
+    }
+    d.styled("Test Paper Title", 50 * PT, 130 * PT, 20 * PT, REGULAR);
+    d.styled("1 Introduction", 50 * PT, 200 * PT, 14 * PT, BOLD);
+    for r in 0..3 {
+        d.text("Body text of the paper follows here", 50, 230 + r * 12);
+    }
+    d.build()
+}
+
+#[test]
+fn 題名より上の本文より大きい行は見出しにせず題名より上のブロックにする() {
+    let input = notice_above_title_page();
+    assert_eq!(headings_of(&input), vec![h(1, "1", "Introduction")]);
+    let (fm, texts) = front_of(&input);
+    assert_eq!(
+        texts_at(&texts, &fm.above_title).join(" "),
+        "Permission is hereby granted to reproduce the tables and figures in this paper for use in scholarly works."
+    );
+    assert_eq!(texts_at(&texts, &fm.title), vec!["Test Paper Title"]);
+}
+
+#[test]
+fn 題名より前でも下端が題名の上端より下にあるブロックは題名より上のブロックにしない() {
+    use crate::types::{Line, LineGroup, Rect};
+    let block = |page: usize, y: i32, h: i32| {
+        DraftBlock::Lines(LineGroup {
+            page,
+            lines: vec![Line {
+                page,
+                glyphs: vec![0],
+                bbox: Rect {
+                    x: 50 * PT,
+                    y: y * PT,
+                    w: 100 * PT,
+                    h: h * PT,
+                },
+                baseline: (y + h) * PT,
+                size: 10 * PT,
+            }],
+        })
+    };
+    // 0：題名より上。1：題名の左右に並ぶ（下端が題名の上端より下）。2：題名（上端 100 pt）。
+    let blocks = vec![block(0, 60, 10), block(0, 95, 10), block(0, 100, 20)];
+    assert_eq!(above_title_blocks(&blocks, &[2]), vec![0]);
+    assert!(above_title_blocks(&blocks, &[]).is_empty());
+}
+
 #[test]
 fn 本文より_1_pt_以上大きい行がなければ題名を決めない() {
     let mut d = Doc::new();

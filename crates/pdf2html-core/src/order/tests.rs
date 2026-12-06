@@ -449,6 +449,50 @@ fn 一ページ目の題名より上にある上端の重なりの行は繰り�
 }
 
 #[test]
+fn 一ページ目の題名より上にある本文より大きい行は最も上の行でも除かない() {
+    use crate::types::PT;
+    let mut d = Doc::new();
+    d.page(400, 400);
+    // 題名の上の 12 pt の許諾の文（Attention Is All You Need）。1 行目の中心は上端から約 6.5%。
+    for (r, s) in [
+        "Permission is granted to reproduce",
+        "the tables in this paper.",
+    ]
+    .iter()
+    .enumerate()
+    {
+        d.styled(
+            s,
+            40 * PT,
+            (30 + 14 * r as i32) * PT,
+            12 * PT,
+            test_flow::REGULAR,
+        );
+    }
+    d.styled(
+        "A Title of the Paper",
+        40 * PT,
+        80 * PT,
+        20 * PT,
+        test_flow::REGULAR,
+    );
+    body_lines(&mut d);
+    d.page(400, 400);
+    body_lines(&mut d);
+    let input = d.build();
+    let texts = all_texts(&input);
+    assert_eq!(
+        &texts[..3],
+        &[
+            "Permission is granted to reproduce",
+            "the tables in this paper.",
+            "A Title of the Paper"
+        ],
+        "{texts:?}"
+    );
+}
+
+#[test]
 fn 題名が一ページ目の最も上の行なら題名の下の小さい行は除かない() {
     use crate::types::PT;
     let mut d = Doc::new();
