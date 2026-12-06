@@ -264,6 +264,49 @@ def test_式の番号を除いた本体の外接矩形で縦横比を比べる()
     assert score.body_bbox(plain) == score.ink_bbox(plain)
 
 
+def test_いちばん右の語が式の番号ならその語の位置のインクを除く() -> None:
+    # 背の高い式（インクの高さ 40 px）で、本体と番号の隙間が 60 px（高さの 2 倍に届かない）。ADR-0024。
+    img = np.full((60, 460), 255, np.uint8)
+    img[10:50, 10:350] = 0
+    img[20:40, 410:440] = 0
+    assert score.body_bbox(img) == score.ink_bbox(img)
+    words = [w(10, 10, 350, 50, "x"), w(410, 20, 440, 40, "(7)")]
+    assert score.math_body_bbox(img, words) == (10, 10, 350, 50)
+    # 番号でない語は除かない。語がなければ body_bbox に戻す。
+    assert score.math_body_bbox(img, [w(410, 20, 440, 40, "x")]) == score.body_bbox(img)
+    assert score.math_body_bbox(img, []) == score.body_bbox(img)
+
+
+def _strokes(width: int, xs: list[int]) -> np.ndarray:
+    """高さ 24 px の画像に、幅 2 px、高さ 16 px の縦の線を xs の位置に描く（字形の代わり）。"""
+    img = np.full((24, width), 255, np.uint8)
+    for x in xs:
+        img[4:20, x : x + 2] = 0
+    return img
+
+
+def test_shape_sim_は字の間の空きの少しずつの違いでは下がらず字の欠けで下がる() -> None:
+    # PDF の字の間隔は 12 px、表示は 13 px（KaTeX と TeX の空きの違いの代わり）。全体で 1 回の ssim では右ほどずれる。ADR-0024。
+    pdf = _strokes(400, [10 + 12 * k for k in range(30)])
+    ren = _strokes(430, [10 + 13 * k for k in range(30)])
+    pa, ra = score.ink_bbox(pdf), score.ink_bbox(ren)
+    assert pa is not None and ra is not None
+    near = score.math_shape_sim(pdf, ren, pa, ra)
+    prepped = score.crop_ink_scaled(pdf, ren, pa, ra)
+    assert prepped is not None
+    assert near > 0.8
+    assert near > score.ssim(prepped[0], prepped[1])
+    # 後ろ半分の字が欠けた表示は、大きく下がる。
+    half = _strokes(430, [10 + 13 * k for k in range(15)])
+    hb = score.ink_bbox(half)
+    assert hb is not None
+    assert score.math_shape_sim(pdf, half, pa, hb) < 0.6
+
+
+def test_記号の列では_mid_の文字を縦線とみなす() -> None:
+    assert score.symbol_text("π(y ∣ x)") == score.symbol_text("π(y | x)")
+
+
 def test_平行移動した画像は位置合わせで元に戻る() -> None:
     img = np.full((100, 120), 255, np.uint8)
     img[30:50, 20:90] = 0
