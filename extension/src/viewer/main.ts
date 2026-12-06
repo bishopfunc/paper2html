@@ -17,6 +17,7 @@ import type { Extracted } from '../shared/layout.ts';
 import type { PdfjsResources } from '../shared/messages.ts';
 import { createCopyTex } from '../shared/dom/copy-tex.ts';
 import { setupReferenceCards } from '../shared/dom/reference-card.ts';
+import { renderAuthorGrid } from '../shared/dom/author-grid.ts';
 import { linkAuthorMarks } from '../shared/dom/author-notes.ts';
 import { buildArticle, buildToc } from './document-view.ts';
 import { errorMessage, type ViewerError } from './errors.ts';
@@ -467,7 +468,8 @@ async function convertPdf(src: URL): Promise<void> {
     ui.authors.textContent = output.authors;
     ui.authors.hidden = output.authors === '';
     ui.docTitle.textContent = output.title;
-    ui.docAuthors.textContent = output.authors;
+    // 題名の見出しの著者は、著者ごとのまとまりの格子にする（設計書 9 章「表示の状態」の題名の見出し）。
+    renderAuthorGrid(ui.docAuthors, output.authorRows, output.authors, 'viewer');
     ui.docAuthors.hidden = output.authors === '';
     ui.docHeader.hidden = output.title === '';
     if (output.title !== '') document.title = output.title;

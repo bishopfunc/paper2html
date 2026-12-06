@@ -382,8 +382,9 @@ function collectText(prefix: PagePrefix): TextReport {
   const HYPHEN_BREAK = /\p{Ll}{2,}- (\p{Ll}{2,})/gu;
   // 「pre- and post-processing」のように、語の前半を残して and と or でつなぐ書き方は英語で正しいので除く。
   const SUSPENDED_HYPHEN_NEXT = new Set(['and', 'or']);
-  // 著者の欄の長さの上限。10 人の著者と所属を並べても 300 字に収まるが、概要が 1 段落入ると 600 字を超える。
-  const MAX_AUTHORS_LENGTH = 300;
+  // 著者の欄の長さの上限。概要が 1 段落入ると 600 字を超えるので、その手前に置く。
+  // 8 人の著者に所属とメールを並べると、300 字では足りない（authors-grid.pdf で 377 字。2026-12-07）。
+  const MAX_AUTHORS_LENGTH = 500;
   // 概要が入り込んだとみなす文の語の数。所属（「University of London, United Kingdom」）は 8 語に届くこともあるが、
   // 大文字で始まる語が多いので、下の isSentenceLike で除く。
   const MIN_LEAKED_SENTENCE_WORDS = 8;

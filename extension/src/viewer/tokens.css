@@ -31,6 +31,8 @@
   --font-body: 'Noto Serif', 'Noto Serif JP', 'Source Serif 4', 'Iowan Old Style', Charter, Georgia, 'Hiragino Mincho ProN', 'Yu Mincho', serif;
   --font-heading: 'Noto Sans', 'Noto Sans JP', system-ui, -apple-system, 'Helvetica Neue', 'Hiragino Sans', 'Yu Gothic', sans-serif;
   --font-ui: system-ui, -apple-system, 'Helvetica Neue', 'Hiragino Sans', 'Yu Gothic UI', sans-serif;
+  /* 等幅。著者の欄のメールなど、PDF で等幅のフォントの行に使う（設計書 9 章「表示の状態」の題名の見出し）。 */
+  --font-mono: 'Noto Sans Mono', ui-monospace, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace;
 
   --font-size-body: 1rem;
   --font-size-caption: 0.9375rem;
@@ -67,6 +69,9 @@
   --focus-ring: 2px;
   --focus-offset: 2px;
   --underline-offset: 0.18em;
+  /* 著者の欄の格子の、セルの横の間と段の縦の間。紙面の字の大きさに合わせて伸び縮みさせるため em で持つ（設計書 9 章「表示の状態」の題名の見出し）。 */
+  --author-column-gap: 2em;
+  --author-row-gap: 1.5em;
   /* 本文の列の最大の幅（設計書 9 章）。1 行は欧文で 100 字前後になる。 */
   --column-max: 52rem;
   /* 概要の幅。本文の列より少し狭くし、囲みを使わずに本文と分ける。 */

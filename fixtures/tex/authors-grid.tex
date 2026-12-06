@@ -1,0 +1,59 @@
+% 著者ごとのまとまり（名前、所属、メール）を横に並べた著者の欄を確かめる（設計書 7 章「題名、著者、概要」の著者の欄の格子）。
+% NeurIPS のスタイルファイルの \And と \AND（著者を 1 人ずつ中央そろえの tabular にし、\AND で段を改める）をまねて、
+% 4 人、3 人、1 人の 3 段に並べる。名前は太字、メールは等幅で、右肩の記号は \thanks と \footnotemark で付ける。
+% 名前、所属、メールはすべて fixture のために作った。文章も fixture のために書いた。
+% コアの単体テスト（crates/pdf2html-core/tests/fixtures.rs）が、抽出した fixtures/extracted/authors-grid.json を使う。
+\pdftrailerid{pdf2html-authors-grid}
+\documentclass[10pt]{article}
+\usepackage[letterpaper,hmargin=1.5in,vmargin=1in]{geometry}
+\makeatletter
+% NeurIPS の @maketitle と同じく、著者を太字の中央そろえの tabular に入れ、\And で横に、\AND で次の段に並べる。
+\def\And{\end{tabular}\hfil\linebreak[0]\hfil\begin{tabular}[t]{c}\bfseries\rule{\z@}{24\p@}\ignorespaces}
+\def\AND{\end{tabular}\hfil\linebreak[4]\hfil\begin{tabular}[t]{c}\bfseries\rule{\z@}{24\p@}\ignorespaces}
+% article の \maketitle は題名の記号を幅のない \rlap にし、続く記号（∗†）が重なるので、Attention と同じく幅を持たせる。
+\def\@maketitle{%
+  \def\@makefnmark{\hbox{\@textsuperscript{\normalfont\@thefnmark}}}%
+  \newpage\null\vskip 2em
+  \begin{center}
+    {\LARGE \@title \par}%
+    \vskip 1.5em
+    {\begin{tabular}[t]{c}\bfseries\@author\end{tabular}\par}%
+  \end{center}%
+  \par\vskip 1.5em}
+\makeatother
+\newcommand{\filler}{The sentences in this paragraph were written for the fixture only, and they keep the line full so that the paragraph runs over several lines of the page. }
+\title{Names Set Side by Side}
+\author{Alice Example\thanks{Equal contribution. The order of the names was decided by a coin.}\\
+  Example Lab\\
+  \texttt{alice@example.org}
+  \And Bob Sample\footnotemark[1]\\
+  Example Lab\\
+  \texttt{bob@example.org}
+  \And Carol Model\footnotemark[1]\\
+  Sample Institute\\
+  \texttt{carol@example.net}
+  \And Dan Pattern\footnotemark[1]\\
+  Sample Institute\\
+  \texttt{dan@example.net}
+  \AND Erin Template\footnotemark[1]\\
+  Sample Institute\\
+  \texttt{erin@example.net}
+  \And Frank Figure\footnotemark[1]\thanks{Work done while visiting Example Lab.}\\
+  University of Nowhere\\
+  \texttt{frank@nowhere.edu}
+  \And Grace Instance\footnotemark[1]\\
+  Example Lab\\
+  \texttt{grace@example.org}
+  \AND Heidi Specimen\footnotemark[1]\thanks{Work done while at Sample Institute.}\\
+  \texttt{heidi.specimen@example.com}}
+\date{}
+\begin{document}
+\maketitle
+\begin{abstract}
+This abstract was written for the fixture. The names above are set in three rows, one person to a column, with the name in bold, the place of work below it, and the address in a typewriter face.
+\end{abstract}
+\section{Introduction}
+The first paragraph of the body follows the abstract. \filler\filler\filler
+
+The second paragraph closes the page. \filler\filler\filler
+\end{document}

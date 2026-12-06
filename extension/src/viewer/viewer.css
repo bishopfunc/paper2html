@@ -336,9 +336,43 @@ body {
   text-wrap: balance;
 }
 
+/* 著者の欄は、段ごとにセル（1 人の著者の名前、所属、メール）を横に並べて中央にそろえ、列の幅に収まらなければ折り返す
+ * （shared/dom/author-grid.ts、設計書 9 章「表示の状態」の題名の見出し）。字は PDF の著者の欄と同じく本文の大きさにする。 */
 .doc-authors {
+  display: flex;
+  flex-direction: column;
+  gap: var(--author-row-gap);
   margin: 0;
+  font-size: var(--paper-font-size, var(--font-size-body));
   overflow-wrap: anywhere;
+}
+
+.author-row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--space-2) var(--author-column-gap);
+}
+
+.author-cell {
+  min-width: 0;
+  text-align: center;
+}
+
+.author-line-bold {
+  font-weight: var(--font-weight-heading);
+}
+
+.author-line-italic {
+  font-style: italic;
+}
+
+.author-line-mono {
+  font-family: var(--font-mono);
+}
+
+.author-mark {
+  line-height: 0;
 }
 
 /* 著者名の右肩の記号から題名の脚注へのリンク（shared/dom/author-notes.ts。設計書 9 章「表示の状態」の題名の見出し）。 */

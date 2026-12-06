@@ -12,6 +12,7 @@ import { expect, readerTabRequests, test } from './fixtures.ts';
 import { expectReadableLayout, expectReadableText, waitForConversion } from './layout-checks.ts';
 import { expectReferenceCard, expectReferenceCardOnTopAndFromLabel } from './reference-card-checks.ts';
 import { expectFootnotes } from './footnote-checks.ts';
+import { expectAuthorGrid } from './author-grid-checks.ts';
 
 /** reader が中身を受け取れないときの文言（設計書 13 章「reader が中身を受け取れない」）。 */
 const UNAVAILABLE = '論文を受け取れませんでした。PDF のタブで pdf2html のアイコンをもう一度押してください。';
@@ -279,6 +280,14 @@ test.describe('reader（Web ページとして開く）', () => {
     const reader = await openAndShow(context, page);
 
     await expectFootnotes(reader, 'reader');
+  });
+
+  test('reader でも、横に並べた著者は段ごとにセルを並べた格子で出て、右肩の記号から題名の脚注へ飛べる', async ({ context, page, viewerUrl }) => {
+    test.setTimeout(60_000);
+    await convert(page, viewerUrl, 'authors-grid.pdf');
+    const reader = await openAndShow(context, page);
+
+    await expectAuthorGrid(reader, 'reader');
   });
 
   test('large.pdf では、描画の補助の Worker と 2 つで図と画像にする数式をすべて描き、reader に同じ数の画像を渡す（ADR-0011）', async ({

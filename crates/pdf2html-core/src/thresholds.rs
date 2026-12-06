@@ -167,6 +167,17 @@ pub const SCRIPT_SCRIPT_SIZE: Ratio = Ratio::new(65, 100);
 /// cases の列の境目の横の隙間：本文のフォントサイズの 0.8 倍以上（TeX の cases の列の間は 1 em。設計書 7 章「TeX の組み立て」の 2）。
 pub const CASES_COLUMN_GAP: Ratio = Ratio::new(4, 5);
 
+// --- 7 章「題名、著者、概要」の著者の欄の格子 ---
+
+/// 著者の行を断片に分ける横の隙間：行のフォントサイズの 1.0 倍以上。
+/// 語の間の空白は 0.2〜0.35 倍で、Attention Is All You Need の横に並んだ著者の間は最も狭いメールの行でも 1.46 倍（実測、2026-12-07）。
+pub const AUTHOR_FRAGMENT_GAP: Ratio = Ratio::new(1, 1);
+/// 断片を同じ帯にするベースラインの差：小さいほうのフォントサイズの 0.5 倍以下。
+pub const AUTHOR_BAND_JOIN: Ratio = Ratio::new(1, 2);
+/// 断片をセルの続きにするベースラインの差：断片のフォントサイズの 1.5 倍以下。
+/// Attention ではセルの中の行の間が 11 pt、段の間が 28 pt（10 pt の行。実測、2026-12-07）。
+pub const AUTHOR_CELL_SPACING: Ratio = Ratio::new(3, 2);
+
 // --- 7 章「図と画像の最適化」「表」 ---
 
 /// 図の外接矩形に足す行の断片の隙間：本文のフォントサイズの 1.0 倍以内（提案）。

@@ -20,6 +20,7 @@ fn empty_doc() -> Document {
     Document {
         title: Vec::new(),
         authors: Vec::new(),
+        author_rows: Vec::new(),
         title_notes: Vec::new(),
         abstract_blocks: Vec::new(),
         sections: Vec::new(),

@@ -162,6 +162,7 @@ export async function buildReaderDocument(
   const candidate: ReaderDocument = {
     title: output.title,
     authors: output.authors,
+    authorRows: output.authorRows,
     lang,
     // 目次は viewer の目次（buildToc）と同じく、ID の形が合う項目だけを、深さを 1〜3 にそろえて渡す。
     toc: output.toc

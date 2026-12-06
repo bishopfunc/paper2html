@@ -37,7 +37,7 @@
 // 上の img（属性は data-reader-image と alt だけ）を足したものにする。
 
 import { SECTION_ID } from './html-allowlist.ts';
-import type { TocOutput } from './convert.ts';
+import type { AuthorCellOutput, AuthorLineOutput, AuthorPartOutput, AuthorRowOutput, TocOutput } from './convert.ts';
 import { MAX_RENDER_PX } from './limits.ts';
 import { DEFAULT_PAPER_SIZES, parsePaperSizes, type PaperSizes } from './paper-sizes.ts';
 
@@ -61,7 +61,7 @@ export const DOCUMENT_SHOWN_TTL_MS = 60_000;
 
 /** 本文の HTML のバイト数（UTF-8）。 */
 export const MAX_READER_HTML_BYTES = 12 * 1024 * 1024;
-/** 題名、著者、目次の文字列（id、number、text）の合計のバイト数（UTF-8）。 */
+/** 題名、著者、著者の欄の格子の部分、目次の文字列（id、number、text）の合計のバイト数（UTF-8）。 */
 export const MAX_READER_META_BYTES = 1 * 1024 * 1024;
 /** 画像の数。 */
 export const MAX_READER_IMAGES = 1000;
@@ -76,6 +76,8 @@ export const MAX_READER_TOTAL_BYTES = 40 * 1024 * 1024;
 export const MAX_READER_IMAGE_WIDTH = MAX_RENDER_PX;
 /** 目次の項目の数。項目ごとの検査の回数を抑えるため（設計書の上限の表にはない、検査の手間の上限）。 */
 export const MAX_READER_TOC_ENTRIES = 10_000;
+/** 著者の欄の格子の段、セル、行、部分の数の合計。目次の項目の数と同じく、検査の回数を抑えるため。 */
+export const MAX_READER_AUTHOR_NODES = 10_000;
 
 /** reader が中身を求めるメッセージ。 */
 export interface GetDocumentRequest {
@@ -108,10 +110,13 @@ export interface ReaderImage {
   width: number;
 }
 
-/** reader に渡す中身。title、authors、toc の text は PDF から来た生の文字列で、reader は textContent で入れる。 */
+/** reader に渡す中身。title、authors、authorRows の text、toc の text は PDF から来た生の文字列で、reader は textContent で入れる。 */
 export interface ReaderDocument {
   title: string;
+  /** 上部のバーに出す著者の文字列。 */
   authors: string;
+  /** 題名の見出しに出す著者の欄の格子（コアの authorRows と同じ形）。 */
+  authorRows: AuthorRowOutput[];
   /** 本文の言語（小文字の 2〜3 文字。<html lang> に入れる）。 */
   lang: string;
   toc: TocEntry[];
@@ -196,6 +201,60 @@ function hasImageSignature(type: ReaderImageType, data: string): boolean {
   return head.startsWith('RIFF') && head.slice(8, 12) === 'WEBP';
 }
 
+/**
+ * 著者の欄の格子を確かめ、写しと部分の文字列の UTF-8 のバイト数を返す。
+ * 形が違うか、段、セル、行、部分の数の合計が MAX_READER_AUTHOR_NODES を、文字列が MAX_READER_META_BYTES を超えれば null。
+ */
+function parseAuthorRows(v: unknown): { rows: AuthorRowOutput[]; bytes: number } | null {
+  let nodes = 0;
+  let bytes = 0;
+  // 配列の長さを先に数え、上限を超える配列の中身を読まない。
+  const take = (a: unknown): a is unknown[] => {
+    if (!Array.isArray(a)) return false;
+    nodes += a.length;
+    return nodes <= MAX_READER_AUTHOR_NODES;
+  };
+  if (!take(v)) return null;
+  const rows: AuthorRowOutput[] = [];
+  for (const r of v) {
+    if (!isRecord(r) || !hasOnlyKeys(r, ['cells'])) return null;
+    const cellsRaw = own(r, 'cells');
+    if (!take(cellsRaw)) return null;
+    const cells: AuthorCellOutput[] = [];
+    for (const c of cellsRaw) {
+      if (!isRecord(c) || !hasOnlyKeys(c, ['lines'])) return null;
+      const linesRaw = own(c, 'lines');
+      if (!take(linesRaw)) return null;
+      const lines: AuthorLineOutput[] = [];
+      for (const l of linesRaw) {
+        if (!isRecord(l) || !hasOnlyKeys(l, ['bold', 'italic', 'mono', 'parts'])) return null;
+        const bold = own(l, 'bold');
+        const italic = own(l, 'italic');
+        const mono = own(l, 'mono');
+        const partsRaw = own(l, 'parts');
+        if (typeof bold !== 'boolean' || typeof italic !== 'boolean' || typeof mono !== 'boolean') return null;
+        if (!take(partsRaw)) return null;
+        const parts: AuthorPartOutput[] = [];
+        for (const p of partsRaw) {
+          if (!isRecord(p) || !hasOnlyKeys(p, ['text', 'mark'])) return null;
+          const text = own(p, 'text');
+          const mark = own(p, 'mark');
+          if (typeof text !== 'string' || typeof mark !== 'boolean') return null;
+          // 長さ（UTF-16 の単位）は UTF-8 のバイト数以下なので、エンコードする前に長さで落とす。
+          if (text.length > MAX_READER_META_BYTES) return null;
+          bytes += utf8Bytes(text);
+          if (bytes > MAX_READER_META_BYTES) return null;
+          parts.push({ text, mark });
+        }
+        lines.push({ bold, italic, mono, parts });
+      }
+      cells.push({ lines });
+    }
+    rows.push({ cells });
+  }
+  return { rows, bytes };
+}
+
 function parseTocEntry(v: unknown): TocEntry | null {
   if (!isRecord(v) || !hasOnlyKeys(v, ['id', 'level', 'number', 'text'])) return null;
   const id = own(v, 'id');
@@ -232,7 +291,9 @@ function parseImage(v: unknown, seen: Set<string>): ReaderImage | null {
 
 /** 中身を確かめる。形か大きさが違えば null。 */
 export function parseReaderDocument(v: unknown): ReaderDocument | null {
-  if (!isRecord(v) || !hasOnlyKeys(v, ['title', 'authors', 'lang', 'toc', 'html', 'sizes', 'images'])) return null;
+  if (!isRecord(v) || !hasOnlyKeys(v, ['title', 'authors', 'authorRows', 'lang', 'toc', 'html', 'sizes', 'images'])) {
+    return null;
+  }
   const title = own(v, 'title');
   const authors = own(v, 'authors');
   const lang = own(v, 'lang');
@@ -246,6 +307,11 @@ export function parseReaderDocument(v: unknown): ReaderDocument | null {
   const sizesRaw = own(v, 'sizes');
   const sizes = sizesRaw === undefined ? DEFAULT_PAPER_SIZES : parsePaperSizes(sizesRaw);
   if (sizes === null) return null;
+  // authorRows を送らない前の版の拡張からの中身は、空の格子として受け取り、reader は著者の文字列を 1 つの段落で出す
+  // （設計書 6 章「viewer と reader」の authorRows）。sizes と同じ理由の移行の処理で、同じく Phase 5 の前に消してよい。
+  const authorRowsRaw = own(v, 'authorRows');
+  const authorRows = authorRowsRaw === undefined ? { rows: [], bytes: 0 } : parseAuthorRows(authorRowsRaw);
+  if (authorRows === null) return null;
   if (typeof title !== 'string' || typeof authors !== 'string') return null;
   if (typeof lang !== 'string' || !LANG.test(lang)) return null;
   if (typeof html !== 'string' || !Array.isArray(tocRaw) || !Array.isArray(imagesRaw)) return null;
@@ -254,7 +320,7 @@ export function parseReaderDocument(v: unknown): ReaderDocument | null {
   if (html.length > MAX_READER_HTML_BYTES || title.length + authors.length > MAX_READER_META_BYTES) return null;
   const htmlBytes = utf8Bytes(html);
   if (htmlBytes > MAX_READER_HTML_BYTES) return null;
-  let meta = utf8Bytes(title) + utf8Bytes(authors);
+  let meta = utf8Bytes(title) + utf8Bytes(authors) + authorRows.bytes;
   if (meta > MAX_READER_META_BYTES) return null;
   let total = meta + lang.length + htmlBytes;
   const toc: TocEntry[] = [];
@@ -276,7 +342,7 @@ export function parseReaderDocument(v: unknown): ReaderDocument | null {
     if (total > MAX_READER_TOTAL_BYTES) return null;
     images.push(image);
   }
-  return { title, authors, lang, toc, html, sizes, images };
+  return { title, authors, authorRows: authorRows.rows, lang, toc, html, sizes, images };
 }
 
 /** viewer の応答を確かめる（reader が使う）。形か大きさが違えば null（unavailable と同じに扱う）。 */

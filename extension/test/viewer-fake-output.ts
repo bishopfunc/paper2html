@@ -53,6 +53,7 @@ export function fakeOutput(overrides: Partial<ConvertOutput> = {}): ConvertOutpu
     html: FAKE_HTML,
     title: 'A Fake Paper',
     authors: 'Alice Example, Bob Example',
+    authorRows: [],
     math: [fakeMath(0, 'x = 1', false), fakeMath(1, null, false), fakeMath(2, 'a^2 + b^2 \\ge 2ab', true)],
     figures: [fakeFigure(0), fakeFigure(1, { kind: 'table', pixelWidth: 64, pixelHeight: 32 })],
     toc: [

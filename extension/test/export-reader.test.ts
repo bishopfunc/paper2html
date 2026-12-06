@@ -117,7 +117,9 @@ describe('buildReaderDocument', () => {
   });
 
   it('題名、著者、目次をそのまま渡し、目次の深さは 1〜3 にそろえ、ID の形の違う項目を除く', async () => {
+    const authorRows = [{ cells: [{ lines: [{ bold: true, italic: false, mono: false, parts: [{ text: 'Alice', mark: false }] }] }] }];
     const output = fakeOutput({
+      authorRows,
       toc: [
         { id: 'sec-1', level: 1, number: '1', text: 'Intro' },
         { id: 'sec-1-1-1-1', level: 5, number: '1.1.1.1', text: 'Deep' },
@@ -128,6 +130,7 @@ describe('buildReaderDocument', () => {
     if (!result.ok) throw new Error(result.reason);
     expect(result.doc.title).toBe('A Fake Paper');
     expect(result.doc.authors).toBe('Alice Example, Bob Example');
+    expect(result.doc.authorRows).toEqual(authorRows);
     expect(result.doc.toc).toEqual([
       { id: 'sec-1', level: 1, number: '1', text: 'Intro' },
       { id: 'sec-1-1-1-1', level: 3, number: '1.1.1.1', text: 'Deep' },
