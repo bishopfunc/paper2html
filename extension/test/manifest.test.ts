@@ -39,3 +39,9 @@ describe('manifest の権限', () => {
     expect(readManifest()['externally_connectable']).toEqual({ matches: [`${READER_URL}*`] });
   });
 });
+
+describe('manifest のアイコンの題名', () => {
+  it('アイコンに載せたときの題名は、Chrome が下に足す「このサイトへのアクセス許可が必要です」に続けて読める文にする（設計書 9 章「アイコン」）', () => {
+    expect(readManifest()['action']).toMatchObject({ default_title: 'この PDF を HTML で読む' });
+  });
+});

@@ -1,10 +1,16 @@
 /* 参考文献のカード（設計書 9 章「表示の状態」の参考文献のカード、shared/dom/reference-card.ts）。
  * viewer と reader が同じ見た目にするため、どちらの入口からも読む。viewer.css と分けたのは、カードがほかの画面の部品に頼らないため。
  * カードは body の直下に置き、reference-card.ts が文書の座標で left と top を入れる。
+ * カードは popover="manual" で top layer に出す。top layer でも position: absolute の基準は文書の原点なので、文書の座標のまま置ける。
+ * inset、margin、height、overflow は、ブラウザの既定の popover の見た目（画面の中央に置く）を打ち消すために書く。
  */
 .reference-card {
   position: absolute;
   z-index: var(--layer-card);
+  inset: auto;
+  height: auto;
+  margin: 0;
+  overflow: visible;
   display: flex;
   gap: var(--space-3);
   width: max-content;
@@ -68,7 +74,7 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* 「項目へ移動」と「Google Scholar で検索」を横に並べ、狭いカードでは折り返す。 */
+/* 「項目へ移動」、「Google Scholar で検索」、「引用をコピー」を横に並べ、狭いカードでは折り返す。 */
 .reference-card-actions {
   display: flex;
   flex-wrap: wrap;
@@ -77,7 +83,8 @@
 }
 
 .reference-card-jump,
-.reference-card-search {
+.reference-card-search,
+.reference-card-copy {
   color: var(--color-accent);
   font-size: var(--font-size-xs);
   font-weight: var(--font-weight-medium);
@@ -90,26 +97,46 @@
 }
 
 .reference-card-jump:hover,
-.reference-card-search:hover {
+.reference-card-search:hover,
+.reference-card-copy:hover {
   color: var(--color-accent-strong);
   text-decoration-color: currentcolor;
 }
 
 .reference-card-jump:active,
-.reference-card-search:active {
+.reference-card-search:active,
+.reference-card-copy:active {
   color: var(--color-accent-strong);
+}
+
+/* 「引用をコピー」はボタンだが、並ぶリンクと同じ見た目にする。押しても移らない操作なので、文言で区別する。 */
+.reference-card-copy {
+  padding: 0;
+  border: 0;
+  background: none;
+  font-family: inherit;
+  line-height: inherit;
+  cursor: pointer;
 }
 
 /* フォーカスの枠は動かさずにすぐ出す（docs/dev/ui.md「操作できる要素の状態」）。 */
 .reference-card-jump:focus-visible,
-.reference-card-search:focus-visible {
+.reference-card-search:focus-visible,
+.reference-card-copy:focus-visible {
   outline: var(--focus-ring) solid var(--color-focus);
   outline-offset: var(--focus-offset);
 }
 
 @media (prefers-reduced-motion: reduce) {
   .reference-card-jump,
-  .reference-card-search {
+  .reference-card-search,
+  .reference-card-copy {
     transition: none;
   }
+}
+
+/* 一覧の項目は押すとカードを開くので、キーボードのフォーカスの枠を出す（docs/dev/ui.md「操作できる要素の状態」）。 */
+.references li[tabindex]:focus-visible {
+  outline: var(--focus-ring) solid var(--color-focus);
+  outline-offset: var(--focus-offset);
 }
