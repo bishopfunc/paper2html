@@ -38,6 +38,11 @@ export const ALLOWED_CLASSES: ReadonlySet<string> = new Set([
   'figure-frame',
   'references',
   'reference-label',
+  'title-notes',
+  'footnotes',
+  'footnote',
+  'footnote-mark',
+  'footnote-ref',
 ]);
 
 export const ALLOWED_TEST_IDS: ReadonlySet<string> = new Set([
@@ -47,10 +52,11 @@ export const ALLOWED_TEST_IDS: ReadonlySet<string> = new Set([
   'viewer-figure',
   'viewer-table',
   'viewer-reference',
+  'viewer-footnote',
 ]);
 
 /** コアが作る ID の形。viewer 自身の要素の ID には、これらの接頭辞を使わない。 */
-export const CORE_ID = /^(?:sec|fig|tab|eq|bib)-[a-z0-9-]+$/;
+export const CORE_ID = /^(?:sec|fig|tab|eq|bib|fn)-[a-z0-9-]+$/;
 /** 目次の ID の形。 */
 export const SECTION_ID = /^sec-[a-z0-9-]+$/;
 const DECIMAL = /^(?:0|[1-9][0-9]{0,9})$/;

@@ -8,7 +8,8 @@ use crate::lines;
 use crate::math;
 use crate::thresholds;
 use crate::types::{
-    ColumnLines, Coord, DraftBlock, Inline, Input, Line, LineGroup, MathSpan, ReadingOrder, Region,
+    ColumnLines, Coord, DraftBlock, FootnoteDraft, Inline, Input, Line, LineGroup, MathSpan,
+    ReadingOrder, Region,
 };
 use std::collections::BTreeSet;
 
@@ -19,6 +20,8 @@ use std::collections::BTreeSet;
 /// - 出力：読み順に並べた [`DraftBlock`] の列。
 ///   - 段ごとに、先に [`math::find_display`] で別行数式を切り出し、残りの行を手順 8 の条件で段落の候補にまとめる。
 ///   - 段とページをまたぐ段落を手順 9 の条件でつなぐ。
+///   - 段の下端の欄のうち、行頭が上付きの記号の行を含むもの（脚注の欄）は、記号の行ごとに [`DraftBlock::Footnote`] に分ける
+///     （設計書 7 章「脚注の見分け方と分け方」）。
 ///   - 図と表は、範囲の位置に [`DraftBlock::Figure`]、[`DraftBlock::Table`] として置く（`figures`、`tables` の中の位置）。
 ///     つないだ段落の間にはさまる図と表は、つないだ段落の後ろに置く（手順 9）。
 ///   - `figures` と `tables` のすべての要素を、ちょうど 1 回ずつ置く。
@@ -81,6 +84,7 @@ pub fn group_blocks(
             if let Some(first) = group.first() {
                 items.push(Item::Lines {
                     indented: indented(input, column, first),
+                    right: column.x_max,
                     group: LineGroup {
                         page: first.page,
                         lines: core::mem::take(group),
@@ -163,8 +167,12 @@ impl AnchorQueue {
 enum Item {
     /// 段の始まり。
     Break,
-    /// 段落の候補。`indented` は最初の行が字下げされているか。
-    Lines { group: LineGroup, indented: bool },
+    /// 段落の候補。`indented` は最初の行が字下げされているか。`right` は段の右端。
+    Lines {
+        group: LineGroup,
+        indented: bool,
+        right: Coord,
+    },
     /// 別行数式。
     Display(MathSpan),
     /// 図か表。
@@ -315,16 +323,25 @@ pub fn mostly_bold(input: &Input, line: &Line) -> bool {
 ///
 /// 前の段落が文末記号（`.`、`?`、`!`、`:`）で終わらず、次の段落が字下げなしで小文字から始まるなら、1 つにつなぐ。
 /// 間にはさまる図と表は、つないだ段落の後ろに残る。
-fn join_across(input: &Input, items: Vec<Item>, body_size: i32) -> Vec<DraftBlock> {
-    let footnotes = footnote_items(input, &items, body_size);
+fn join_across(input: &Input, mut items: Vec<Item>, body_size: i32) -> Vec<DraftBlock> {
+    let areas = footnote_items(input, &items, body_size);
+    carry_mark_lines(input, &mut items, &areas);
     let mut out: Vec<DraftBlock> = Vec::new();
     // 最後に出した段落の位置と、その後ろに段の区切りか図と表だけが続いているか。
     let mut open: Option<usize> = None;
     let mut crossed = false;
     for (k, item) in items.into_iter().enumerate() {
+        let area = areas.get(k).copied().unwrap_or(FootArea::No);
         match item {
             // 段の最後の脚注は、図や表と同じく、つなぐ段落の間にはさまっても、つないだ段落の後ろに残す。
-            Item::Lines { group, .. } if footnotes.get(k).copied().unwrap_or(false) => {
+            Item::Lines { group, right, .. } if area == FootArea::Notes => {
+                out.extend(
+                    split_notes(input, group, right)
+                        .into_iter()
+                        .map(DraftBlock::Footnote),
+                );
+            }
+            Item::Lines { group, .. } if area == FootArea::Plain => {
                 out.push(DraftBlock::Lines(group));
             }
             Item::Break => crossed = true,
@@ -336,7 +353,9 @@ fn join_across(input: &Input, items: Vec<Item>, body_size: i32) -> Vec<DraftBloc
                 open = None;
                 out.push(DraftBlock::DisplayMath(span));
             }
-            Item::Lines { group, indented } => {
+            Item::Lines {
+                group, indented, ..
+            } => {
                 let joinable = crossed
                     && !indented
                     && starts_lowercase(input, &group)
@@ -358,13 +377,26 @@ fn join_across(input: &Input, items: Vec<Item>, body_size: i32) -> Vec<DraftBloc
     out
 }
 
+/// 段の下端の欄の印（手順 9、設計書 7 章「脚注の見分け方と分け方」）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FootArea {
+    /// 段の下端の欄ではない。
+    No,
+    /// 段の下端の欄だが、行頭が上付きの記号の行がない。これまでどおり段落として、つないだ段落の後ろに置く。
+    Plain,
+    /// 脚注の欄。記号の行ごとに脚注に分ける。
+    Notes,
+}
+
 /// 段の最後の脚注の段落の候補の印（手順 9）。
 ///
 /// 脚注は、段の区切りの直前（間に図と表だけがはさまるものを含む）に続く、どの行もフォントサイズの最頻値が本文より小さい
 /// 段落の候補の続きで、最初の字形が脚注の記号（数字、`*`、`∗`、`†`、`‡`、`§`、`¶`、`‖`）の段落の候補を 1 つ以上含むものとする。
 /// 段の下端の脚注が、段をまたぐ段落の前半の後ろに来て、手順 9 のつなぎ方を止めるため（ACM TOG の論文の PDF で起きた、2026-12-04）。
-fn footnote_items(input: &Input, items: &[Item], body_size: i32) -> Vec<bool> {
-    let mut marks = vec![false; items.len()];
+/// そのうち、どれかの候補に行頭が上付きの記号の行があるものを脚注の欄（[`FootArea::Notes`]）とする。
+/// 2 段組みの参考文献が `1.` のような番号で始まり、小さい字で段の下端まで続くと、前の条件だけでは脚注に見えるため。
+fn footnote_items(input: &Input, items: &[Item], body_size: i32) -> Vec<FootArea> {
+    let mut marks = vec![FootArea::No; items.len()];
     let small = |group: &LineGroup| {
         group
             .lines
@@ -410,9 +442,20 @@ fn footnote_items(input: &Input, items: &[Item], body_size: i32) -> Vec<bool> {
             _ => false,
         });
         if any_marked {
+            let notes = run.iter().any(|&i| match items.get(i) {
+                Some(Item::Lines { group, .. }) => merge_mark_lines(input, group.lines.clone())
+                    .iter()
+                    .any(|l| leading_mark(input, l) > 0),
+                _ => false,
+            });
+            let area = if notes {
+                FootArea::Notes
+            } else {
+                FootArea::Plain
+            };
             for &i in &run {
                 if let Some(m) = marks.get_mut(i) {
-                    *m = true;
+                    *m = area;
                 }
             }
         }
@@ -423,6 +466,134 @@ fn footnote_items(input: &Input, items: &[Item], body_size: i32) -> Vec<bool> {
 
 /// 脚注の記号（数字のほか）。
 const FOOTNOTE_MARKS: &[char] = &['*', '∗', '†', '‡', '§', '¶', '‖'];
+
+/// 行頭の上付きの記号の字形の数（設計書 7 章「脚注の見分け方と分け方」）。記号の行でなければ 0。
+///
+/// 記号は、脚注の記号の文字で、フォントサイズが行の基準の字形の 0.85 倍より小さく、ベースラインが行のベースラインより
+/// 行のフォントサイズの 0.2 倍以上高い字形の、行頭からの続きとする。後ろに記号でない字形が続かなければ 0。
+fn leading_mark(input: &Input, line: &Line) -> usize {
+    let raised = |gi: usize| {
+        let Some(g) = input.glyphs.get(gi) else {
+            return false;
+        };
+        let mark = core::str::from_utf8(input.glyph_text(gi))
+            .ok()
+            .and_then(|t| {
+                let mut cs = t.chars();
+                cs.next().filter(|_| cs.next().is_none())
+            })
+            .is_some_and(|c| c.is_ascii_digit() || FOOTNOTE_MARKS.contains(&c));
+        let raise = i64::from(line.baseline) - i64::from(g.y);
+        mark && math::detect::smaller(g.size, line.size)
+            && thresholds::SUPERSCRIPT_RAISE.ge(raise, i64::from(line.size))
+    };
+    let n = line.glyphs.iter().take_while(|&&gi| raised(gi)).count();
+    if n < line.glyphs.len() { n } else { 0 }
+}
+
+/// 記号の字形だけの行が、次の行の行頭の上付きの記号か（設計書 7 章「脚注の見分け方と分け方」）。
+/// 記号と本文の間が行の断片に足す隙間より広いと、記号だけの行になるため。
+fn is_mark_line(input: &Input, line: &Line, next: &Line) -> bool {
+    let all_marks = line.glyphs.iter().all(|&gi| {
+        core::str::from_utf8(input.glyph_text(gi))
+            .ok()
+            .and_then(|t| {
+                let mut cs = t.chars();
+                cs.next().filter(|_| cs.next().is_none())
+            })
+            .is_some_and(|c| c.is_ascii_digit() || FOOTNOTE_MARKS.contains(&c))
+    });
+    let raise = i64::from(next.baseline) - i64::from(line.baseline);
+    all_marks
+        && line.page == next.page
+        && math::detect::smaller(line.size, next.size)
+        && thresholds::SUPERSCRIPT_RAISE.ge(raise, i64::from(next.size))
+        && raise < i64::from(next.size)
+        && line.bbox.right() <= next.bbox.x
+}
+
+/// 脚注の欄の段落の候補の最後の行が記号の字形だけの行で、次の脚注の欄の段落の候補の最初の行の行頭の記号なら、
+/// 次の候補の先頭に移す（[`is_mark_line`]）。記号だけの行が、別の段落の候補に分かれることがあるため。
+fn carry_mark_lines(input: &Input, items: &mut [Item], areas: &[FootArea]) {
+    for k in 0..items.len().saturating_sub(1) {
+        let notes = |i: usize| areas.get(i) == Some(&FootArea::Notes);
+        if !(notes(k) && notes(k + 1)) {
+            continue;
+        }
+        let (head, tail) = items.split_at_mut(k + 1);
+        let (Some(Item::Lines { group: a, .. }), Some(Item::Lines { group: b, .. })) =
+            (head.last_mut(), tail.first_mut())
+        else {
+            continue;
+        };
+        let movable = match (a.lines.last(), b.lines.first()) {
+            (Some(mark), Some(next)) => is_mark_line(input, mark, next),
+            _ => false,
+        };
+        // 記号だけの候補は空になる。空の候補から split_notes は何も作らない。
+        if movable && let Some(mark) = a.lines.pop() {
+            b.lines.insert(0, mark);
+        }
+    }
+}
+
+/// 記号の字形だけの行を、次の行の行頭に入れる（[`is_mark_line`]）。
+fn merge_mark_lines(input: &Input, lines: Vec<Line>) -> Vec<Line> {
+    let mut out: Vec<Line> = Vec::with_capacity(lines.len());
+    let mut pending: Option<Line> = None;
+    for line in lines {
+        if let Some(mark) = pending.take() {
+            if is_mark_line(input, &mark, &line) {
+                let mut merged = line;
+                let mut glyphs = mark.glyphs;
+                glyphs.extend(merged.glyphs);
+                merged.glyphs = glyphs;
+                merged.bbox = merged.bbox.union(&mark.bbox);
+                out.push(merged);
+                continue;
+            }
+            out.push(mark);
+        }
+        pending = Some(line);
+    }
+    out.extend(pending);
+    out
+}
+
+/// 脚注の欄の段落の候補を、行頭が上付きの記号の行ごとに 1 つの脚注に分ける（設計書 7 章「脚注の見分け方と分け方」）。
+/// 記号の行より前の行は、記号のない 1 つの脚注にする。記号の字形は脚注の本文から除き、記号の文字列にする。
+/// 記号のない行でも、前の行の右端が段の右端 `right` からフォントサイズより左で終わっていれば、記号のない新しい脚注にする。
+/// 前の行が行末まで埋まっていなければ、その行の脚注はそこで終わっているため。
+fn split_notes(input: &Input, group: LineGroup, right: Coord) -> Vec<FootnoteDraft> {
+    let mut out: Vec<FootnoteDraft> = Vec::new();
+    let mut prev_short = false;
+    for line in merge_mark_lines(input, group.lines) {
+        let n = leading_mark(input, &line);
+        let short = i64::from(line.bbox.right()) + i64::from(line.size) < i64::from(right);
+        let starts = n > 0 || out.is_empty() || prev_short;
+        prev_short = short;
+        if starts {
+            let label: Vec<u8> = line
+                .glyphs
+                .iter()
+                .take(n)
+                .flat_map(|&gi| input.glyph_text(gi).iter().copied())
+                .collect();
+            let mut body = line;
+            body.glyphs.drain(..n);
+            out.push(FootnoteDraft {
+                label,
+                group: LineGroup {
+                    page: body.page,
+                    lines: vec![body],
+                },
+            });
+        } else if let Some(last) = out.last_mut() {
+            last.group.lines.push(line);
+        }
+    }
+    out
+}
 
 /// 段落の最後の文字が文末記号（`.`、`?`、`!`、`:`）か。
 fn ends_sentence(input: &Input, group: &LineGroup) -> bool {
@@ -590,10 +761,13 @@ pub fn push_line_text(
 ///   文字列には入れない。行と行の間には空白を 1 つ入れる。
 ///   合字を構成する文字に分け、行末のハイフンをつなぐ（手順 10）。太字と斜体は字形のフォントから決め、
 ///   太字と斜体の組が変わるところで [`Inline::Text`] を分ける。
+///   右肩の記号 `marks`（[`math::find_marks`] の字形の続き）は、続きの最初の字形の位置に
+///   [`Inline::FootnoteRef`]（指す脚注はまだ決めない）を 1 つ置き、文字列には入れない。
 pub fn inlines(
     input: &Input,
     group: &LineGroup,
     math: &[(usize, &MathSpan)],
+    marks: &[Vec<usize>],
     words: &HyphenWords,
 ) -> Vec<Inline> {
     let mut out = Vec::new();
@@ -630,6 +804,25 @@ pub fn inlines(
                         *p = true;
                         out.push(Inline::Math(*index));
                     }
+                }
+                continue;
+            }
+            if let Some(mark) = marks.iter().find(|r| r.contains(&gi)) {
+                // 数式と同じく、続きの最初の字形の位置に 1 つだけ置く。
+                if mark.first() == Some(&gi) {
+                    if space {
+                        run.text.push(b' ');
+                    }
+                    run.flush(&mut out);
+                    let label: Vec<u8> = mark
+                        .iter()
+                        .flat_map(|&m| input.glyph_text(m).iter().copied())
+                        .collect();
+                    out.push(Inline::FootnoteRef {
+                        label,
+                        page: line.page,
+                        target: None,
+                    });
                 }
                 continue;
             }

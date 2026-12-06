@@ -108,6 +108,11 @@ pub const SUPERSCRIPT_RAISE: Ratio = Ratio::new(2, 10);
 pub const SUBSCRIPT_DROP: Ratio = Ratio::new(1, 10);
 /// 上付きと下付きのフォントサイズ：本文のフォントサイズの 0.85 倍より小さい。
 pub const SCRIPT_SIZE: Ratio = Ratio::new(85, 100);
+/// 語の後ろに空白ほどの空きを置いた右肩の数字を、脚注の記号とみなす隙間：本文のフォントサイズの 0.75 倍以下
+/// （設計書 7 章「数式の字形の見分け方」の上付きの但し書き）。
+/// Attention Is All You Need（arXiv 1706.03762v7）の `gradients⁴.` の隙間は本文 9.97 pt の 0.25 倍、
+/// 両端揃えで語間の伸びた `footnotes.tex` の `space⁴.` では 0.43 倍だった（2026-12-07）。
+pub const FOOTNOTE_MARK_SPACE: Ratio = Ratio::new(3, 4);
 /// 数式の字形と隣り合うとみなす隙間：本文のフォントサイズの 0.5 倍以内。
 pub const MATH_NEIGHBOR_GAP: Ratio = Ratio::new(1, 2);
 /// 数式の範囲を広げるとき（端と、はさまれた本文の字形）と、数式の字形の続きを分けるときの隙間：本文のフォントサイズの 0.6 倍以内。

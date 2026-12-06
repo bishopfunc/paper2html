@@ -1,4 +1,5 @@
 // 本文の引用のリンクと、参考文献の一覧の項目の番号のリンクから、参考文献の項目をカードで出す（設計書 9 章「表示の状態」の参考文献のカードと「reader」）。
+// 本文の右肩の記号のリンクからは、同じカードで脚注を出す（設計書 9 章「表示の状態」の脚注のカード）。
 // viewer と GitHub Pages の reader が同じ動きにするため、shared/dom に置く（ADR-0008）。
 // カードと一覧の番号のリンクは html を許可リストで確かめた後に作る DOM なので、受け取る html には入れず、許可リストと reader の CSP を変えない。
 
@@ -8,6 +9,10 @@ import { COPIED_LABEL, COPY_FAILED_LABEL, COPY_FEEDBACK_MS } from './copy-tex.ts
 export const REFERENCE_CARD_LABEL = '参考文献';
 /** 項目へ移るリンクの文言。前に置く「↳」は飾りなので読み上げない。 */
 export const REFERENCE_CARD_JUMP = '項目へ移動';
+/** 脚注のカードの右上に出すラベル（設計書 10 章「用語」）。 */
+export const FOOTNOTE_CARD_LABEL = '脚注';
+/** 脚注へ移るリンクの文言。 */
+export const FOOTNOTE_CARD_JUMP = '脚注へ移動';
 /** 項目を Google Scholar で検索するリンクの文言（設計書 10 章「用語」、ADR-0015）。 */
 export const SCHOLAR_SEARCH_LABEL = 'Google Scholar で検索';
 /** 項目の文をクリップボードに書くボタンの文言（設計書 10 章「用語」）。 */
@@ -27,6 +32,8 @@ export const CARD_MARGIN_PX = 8;
 /** コアが作る参考文献の項目へのリンクの href（設計書 5 章「HTML のエスケープと許可するタグ」の bib- の ID）。 */
 const BIB_HREF = /^#bib-[a-z0-9-]+$/;
 const BIB_ID = /^bib-[a-z0-9-]+$/;
+/** コアが作る脚注へのリンクの href（設計書 5 章の fn- の ID）。 */
+const NOTE_HREF = /^#fn-[a-z0-9-]+$/;
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
 export interface ReferenceCardOptions {
@@ -66,12 +73,13 @@ export function placeCard(
   return { left, top };
 }
 
-/** イベントの対象が、本文の中の参考文献の項目へのリンク（の中）なら、そのリンクを返す。 */
+/** イベントの対象が、本文の中の参考文献の項目か脚注へのリンク（の中）なら、そのリンクを返す。 */
 export function citationLink(target: EventTarget | null, article: Element): HTMLAnchorElement | null {
   if (!(target instanceof Element)) return null;
   const link = target.closest('a');
   if (link === null || !article.contains(link)) return null;
-  return BIB_HREF.test(link.getAttribute('href') ?? '') ? link : null;
+  const href = link.getAttribute('href') ?? '';
+  return BIB_HREF.test(href) || NOTE_HREF.test(href) ? link : null;
 }
 
 /** 一覧の番号のリンクの class。カードに写すときに文字へ戻すのに使う。 */
@@ -133,11 +141,21 @@ export function linkReferenceLabels(article: Element, prefix: string): () => voi
   };
 }
 
-/** リンクの指す項目。項目が本文の中の li でなければ null（空のカードを出さない）。 */
+/** 要素が脚注（コアが作る fn- の ID を持つ p.footnote）か。 */
+function isFootnote(el: Element): boolean {
+  return el.tagName === 'P' && el.classList.contains('footnote') && /^fn-[a-z0-9-]+$/.test(el.id);
+}
+
+/**
+ * リンクの指す項目。参考文献へのリンクなら本文の中の li、脚注へのリンクなら本文の中の脚注。
+ * どちらでもなければ null（空のカードを出さない）。
+ */
 export function referenceItem(link: HTMLAnchorElement, article: Element): Element | null {
-  const id = (link.getAttribute('href') ?? '').slice(1);
-  const item = link.ownerDocument.getElementById(id);
-  return item !== null && item.tagName === 'LI' && article.contains(item) ? item : null;
+  const href = link.getAttribute('href') ?? '';
+  const item = link.ownerDocument.getElementById(href.slice(1));
+  if (item === null || !article.contains(item)) return null;
+  if (BIB_HREF.test(href)) return item.tagName === 'LI' ? item : null;
+  return NOTE_HREF.test(href) && isFootnote(item) ? item : null;
 }
 
 /**
@@ -221,8 +239,10 @@ function createIcon(doc: Document, prefix: string): Element {
 
 interface CardParts {
   card: HTMLDivElement;
+  label: HTMLParagraphElement;
   text: HTMLDivElement;
   jump: HTMLAnchorElement;
+  jumpText: Text;
   search: HTMLAnchorElement;
   copy: HTMLButtonElement;
 }
@@ -263,7 +283,8 @@ function createCard(doc: Document, prefix: string): CardParts {
   const arrow = doc.createElement('span');
   arrow.setAttribute('aria-hidden', 'true');
   arrow.textContent = '↳ ';
-  jump.append(arrow, REFERENCE_CARD_JUMP);
+  const jumpText = doc.createTextNode(REFERENCE_CARD_JUMP);
+  jump.append(arrow, jumpText);
   // 参照元を付けない。viewer の URL には元の PDF の URL が入るため（ADR-0015）。
   const search = doc.createElement('a');
   search.className = 'reference-card-search';
@@ -283,7 +304,7 @@ function createCard(doc: Document, prefix: string): CardParts {
   body.append(label, text, actions);
 
   card.append(createIcon(doc, prefix), body);
-  return { card, text, jump, search, copy };
+  return { card, label, text, jump, jumpText, search, copy };
 }
 
 /**
@@ -300,7 +321,7 @@ export function setupReferenceCards(article: HTMLElement, options: ReferenceCard
     });
   const writeText =
     options.writeText ?? ((value: string) => (doc.defaultView ?? globalThis).navigator.clipboard.writeText(value));
-  const { card, text, jump, search, copy } = createCard(doc, options.prefix);
+  const { card, label, text, jump, jumpText, search, copy } = createCard(doc, options.prefix);
   doc.body.append(card);
   // 一覧の項目の番号を、本文の引用と同じ操作でカードを開くリンクにする（許可リストで確かめた後の DOM に付ける）。
   const unlinkLabels = linkReferenceLabels(article, options.prefix);
@@ -392,12 +413,16 @@ export function setupReferenceCards(article: HTMLElement, options: ReferenceCard
     jump.hidden = fromList;
     if (fromList) jump.removeAttribute('href');
     else jump.href = `#${item.id}`;
-    const query = scholarQuery(item);
+    // 脚注は書誌ではないので、Google Scholar で検索と引用をコピーを出さない（設計書 9 章「表示の状態」の脚注のカード）。
+    const note = isFootnote(item);
+    label.textContent = note ? FOOTNOTE_CARD_LABEL : REFERENCE_CARD_LABEL;
+    jumpText.data = note ? FOOTNOTE_CARD_JUMP : REFERENCE_CARD_JUMP;
+    const query = note ? '' : scholarQuery(item);
     search.hidden = query === '';
     if (query === '') search.removeAttribute('href');
     else search.href = scholarSearchUrl(query);
     resetCopy();
-    copy.hidden = citationText(item) === '';
+    copy.hidden = note || citationText(item) === '';
     card.hidden = false;
     setTopLayer(card, true);
     position(link);
