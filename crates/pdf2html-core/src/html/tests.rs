@@ -167,6 +167,48 @@ fn 別行数式と図と表と参考文献を決めた形で書き出す() {
     );
 }
 
+#[test]
+fn 範囲の上にあるキャプションは画像の枠の前に置く() {
+    // Attention Is All You Need の表 2（画像にする表）：PDF ではキャプションが表の上にある。
+    let caption_line = |y: i32| crate::types::Line {
+        bbox: crate::types::Rect {
+            x: 0,
+            y,
+            w: 640,
+            h: 64,
+        },
+        ..crate::types::Line::default()
+    };
+    for (y, above) in [(-200, true), (400, false)] {
+        let mut doc = empty_doc();
+        doc.figures.push(FigureItem {
+            kind: FigureKind::TableImage,
+            region: Region {
+                rect: crate::types::Rect {
+                    x: 0,
+                    y: 0,
+                    w: 640,
+                    h: 320,
+                },
+                caption: vec![caption_line(y)],
+                ..Region::default()
+            },
+            id: Id::new(IdKind::Table, b"2"),
+            caption: vec![text("Table 2: B")],
+            alt: b"Table 2: B".to_vec(),
+        });
+        doc.sections.push(Section {
+            heading: None,
+            blocks: vec![Block::Figure(0)],
+        });
+        let html = String::from_utf8(render_document(&doc)).expect("UTF-8");
+        let frame = html.find("figure-frame").expect("枠");
+        let caption = html.find("<figcaption>").expect("キャプション");
+        assert_eq!(caption < frame, above, "{html}");
+        assert_eq!(html.matches("<figcaption>").count(), 1);
+    }
+}
+
 const TAGS: &[&str] = &[
     "section",
     "h1",

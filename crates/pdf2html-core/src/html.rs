@@ -15,7 +15,7 @@
 //! | 段落 | `<p data-testid="viewer-paragraph">` |
 //! | インライン数式 | `<span class="math-inline" data-math="番号" data-testid="viewer-math"></span>` |
 //! | 別行数式 | `<div class="equation" id="eq-…">` `<div class="math-display" data-math="番号" data-testid="viewer-math"></div>` `<span class="equation-number">(3)</span>` `</div>` |
-//! | 図と画像にする表 | `<figure id="fig-…">` `<div class="figure-frame" data-figure="番号" data-ratio="幅/高さ" data-testid="viewer-figure"></div>` `<figcaption>` `</figure>` |
+//! | 図と画像にする表 | `<figure id="fig-…">` `<div class="figure-frame" data-figure="番号" data-ratio="幅/高さ" data-testid="viewer-figure"></div>` `<figcaption>` `</figure>`（キャプションが PDF で範囲の上にあれば、`<figcaption>` を枠の前に置く） |
 //! | HTML の表 | `<figure id="tab-…">` `<figcaption>` `<table data-testid="viewer-table">` `<thead>` `<tbody>` `</figure>` |
 //! | 参考文献 | `<ol class="references">` `<li id="bib-…" data-testid="viewer-reference">` `<span class="reference-label">` |
 //! | 題名の脚注 | 先頭（概要より前）の `<div class="title-notes">` 脚注 `</div>` |
@@ -579,6 +579,18 @@ fn write_block(w: &mut HtmlWriter, doc: &Document, block: &Block) {
                 Some(id) => w.open(Tag::Figure, &[Attr::Id(id)]),
                 None => w.open(Tag::Figure, &[]),
             }
+            // キャプションは元の PDF と同じ側に置く。表のキャプションは範囲の上にあることが多く、
+            // 下に置くと元の PDF と並べたときに順が違って見えるため（設計書 9 章「図」、2026-12-07）。
+            let caption_above = !f.caption.is_empty()
+                && f.region
+                    .caption
+                    .first()
+                    .is_some_and(|l| crate::lines::center(&l.bbox).1 < f.region.rect.y);
+            if caption_above {
+                w.open(Tag::Figcaption, &[]);
+                write_inlines(w, &f.caption);
+                w.close();
+            }
             let (rw, rh) = crate::figures::ratio(&f.region.rect);
             w.open(
                 Tag::Div,
@@ -590,7 +602,7 @@ fn write_block(w: &mut HtmlWriter, doc: &Document, block: &Block) {
                 ],
             );
             w.close();
-            if !f.caption.is_empty() {
+            if !f.caption.is_empty() && !caption_above {
                 w.open(Tag::Figcaption, &[]);
                 write_inlines(w, &f.caption);
                 w.close();
