@@ -85,10 +85,11 @@ describe('extractDocument（extract.pdf）', () => {
     expect(records(out.images, IMAGE_FIELDS, is ?? 0, ic ?? 0)).toEqual([[0, 28800, 4608, 1280, 1280, 2, 2]]);
   });
 
-  it('2 ページ目：回した文字を skipped に数え、分数と表の罫線と Form XObject の線を Rule に、回した画像の画素数を入れ替える', async () => {
+  it('2 ページ目：回した文字を skipped に数えて描いた範囲を PathBox にし、分数と表の罫線と Form XObject の線を Rule に、回した画像の画素数を入れ替える', async () => {
     const out = await extractDocument(await open('extract.pdf'));
     const [index, , , skipped, gs, gc, rs, rc, , pc, is, ic] = page(out, 1);
-    expect([index, skipped, pc]).toEqual([1, 2, 0]);
+    // 回した 2 字の外接矩形は隣り合うので、まとめて 1 つの PathBox になる（設計書 5 章「Glyph の分け方」）。
+    expect([index, skipped, pc]).toEqual([1, 2, 1]);
     expect(texts(out, gs ?? 0, gc ?? 0).join('')).toBe('Fractionab.xy');
     const rules = records(out.rules, RULE_FIELDS, rs ?? 0, rc ?? 0);
     // 分数の横線 1 本、表の水平線 2 本と垂直線 3 本、Form XObject の線（2 倍に拡大）1 本。

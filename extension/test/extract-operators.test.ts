@@ -199,6 +199,40 @@ describe('interpretPage（字形の位置）', () => {
     expect(mirrored.out.pages[PAGE.SKIPPED]).toBe(1);
   });
 
+  it('水平でない文字の描いた範囲を PathBox にする', () => {
+    // 90 度回した文字（グラフの縦の軸のラベル）。U は x 92.5〜102.5 pt、y = 792 − 105 〜 792 − 100 pt。
+    // p は U の幅 5 pt だけ上に進む。
+    const { boxes } = run([BT, font(10), tm(0, 1, -1, 0, 100, 100), show(g('U', 500), g('p', 500))]);
+    expect(boxes).toEqual([
+      { x: 92.5 * 64, y: 687 * 64, w: 640, h: 320 },
+      { x: 92.5 * 64, y: 682 * 64, w: 640, h: 320 },
+    ]);
+  });
+
+  it('Form XObject の BBox の外にある字形は Glyph にせず skipped に数える', () => {
+    const { out, texts, boxes } = run([
+      [OP.paintFormXObjectBegin, [[1, 0, 0, 1, 0, 0], [0, 0, 100, 100]]],
+      BT,
+      font(10),
+      tm(1, 0, 0, 1, 50, 50),
+      show(g('a', 500)),
+      tm(1, 0, 0, 1, 50, 150),
+      show(g('b', 500)),
+      tm(0, 1, -1, 0, 50, 150),
+      show(g('r', 500)),
+      [OP.endText, []],
+      [OP.paintFormXObjectEnd, []],
+      BT,
+      font(10),
+      tm(1, 0, 0, 1, 50, 150),
+      show(g('c', 500)),
+    ]);
+    // BBox の外の b と、回した r は描かれないので、Glyph にも PathBox にもしない。Form の外の c は残す。
+    expect(texts).toEqual(['a', 'c']);
+    expect(boxes).toEqual([]);
+    expect(out.pages[PAGE.SKIPPED]).toBe(2);
+  });
+
   it('縦書きのフォントの字形は skipped に数える', () => {
     const { out } = run([BT, font(10, 'V'), tm(1, 0, 0, 1, 72, 700), show(g('縦', 1000), g(' ', 500, true))]);
     expect(out.glyphs.length).toBe(0);
