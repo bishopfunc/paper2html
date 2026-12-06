@@ -934,3 +934,65 @@ fn 本文の行の右肩と右下に重ねた添字だけの行は本文の行�
         "{texts:?}"
     );
 }
+
+#[test]
+fn 添字だけの行を入れた先の行がさらに添字だけの行でも字形を失わない() {
+    // 5 pt の行（1）は 7 pt の行（2）にだけ重なり、7 pt の行は 10 pt の本文の行（3）に重なる。
+    // 1 を 2 に入れた後で 2 を 3 に入れると、2 に入れた 1 の字形が消えていた（レビューの指摘、2026-12-07）。
+    let mut d = Doc::new();
+    d.page(400, 600);
+    d.text("Alpha beta gamma", 50, 100);
+    d.styled("a", 60 * PT, 106 * PT, 5 * PT, REGULAR);
+    d.styled("b", 62 * PT, 110 * PT, 7 * PT, REGULAR);
+    d.text("Delta epsilon", 50, 112);
+    let input = d.build();
+    let n = input.glyphs.len();
+    let small = (0..n)
+        .filter(|&gi| input.glyphs[gi].size < 10 * PT)
+        .collect::<Vec<_>>();
+    let body0: Vec<usize> = (0..n)
+        .filter(|&gi| input.glyphs[gi].y == 100 * PT)
+        .collect();
+    let body3: Vec<usize> = (0..n)
+        .filter(|&gi| input.glyphs[gi].y == 112 * PT)
+        .collect();
+    let mk = |g: Vec<usize>| crate::lines::make_line(&input, 0, g).expect("行");
+    let lines = vec![mk(body0), mk(vec![small[0]]), mk(vec![small[1]]), mk(body3)];
+    let (out, absorbed) = attach_script_lines(&input, &lines, &[false; 4], 10 * PT);
+    let mut seen: Vec<usize> = out
+        .iter()
+        .zip(&absorbed)
+        .filter(|&(_, &a)| !a)
+        .flat_map(|(l, _)| l.glyphs.iter().copied())
+        .collect();
+    seen.sort_unstable();
+    assert_eq!(seen, (0..n).collect::<Vec<_>>());
+}
+
+#[test]
+fn 段の最後の段落が読点で終わっても箇条書きの記号で始まる次の段の段落とはつながない() {
+    // `;` で終わる項目の次の項目が、字下げなしで次の段の頭に来る形（レビューの指摘、2026-12-07）。
+    let input = two_column_pages(1, |_, side| {
+        if side == 0 {
+            let mut rows: Vec<(i32, String)> = (0..5).map(|r| (0, format!("left{r} "))).collect();
+            rows.push((0, format!("{:x<45};", "end ")));
+            rows
+        } else {
+            (0..6)
+                .map(|r| {
+                    (
+                        0,
+                        if r == 0 {
+                            "• Item one".to_string()
+                        } else {
+                            format!("item{r} ")
+                        },
+                    )
+                })
+                .collect()
+        }
+    });
+    let texts = block_texts(&input, &test_flow::blocks(&input));
+    assert!(texts.len() >= 2, "{texts:?}");
+    assert!(texts[0].ends_with(';'), "{texts:?}");
+}

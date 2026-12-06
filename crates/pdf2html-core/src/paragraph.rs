@@ -238,6 +238,8 @@ fn attach_script_lines(
 ) -> (Vec<Line>, Vec<bool>) {
     let mut out: Vec<Line> = lines.to_vec();
     let mut absorbed = vec![false; lines.len()];
+    // ほかの行を入れた行。入れた行ごと別の行に入れると、入れた字形が消えるので、添字だけの行として見ない。
+    let mut hosted = vec![false; lines.len()];
     let free = |k: usize| !used.get(k).copied().unwrap_or(true);
     let margin = i64::from(body_size);
     let attaches = |script: &Line, host: &Line| {
@@ -260,7 +262,7 @@ fn attach_script_lines(
         overlap && inside && script.page == host.page
     };
     for k in 0..lines.len() {
-        if !free(k) {
+        if !free(k) || hosted.get(k).copied().unwrap_or(true) {
             continue;
         }
         let Some(script) = lines.get(k) else { continue };
@@ -282,6 +284,9 @@ fn attach_script_lines(
         {
             *slot = merged;
             *mark = true;
+            if let Some(h) = hosted.get_mut(h) {
+                *h = true;
+            }
         }
     }
     (out, absorbed)
@@ -396,8 +401,10 @@ fn starts_run_in(input: &Input, line: &Line) -> bool {
     n >= 2 && n < line.glyphs.len() && ends
 }
 
-/// 段落 `prev` が `,` か `;` で終わり、段落 `next` の最初の行が、`prev` の最後の行とフォントサイズの最頻値が同じで、
-/// どちらも太字の行か、どちらも太字の行でないか（手順 9）。
+/// 段落 `prev` が `,` か `;` で終わり、段落 `next` の最初の行が、箇条書きの記号で始まらず、`prev` の最後の行と
+/// フォントサイズの最頻値が同じで、どちらも太字の行か、どちらも太字の行でないか（手順 9）。
+///
+/// 箇条書きの記号を見るのは、`;` で終わる項目の次の項目（字下げなしで組んだもの）を前の項目につながないためである。
 ///
 /// フォントサイズと太字を比べるのは、`,` や `;` で終わる札の行（CCS Concepts の語の列）の後ろの、段の始まりの
 /// 見出し（`1 Introduction`）をつながないためである（`cgf-footer.tex`）。
@@ -406,6 +413,7 @@ fn continues_clause(input: &Input, prev: &LineGroup, next: &LineGroup) -> bool {
         return false;
     };
     line_ends_with(input, a, CLAUSE_END)
+        && !starts_with_bullet(input, b)
         && lines::size_mode(input, a) == lines::size_mode(input, b)
         && mostly_bold(input, a) == mostly_bold(input, b)
 }
