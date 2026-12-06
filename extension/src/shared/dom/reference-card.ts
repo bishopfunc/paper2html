@@ -1,6 +1,8 @@
-// 本文の引用のリンクから、指す参考文献の項目をカードで出す（設計書 9 章「表示の状態」の参考文献のカードと「reader」）。
+// 本文の引用のリンクと、参考文献の一覧の項目から、参考文献の項目をカードで出す（設計書 9 章「表示の状態」の参考文献のカードと「reader」）。
 // viewer と GitHub Pages の reader が同じ動きにするため、shared/dom に置く（ADR-0008）。
 // カードは html を許可リストで確かめた後に作る DOM なので、受け取る html には入れず、許可リストと reader の CSP を変えない。
+
+import { COPIED_LABEL, COPY_FAILED_LABEL, COPY_FEEDBACK_MS } from './copy-tex.ts';
 
 /** カードの右上に出すラベル（設計書 10 章「用語」）。 */
 export const REFERENCE_CARD_LABEL = '参考文献';
@@ -8,6 +10,8 @@ export const REFERENCE_CARD_LABEL = '参考文献';
 export const REFERENCE_CARD_JUMP = '項目へ移動';
 /** 項目を Google Scholar で検索するリンクの文言（設計書 10 章「用語」、ADR-0015）。 */
 export const SCHOLAR_SEARCH_LABEL = 'Google Scholar で検索';
+/** 項目の文をクリップボードに書くボタンの文言（設計書 10 章「用語」）。 */
+export const COPY_CITATION_LABEL = '引用をコピー';
 /** 検索の URL のオリジンとパス。コードに固定し、PDF から来た URL は使わない（ADR-0015）。 */
 export const SCHOLAR_SEARCH_URL = 'https://scholar.google.com/scholar';
 /** 検索語の長さの上限（文字）。 */
@@ -22,6 +26,7 @@ export const CARD_MARGIN_PX = 8;
 
 /** コアが作る参考文献の項目へのリンクの href（設計書 5 章「HTML のエスケープと許可するタグ」の bib- の ID）。 */
 const BIB_HREF = /^#bib-[a-z0-9-]+$/;
+const BIB_ID = /^bib-[a-z0-9-]+$/;
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
 export interface ReferenceCardOptions {
@@ -32,6 +37,8 @@ export interface ReferenceCardOptions {
    * 描けた画像は、開いている間の項目の変化として写し直す。
    */
   onOpen?: (item: Element) => void;
+  /** 「引用をコピー」でクリップボードに書く関数。省略すると navigator.clipboard.writeText を使う。 */
+  writeText?: (text: string) => Promise<void>;
   setTimeout?: (fn: () => void, ms: number) => unknown;
   clearTimeout?: (handle: unknown) => void;
 }
@@ -67,6 +74,19 @@ export function citationLink(target: EventTarget | null, article: Element): HTML
   return BIB_HREF.test(link.getAttribute('href') ?? '') ? link : null;
 }
 
+/**
+ * イベントの対象が、本文の中の参考文献の一覧の項目（`#bib-` の ID を持つ li）の中なら、その項目を返す。
+ * 項目の中のリンクとボタンは、それぞれの動作に任せるので null を返す。
+ */
+export function referenceListItem(target: EventTarget | null, article: Element): HTMLLIElement | null {
+  if (!(target instanceof Element)) return null;
+  const li = target.closest('li');
+  if (li === null || !article.contains(li) || !BIB_ID.test(li.id)) return null;
+  const control = target.closest('a, button');
+  if (control !== null && li.contains(control)) return null;
+  return li;
+}
+
 /** リンクの指す項目。項目が本文の中の li でなければ null（空のカードを出さない）。 */
 export function referenceItem(link: HTMLAnchorElement, article: Element): Element | null {
   const id = (link.getAttribute('href') ?? '').slice(1);
@@ -98,6 +118,20 @@ export function scholarQuery(item: Element): string {
   for (const el of Array.from(copy.querySelectorAll('.reference-label, [data-math], button'))) el.remove();
   const text = (copy.textContent ?? '').replace(/\s+/g, ' ').trim();
   return Array.from(text).slice(0, SCHOLAR_QUERY_MAX).join('').trim();
+}
+
+/**
+ * 「引用をコピー」で書く文。番号とボタンを除き、KaTeX で描いた数式は TeX を $ で囲んで入れ、画像にした数式は除き、空白の続きを 1 つにする。
+ * TeX は KaTeX が MathML の annotation に残したものを使う（「TeX をコピー」の E2E と同じ。設計書 14 章「E2E」）。
+ */
+export function citationText(item: Element): string {
+  const copy = item.cloneNode(true) as Element;
+  for (const el of Array.from(copy.querySelectorAll('.reference-label, button'))) el.remove();
+  for (const el of Array.from(copy.querySelectorAll('[data-math]'))) {
+    const tex = el.querySelector('annotation[encoding="application/x-tex"]')?.textContent?.trim() ?? '';
+    el.replaceWith(tex === '' ? '' : `$${tex}$`);
+  }
+  return (copy.textContent ?? '').replace(/\s+/g, ' ').trim();
 }
 
 /** 検索語を付けた Google Scholar の URL。検索語は searchParams で付け、PDF から来た文字列で URL の形が変わらないようにする。 */
@@ -143,6 +177,18 @@ interface CardParts {
   text: HTMLDivElement;
   jump: HTMLAnchorElement;
   search: HTMLAnchorElement;
+  copy: HTMLButtonElement;
+}
+
+/**
+ * カードを top layer に出し入れする。翻訳の拡張などが本文に差し込む z-index の大きな要素に、カードが覆われないようにするため。
+ * popover を持たない環境（jsdom）では、hidden だけで出し入れする。
+ */
+function setTopLayer(el: HTMLElement, open: boolean): void {
+  if (typeof el.showPopover !== 'function') return;
+  const isOpen = el.matches(':popover-open');
+  if (open && !isOpen) el.showPopover();
+  else if (!open && isOpen) el.hidePopover();
 }
 
 function createCard(doc: Document, prefix: string): CardParts {
@@ -150,6 +196,8 @@ function createCard(doc: Document, prefix: string): CardParts {
   card.id = `${prefix}-reference-card`;
   card.className = 'reference-card';
   card.setAttribute('data-testid', `${prefix}-reference-card`);
+  // popover を持たない環境（jsdom）では属性を付けない。付けると、開いても中のリンクにフォーカスできなくなる。
+  if (typeof card.showPopover === 'function') card.setAttribute('popover', 'manual');
   card.hidden = true;
 
   const body = doc.createElement('div');
@@ -176,18 +224,23 @@ function createCard(doc: Document, prefix: string): CardParts {
   search.target = '_blank';
   search.rel = 'noopener noreferrer';
   search.textContent = SCHOLAR_SEARCH_LABEL;
+  const copy = doc.createElement('button');
+  copy.type = 'button';
+  copy.className = 'reference-card-copy';
+  copy.setAttribute('data-testid', `${prefix}-reference-card-copy`);
+  copy.textContent = COPY_CITATION_LABEL;
   const actions = doc.createElement('div');
   actions.className = 'reference-card-actions';
   actions.lang = 'ja';
-  actions.append(jump, search);
+  actions.append(jump, search, copy);
   body.append(label, text, actions);
 
   card.append(createIcon(doc, prefix), body);
-  return { card, text, jump, search };
+  return { card, text, jump, search, copy };
 }
 
 /**
- * 本文の中の引用のリンクに、参考文献のカードをつなぐ。返す関数はカードを消し、つないだリスナーを外す。
+ * 本文の中の引用のリンクと参考文献の一覧の項目に、参考文献のカードをつなぐ。返す関数はカードを消し、つないだリスナーと項目の tabindex を外す。
  * @param article 本文の要素（許可リストの検査を通した html を差し込んだもの）。
  */
 export function setupReferenceCards(article: HTMLElement, options: ReferenceCardOptions): () => void {
@@ -198,12 +251,20 @@ export function setupReferenceCards(article: HTMLElement, options: ReferenceCard
     ((h: unknown) => {
       globalThis.clearTimeout(h as ReturnType<typeof globalThis.setTimeout>);
     });
-  const { card, text, jump, search } = createCard(doc, options.prefix);
+  const writeText =
+    options.writeText ?? ((value: string) => (doc.defaultView ?? globalThis).navigator.clipboard.writeText(value));
+  const { card, text, jump, search, copy } = createCard(doc, options.prefix);
   doc.body.append(card);
+  // 一覧の項目にキーボードで届くよう、フォーカスできるようにする（許可リストで確かめた後の DOM に付ける）。
+  const listItems = Array.from(article.querySelectorAll<HTMLLIElement>('li[id^="bib-"]')).filter(
+    (li) => BIB_ID.test(li.id) && !li.hasAttribute('tabindex'),
+  );
+  for (const li of listItems) li.tabIndex = 0;
 
   const abort = new AbortController();
   const { signal } = abort;
-  let current: HTMLAnchorElement | null = null;
+  // カードを開いた起点。本文の引用のリンクか、参考文献の一覧の項目（li）。
+  let current: HTMLElement | null = null;
   let openTimer: { handle: unknown; link: HTMLAnchorElement } | null = null;
   let closeTimer: unknown = null;
   // 押している間のフォーカスでは開かない（マウスで押すと、移る直前に開いて閉じるだけになるため）。
@@ -218,6 +279,15 @@ export function setupReferenceCards(article: HTMLElement, options: ReferenceCard
   let heldByFocus = false;
   // 開いている間の項目の変化（画像にする数式が描き上がるなど）を、カードの写しに映す。
   let watcher: MutationObserver | null = null;
+  let copyTimer: unknown = null;
+  // 項目へのリンクを押してから、そのクリックの処理（項目へ移ってフォーカスを移す）が終わるまでの間。
+  let jumping = false;
+  const markJumping = (): void => {
+    jumping = true;
+    setTimer(() => {
+      jumping = false;
+    }, 0);
+  };
 
   const cancelOpen = (): void => {
     if (openTimer !== null) clearTimer(openTimer.handle);
@@ -228,7 +298,24 @@ export function setupReferenceCards(article: HTMLElement, options: ReferenceCard
     closeTimer = null;
   };
 
-  const position = (link: HTMLAnchorElement): void => {
+  const resetCopy = (): void => {
+    if (copyTimer !== null) clearTimer(copyTimer);
+    copyTimer = null;
+    copy.textContent = COPY_CITATION_LABEL;
+  };
+  const showCopyResult = (label: string): void => {
+    if (copyTimer !== null) clearTimer(copyTimer);
+    copy.textContent = label;
+    copyTimer = setTimer(() => {
+      copyTimer = null;
+      copy.textContent = COPY_CITATION_LABEL;
+    }, COPY_FEEDBACK_MS);
+  };
+  /** 起点の指す項目。一覧の項目から開いたときは、その項目そのもの。 */
+  const itemOf = (from: HTMLElement): Element | null =>
+    from instanceof HTMLLIElement ? from : from instanceof HTMLAnchorElement ? referenceItem(from, article) : null;
+
+  const position = (link: HTMLElement): void => {
     const view = doc.defaultView;
     if (view === null) return;
     const placed = placeCard(
@@ -249,29 +336,38 @@ export function setupReferenceCards(article: HTMLElement, options: ReferenceCard
     heldByFocus = false;
     watcher?.disconnect();
     watcher = null;
+    resetCopy();
+    setTopLayer(card, false);
     card.hidden = true;
     text.replaceChildren();
   };
 
-  const open = (link: HTMLAnchorElement): void => {
+  const open = (link: HTMLElement): void => {
     cancelOpen();
     cancelClose();
     if (current === link) return;
     // 別のリンクのカードに替えたら、前のリンクのフォーカスでは保たない（フォーカスで開くときは、呼んだ側が立て直す）。
     heldByFocus = false;
-    const item = referenceItem(link, article);
+    const fromList = link instanceof HTMLLIElement;
+    const item = itemOf(link);
     if (item === null) {
       close();
       return;
     }
     if (current !== null) current.removeAttribute('aria-describedby');
     text.replaceChildren(copyReferenceItem(item, doc));
-    jump.href = `#${item.id}`;
+    // 一覧の項目から開いたときは、その項目にいるので「項目へ移動」を出さない。
+    jump.hidden = fromList;
+    if (fromList) jump.removeAttribute('href');
+    else jump.href = `#${item.id}`;
     const query = scholarQuery(item);
     search.hidden = query === '';
     if (query === '') search.removeAttribute('href');
     else search.href = scholarSearchUrl(query);
+    resetCopy();
+    copy.hidden = citationText(item) === '';
     card.hidden = false;
+    setTopLayer(card, true);
     position(link);
     link.setAttribute('aria-describedby', card.id);
     current = link;
@@ -288,7 +384,8 @@ export function setupReferenceCards(article: HTMLElement, options: ReferenceCard
 
   const scheduleClose = (): void => {
     cancelOpen();
-    if (current === null || closeTimer !== null || heldByFocus) return;
+    // 一覧の項目から押して開いたカードは、マウスが離れても閉じない（閉じるのは押す操作か Esc）。
+    if (current === null || closeTimer !== null || heldByFocus || current instanceof HTMLLIElement) return;
     closeTimer = setTimer(() => {
       closeTimer = null;
       close();
@@ -386,7 +483,16 @@ export function setupReferenceCards(article: HTMLElement, options: ReferenceCard
       const wasOpen = wasOpenAtPress;
       pressType = '';
       wasOpenAtPress = false;
-      if (link === null) return;
+      if (link === null) {
+        const li = referenceListItem(event.target, article);
+        if (li === null) return;
+        // 文字を選んで離したときは、選ぶ操作なので開かない。
+        const selection = doc.getSelection();
+        if (selection !== null && selection.rangeCount > 0 && !selection.isCollapsed) return;
+        if (current === li) close();
+        else open(li);
+        return;
+      }
       // タッチには載せる操作がないので、最初に押したときは移らずにカードを開く。
       if (type === 'touch' && !wasOpen && referenceItem(link, article) !== null) {
         event.preventDefault();
@@ -394,17 +500,48 @@ export function setupReferenceCards(article: HTMLElement, options: ReferenceCard
         return;
       }
       close();
+      markJumping();
     },
     { signal },
   );
-  jump.addEventListener('click', close, { signal });
+  jump.addEventListener(
+    'click',
+    () => {
+      close();
+      markJumping();
+    },
+    { signal },
+  );
   search.addEventListener('click', close, { signal });
+  // 押してもカードは閉じず、結果をボタンの文言で短い間だけ知らせる（「TeX をコピー」と同じ）。
+  copy.addEventListener(
+    'click',
+    () => {
+      const item = current === null ? null : itemOf(current);
+      if (item === null) return;
+      writeText(citationText(item)).then(
+        () => {
+          showCopyResult(COPIED_LABEL);
+        },
+        () => {
+          // 失敗の理由はコンソールにだけ出す（項目の文は出さない。docs/dev/security.md「秘密情報」）。
+          console.warn('pdf2html: 引用をクリップボードに書けなかった');
+          showCopyResult(COPY_FAILED_LABEL);
+        },
+      );
+    },
+    { signal },
+  );
 
   article.addEventListener(
     'focusin',
     (event) => {
       if (pressing || refocusing) return;
-      const link = citationLink(event.target, article);
+      // 一覧の項目は、項目そのものにフォーカスしたときだけ開く（項目の中のリンクへのフォーカスでは開かない）。
+      // 引用や「項目へ移動」で項目へ移ると、ブラウザが tabindex を持つ項目にフォーカスを移すが、そのフォーカスでは開かない。
+      const li =
+        event.target instanceof HTMLLIElement && !jumping ? referenceListItem(event.target, article) : null;
+      const link = citationLink(event.target, article) ?? li;
       if (link === null) return;
       open(link);
       if (link === current) heldByFocus = true;
@@ -414,8 +551,7 @@ export function setupReferenceCards(article: HTMLElement, options: ReferenceCard
   article.addEventListener(
     'focusout',
     (event) => {
-      const link = citationLink(event.target, article);
-      if (link === null || link !== current) return;
+      if (current === null || event.target !== current) return;
       if (event.relatedTarget instanceof Node && card.contains(event.relatedTarget)) return;
       close();
     },
@@ -430,10 +566,10 @@ export function setupReferenceCards(article: HTMLElement, options: ReferenceCard
     { signal },
   );
   // カードは body の末尾にあるので、Tab の既定の並びでは引用からカードに入れない。
-  // 引用 → 「項目へ移動」 →「Google Scholar で検索」→ 引用の次、の順に移し、キーボードだけで検索を使えるようにする。
-  const moveByTab = (event: KeyboardEvent, link: HTMLAnchorElement): void => {
+  // 引用 → 「項目へ移動」 →「Google Scholar で検索」→「引用をコピー」→ 引用の次、の順に移し、キーボードだけで使えるようにする。
+  const moveByTab = (event: KeyboardEvent, link: HTMLElement): void => {
     const active = doc.activeElement;
-    const links = Array.from(card.querySelectorAll<HTMLAnchorElement>('a[href]')).filter((a) => !a.hidden);
+    const links = Array.from(card.querySelectorAll<HTMLElement>('a[href], button')).filter((a) => !a.hidden);
     const first = links[0];
     const last = links[links.length - 1];
     if (first === undefined || last === undefined) return;
@@ -489,5 +625,6 @@ export function setupReferenceCards(article: HTMLElement, options: ReferenceCard
     close();
     abort.abort();
     card.remove();
+    for (const li of listItems) li.removeAttribute('tabindex');
   };
 }

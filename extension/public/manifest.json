@@ -4,7 +4,7 @@
   "version": "0.1.0",
   "description": "PDF の論文を、読みやすい HTML に変換して新しいタブで開きます。変換はブラウザの中だけで行います。",
   "action": {
-    "default_title": "HTML に変換",
+    "default_title": "この PDF を HTML で読む",
     "default_icon": {
       "16": "icons/icon16.png",
       "32": "icons/icon32.png",

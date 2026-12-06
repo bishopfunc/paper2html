@@ -115,3 +115,70 @@ export async function expectReferenceCard(page: Page, prefix: 'viewer' | 'reader
   await page.getByTestId(`${prefix}-doc-header`).dispatchEvent('pointerdown', { pointerType: 'touch', isPrimary: true });
   await expect(card).toBeHidden();
 }
+
+/**
+ * カードが top layer に出て、本文に z-index の大きな要素（翻訳の拡張の原文の枠の代わり）を重ねても「項目へ移動」を押せることと、
+ * 参考文献の一覧の項目を押すと「項目へ移動」のないカードが開き、「引用をコピー」で番号を除いた項目の文がクリップボードに入ることを確かめる。
+ * @param prefix 本文とカードの data-testid の接頭辞。
+ */
+export async function expectReferenceCardOnTopAndFromList(page: Page, prefix: 'viewer' | 'reader'): Promise<void> {
+  // origin に chrome-extension:// の URL を渡すと拒まれるので、origin を付けずにコンテキストの全体に与える（paper.spec.ts の「TeX をコピー」と同じ）。
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+  const article = page.getByTestId(`${prefix}-article`);
+  const cite = article.locator('a[href="#bib-2"]').first();
+  const card = page.getByTestId(`${prefix}-reference-card`);
+  const text = page.getByTestId(`${prefix}-reference-card-text`);
+  const jump = card.getByRole('link', { name: '項目へ移動' });
+  const copy = page.getByTestId(`${prefix}-reference-card-copy`);
+
+  // top layer：開いたカードは :popover-open に合い、画面いっぱいの z-index の最大の要素より上に出る。
+  await cite.scrollIntoViewIfNeeded();
+  await cite.hover();
+  await expect(card).toBeVisible();
+  expect(await card.evaluate((el) => el.matches(':popover-open'))).toBe(true);
+  await page.evaluate(() => {
+    const cover = document.createElement('div');
+    cover.id = 'e2e-cover';
+    cover.style.cssText = 'position: fixed; inset: 0; z-index: 2147483647; background: rgb(250 245 230 / 0.9);';
+    document.body.append(cover);
+  });
+  const jumpOnTop = await jump.evaluate((el) => {
+    const r = el.getBoundingClientRect();
+    const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+    return hit !== null && (hit === el || el.contains(hit));
+  });
+  expect(jumpOnTop).toBe(true);
+  await jump.click();
+  await expect(card).toBeHidden();
+  expect(await card.evaluate((el) => el.matches(':popover-open'))).toBe(false);
+  await page.evaluate(() => {
+    document.getElementById('e2e-cover')?.remove();
+  });
+  await page.mouse.move(0, 0);
+
+  // 一覧の項目を押すと、その項目のカードが開き、「項目へ移動」は出ない。
+  const item = article.locator('#bib-2');
+  await item.scrollIntoViewIfNeeded();
+  await item.click();
+  await expect(card).toBeVisible();
+  await expect(text).toHaveText(ITEM_TEXT);
+  await expect(jump).toBeHidden();
+  await expect(page.getByTestId(`${prefix}-reference-card-search`)).toBeVisible();
+
+  // 「引用をコピー」は、番号を除いた項目の文をクリップボードに書き、カードを閉じない。
+  await expect(copy).toHaveText('引用をコピー');
+  await copy.click();
+  await expect(copy).toHaveText('コピーしました');
+  await expect(card).toBeVisible();  expect(await page.evaluate(() => navigator.clipboard.readText())).toMatch(
+    /^B\. Example\. Exponential weights for sensor displays\. Notes on Small Devices, 2\(3\):10.12, 2021\.$/,
+  );
+
+  // 開いているその項目をもう一度押すと閉じ、キーボードでフォーカスするとすぐ開き、Esc で閉じる。
+  await item.click();
+  await expect(card).toBeHidden();
+  await item.blur();
+  await item.focus();
+  await expect(card).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(card).toBeHidden();
+}
