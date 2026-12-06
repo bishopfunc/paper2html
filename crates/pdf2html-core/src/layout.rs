@@ -410,8 +410,19 @@ fn full_width_elements(
     };
     let mut out = Vec::new();
     let mut wide_rules: Vec<Rect> = Vec::new();
+    let (widths, by_center) = column_widths(input, lines, gap, body_size);
+    // 要素が候補から左右の両方の段へ、それぞれの段の幅の 4 分の 1 以上入り込むか。
+    let reaches_both = |r: &Rect| {
+        let into_left = i64::from(gap.start) - i64::from(r.x);
+        let into_right = i64::from(r.right()) - i64::from(gap.end);
+        thresholds::FULL_WIDTH_ELEMENT_REACH.ge(into_left, widths.0)
+            && thresholds::FULL_WIDTH_ELEMENT_REACH.ge(into_right, widths.1)
+    };
+    // 横長の Rule も、両方の段へ段の幅の 4 分の 1 以上入り込むときだけ全幅にする。
+    // 段の幅より少し広い表の罫線が段間に入り込んだときに、隣の段の行を全幅の帯に入れないため
+    // （LLaMA の 10 ページの表 13 の罫線が段間に 2.6 pt 入り込み、右の段の最初の行が表の見出しの行とつながった、2026-12-07）。
     for r in input.rules.get(info.rules.range()).unwrap_or(&[]) {
-        if r.rect.w > r.rect.h && gap.crosses(&r.rect) {
+        if r.rect.w > r.rect.h && gap.crosses(&r.rect) && reaches_both(&r.rect) {
             out.push(YRange {
                 top: r.rect.y,
                 bottom: r.rect.bottom(),
@@ -422,7 +433,6 @@ fn full_width_elements(
     // ImageRef と PathBox は、両方の段へ段の幅の 4 分の 1 以上入り込み、縦の範囲に 2 段組みの本文がないときだけ全幅にする。
     // 段の中の図が段間に少しはみ出したときや、クリップの外まで広がった外接矩形が隣の段の本文に重なったときに、
     // 左右の段の行を 1 つの全幅の帯に入れて交互に並べないため。
-    let (widths, by_center) = column_widths(input, lines, gap, body_size);
     let boxes = input
         .paths
         .get(info.paths.range())
@@ -438,14 +448,7 @@ fn full_width_elements(
                 .map(|m| m.rect),
         );
     for r in boxes {
-        if !gap.crosses(&r) {
-            continue;
-        }
-        let into_left = i64::from(gap.start) - i64::from(r.x);
-        let into_right = i64::from(r.right()) - i64::from(gap.end);
-        if !thresholds::FULL_WIDTH_ELEMENT_REACH.ge(into_left, widths.0)
-            || !thresholds::FULL_WIDTH_ELEMENT_REACH.ge(into_right, widths.1)
-        {
+        if !gap.crosses(&r) || !reaches_both(&r) {
             continue;
         }
         let range = YRange {

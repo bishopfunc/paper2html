@@ -457,6 +457,26 @@ fn 段の境の候補に_1_pt_以内だけ入り込む行は候補を横切ら�
     assert!(gap.crosses(&line(70 * PT, 526 * PT)));
 }
 
+#[test]
+fn 段の幅より少し広い表の罫線が段間に入り込んでも全幅の帯にしない() {
+    // LLaMA（arXiv 2302.13971v1）の 10 ページの表 13：左の段の表の罫線が段間に 2.6 pt 入り込み、
+    // 同じ高さの右の段の最初の行が表の見出しの行と 1 つの全幅の帯に入った（2026-12-07）。
+    let mut d = Doc::new();
+    d.page(595, 842);
+    two_columns(&mut d, 100, 6, "");
+    // 左の段（50〜280 pt）の表の罫線を 290 pt まで引き、1 行目の行の中心（97.5 pt）にかかる高さに置く。
+    d.rule(50, 97, 240);
+    let input = d.build();
+    let order = test_flow::reading_order(&input);
+    assert_eq!(
+        first_words(column_texts(&input, &order)),
+        vec![
+            (1..=6).map(|r| format!("L{r}")).collect::<Vec<_>>(),
+            (1..=6).map(|r| format!("R{r}")).collect(),
+        ]
+    );
+}
+
 /// 1 段のページ（幅 612 pt、本文 108〜503 pt）の右に寄せた図（wrapfigure）と表（wraptable）。
 /// DPO（arXiv 2305.18290v3）の 27 ページと 10 ページの配置を写したもの（2026-12-07）。
 /// 図の左の本文の行は 108〜268 pt、図と表は 277〜504 pt。下の段落の行は 378 pt までの短い行で、
