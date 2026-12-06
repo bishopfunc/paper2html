@@ -59,6 +59,27 @@ struct Open {
     right: Coord,
 }
 
+/// 行に入れる字形の縦の範囲。ふつうは字形の外接矩形で、記号のフォントの根号（`√`）だけは、ベースラインから下へ
+/// フォントサイズ分とする（手順 2 の但し書き）。cmsy10 の根号は高さ 0.04 em、深さ 0.96 em で、ベースラインが根号の上の
+/// 横線の高さにあるが、pdf.js はフォント全体の高さと深さを返すので、インライン数式の `\sqrt{d_k}` の根号が
+/// 1 本上の行に入り、上の行の語に重なって描かれたため（Attention の 3.2.1 節、2026-12-07）。
+fn line_rect(input: &Input, gi: usize, g: &Glyph) -> Rect {
+    let radical = input.glyph_text(gi) == "√".as_bytes()
+        && input
+            .glyph_font(gi)
+            .is_some_and(|f| f.math_class == crate::types::MathClass::Symbol);
+    if radical {
+        Rect {
+            x: g.x,
+            y: g.y,
+            w: g.w,
+            h: g.size,
+        }
+    } else {
+        g.rect()
+    }
+}
+
 /// 2 つの縦の範囲（上端と下端）の重なり。重ならなければ 0 以下。
 pub fn vertical_overlap(a: &Rect, b: &Rect) -> i64 {
     i64::from(a.bottom().min(b.bottom())) - i64::from(a.y.max(b.y))
@@ -103,7 +124,7 @@ fn fragments(input: &Input, page: usize, mut glyphs: Vec<usize>) -> Vec<Line> {
         let Some(g) = input.glyphs.get(gi) else {
             continue;
         };
-        let rect = g.rect();
+        let rect = line_rect(input, gi, g);
         // x の順に見ているので、右端が遠く左にある断片は、この後の字形も足せない。
         let mut k = 0;
         while k < open.len() {
@@ -382,6 +403,28 @@ mod tests {
         for (i, ch) in text.chars().enumerate() {
             push_glyph(input, &ch.to_string(), x + i as i32 * 5 * PT, y);
         }
+    }
+
+    #[test]
+    fn 記号のフォントの根号はベースラインから下の行に入れる() {
+        // Attention の 3.2.1 節の `\sqrt{d_k}`：根号のベースラインは上の横線の高さ（下の行のベースラインの 8 pt 上）にあり、
+        // 外接矩形（高さ 7 pt、深さ 2 pt）で比べると、11 pt 上の行と重なりが大きくなる。
+        let mut input = empty_page();
+        input.fonts.push(crate::types::Font {
+            name: b"CMSY10".to_vec(),
+            flags: 0,
+            math_class: crate::types::MathClass::Symbol,
+        });
+        word(&mut input, "above", 0, 89 * PT);
+        word(&mut input, "x", 0, 100 * PT);
+        push_glyph(&mut input, "√", 5 * PT, 92 * PT);
+        if let Some(g) = input.glyphs.last_mut() {
+            g.font_id = 1;
+        }
+        word(&mut input, "d", 10 * PT, 100 * PT);
+        finish(&mut input);
+        let (lines, _) = build_page_lines(&input, 0);
+        assert_eq!(texts(&input, &lines), vec!["above", "x√d"]);
     }
 
     #[test]

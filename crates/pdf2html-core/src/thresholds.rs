@@ -121,6 +121,10 @@ pub const MATH_NEIGHBOR_GAP: Ratio = Ratio::new(1, 2);
 pub const MATH_EXPAND_GAP: Ratio = Ratio::new(6, 10);
 /// 別行数式の左右の余白：段の幅の 10% 以上。
 pub const DISPLAY_MARGIN: Ratio = Ratio::new(10, 100);
+/// 中央揃えでない 1 本の行を別行数式とみなす、前後の行とのベースラインの間隔：本文の行の間隔の 1.5 倍以上。
+pub const DISPLAY_ISOLATION: Ratio = Ratio::new(3, 2);
+/// 中央揃えでない 1 本の行を別行数式とみなす、行の幅：段の幅の半分以上。
+pub const DISPLAY_WIDE_LINE: Ratio = Ratio::new(1, 2);
 /// 式の番号の前の隙間：本文のフォントサイズの 1.0 倍を超える。
 pub const EQUATION_NUMBER_GAP: Ratio = Ratio::new(1, 1);
 /// 別行数式にまとめる行の縦の隙間：本文のフォントサイズの 0.5 倍以内（提案）。

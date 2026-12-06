@@ -128,6 +128,8 @@ pub const COMMANDS: &[(&[u8], u8)] = &[
     (b"bar", CLASS_ORD),
     (b"dot", CLASS_ORD),
     (b"ddot", CLASS_ORD),
+    (b"underbrace", CLASS_ORD),
+    (b"overbrace", CLASS_ORD),
     (b"vec", CLASS_ORD),
     (b"acute", CLASS_ORD),
     (b"grave", CLASS_ORD),
