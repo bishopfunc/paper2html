@@ -433,4 +433,26 @@ describe('interpretPage（クリップ）', () => {
     expect(out.rules.length).toBe(RULE_FIELDS);
     expect([out.rules[0], out.rules[2]]).toEqual([150 * 64, 50 * 64]);
   });
+
+  it('同じ経路で線を引いてクリップする（W S）とき、その線は切らず、後の線から切る', () => {
+    // pdf.js は `10 w 100 100 m 200 100 l W S` を clip と stroke の constructPath にする。新しいクリップは描いた後に効く。
+    const { out } = run([
+      [OP.setLineWidth, [10]],
+      [OP.clip, []],
+      path(OP.stroke, [DRAW.moveTo, 100, 100, DRAW.lineTo, 200, 100], [100, 100, 200, 100]),
+      path(OP.stroke, [DRAW.moveTo, 100, 100, DRAW.lineTo, 200, 100]),
+    ]);
+    // 1 本目：太さ 10 pt のまま。2 本目：高さ 0 のクリップの外接矩形で切られて、太さ 0 になる。
+    expect(out.rules[3]).toBe(10 * 64);
+    expect(out.rules.length === RULE_FIELDS || out.rules[RULE_FIELDS + 3] === 0).toBe(true);
+  });
+
+  it('形の違う経路の後には、clip を次の経路に持ち越さない', () => {
+    const { out } = run([
+      [OP.clip, []],
+      [OP.constructPath, [OP.endPath, null, new Float32Array([0, 0, 1, 1])]],
+      path(OP.stroke, [DRAW.moveTo, 100, 200, DRAW.lineTo, 300, 200]),
+    ]);
+    expect(Array.from(out.rules)).toEqual([6400, 591.5 * 64, 12800, 64]);
+  });
 });

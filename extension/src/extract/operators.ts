@@ -424,12 +424,10 @@ export function interpretPage(builder: ExtractBuilder, page: PageOperators): Uni
         showText(list(args[0]));
         break;
       case OP.constructPath: {
-        if (pendingClip) {
-          // 経路の外接矩形（pdf.js が引数の 3 つ目に入れる [x0, y0, x1, y1]）でクリップの範囲を狭める。
-          pendingClip = false;
-          const minMax = args[2];
-          if (isNumberList(minMax) && minMax.length === 4) clipTo(minMax);
-        }
+        // clip か eoClip の直後の経路の外接矩形（pdf.js が引数の 3 つ目に入れる [x0, y0, x1, y1]）。
+        // 形の違う経路でも、次の経路に持ち越さないよう、ここで受け取る。
+        const clipBox = pendingClip ? args[2] : null;
+        pendingClip = false;
         const data = list(args[1])[0];
         if (typeof args[0] !== 'number' || !isNumberList(data)) break;
         const t = multiply(page.viewport, s.ctm);
@@ -446,6 +444,9 @@ export function interpretPage(builder: ExtractBuilder, page: PageOperators): Uni
           if (boxes.length >= MAX_RAW_PATHS_PER_PAGE) throw new LimitError('paths', MAX_RAW_PATHS_PER_PAGE);
           boxes.push(c);
         }
+        // `W S` のように同じ経路で描いてからクリップする PDF では、新しいクリップはその経路を描いた後に効くので、
+        // 描く Rule と PathBox を作ってから狭める（PDF 32000-1 の 8.5.4。Codex のレビュー、PR #82）。
+        if (isNumberList(clipBox) && clipBox.length === 4) clipTo(clipBox);
         break;
       }
       case OP.paintImageXObject: {
