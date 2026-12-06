@@ -376,7 +376,8 @@ const SCENES: Record<string, Scene> = {
       await glide(r, await centerOf(button), 500);
       await r.waitForTimeout(400);
       await button.click();
-      await r.waitForTimeout(2200);
+      // 「コピーしました」は COPY_FEEDBACK_MS（1.5 秒）で元に戻るので、その前に録画を終え、コピーした後の画面で止める。
+      await r.waitForTimeout(1200);
     },
   ),
   // 図と表。
@@ -502,12 +503,17 @@ function toGif(s: Session, segments: Segment[], out: string): void {
     for (const seg of segments) {
       const recorded = s.recorders.get(seg.page)?.frames ?? [];
       // 区間の始まりの時点の画面（その前に届いた最後の枚）から始め、1 秒に GIF_FPS 枚より細かい枚は間引く。
+      // 間引く枚は捨てずに、直前に残した枚の画面を置き換える。CDP は画面が変わったときだけ枚を送るので、
+      // 捨てると、その後に変わらない画面（コピーした後のボタン、スクロールの止まった位置）が GIF に残らないため。
       const before = recorded.filter((f) => f.at < seg.from).at(-1);
       const inRange: Frame[] = before === undefined ? [] : [{ at: seg.from, jpeg: before.jpeg }];
       for (const f of recorded) {
         if (f.at < seg.from || f.at >= seg.to) continue;
         const last = inRange.at(-1);
-        if (last !== undefined && f.at - last.at < 1000 / GIF_FPS) continue;
+        if (last !== undefined && f.at - last.at < 1000 / GIF_FPS) {
+          inRange[inRange.length - 1] = { at: last.at, jpeg: f.jpeg };
+          continue;
+        }
         inRange.push(f);
       }
       if (inRange.length === 0) throw new Error(`区間に枚がありません（${seg.page.url()}）`);
