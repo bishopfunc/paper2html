@@ -126,6 +126,27 @@ function fontMeta(commonObjs: ObjectsLike, loadedName: string): FontMeta {
 }
 
 /**
+ * extractPages を処理している間に、ほかから終わりを縮めるための状態（設計書 6 章「ページごとの抽出の並列」、ADR-0022）。
+ * - end：このページの番号（0 から数える）の手前で止める。抽出 Worker が limitPages を受け取ると縮める。
+ * - started：始めたページの数（start から数えず、文書の先頭から数える）。始めたページは止めずに終えるので、end はこれより小さくしない。
+ * - pause：ページの合間に呼ぶ。抽出 Worker は、ここでタスクを譲り、viewer からのメッセージ（limitPages）を受け取る。
+ */
+export interface PagesControl {
+  end: number;
+  started: number;
+  pause?: () => Promise<void>;
+}
+
+/**
+ * control の終わりを requested まで縮め、縮めた後の終わりを返す（ADR-0022）。
+ * 始めたページは終えるので始めたページの数より小さくせず、少なくとも start の 1 ページを残し、今の終わりより大きくはしない。
+ */
+export function limitEnd(control: PagesControl, start: number, requested: number): number {
+  control.end = Math.max(Math.min(requested, control.end), control.started, start + 1);
+  return control.end;
+}
+
+/**
  * 文書の全ページから受け渡しの型を作る。上限を超えたら LimitError を投げる。
  * @param onPage 1 ページを処理し終えるたびに、処理し終えたページの数と文書のページの数で呼ぶ（viewer の進み具合の表示）。
  */
@@ -144,6 +165,7 @@ export async function extractDocument(
  * Font は、かたまりの中で初めて使ったときに足す。全ページを 1 つのかたまりにすれば、逐次の抽出と同じ結果になる。
  * @param cache 同じ文書のインスタンスで前に処理したかたまりと共有する状態。
  * @param onPage 1 ページを処理し終えるたびに、処理し終えたページの番号（1 から数える）と文書のページの数で呼ぶ。
+ * @param control 終わりを途中で縮めるときに渡す。end はこの関数の end と同じ値で始める。縮めたら、返す型は縮めた範囲だけのページを持つ。
  */
 export async function extractPages(
   doc: DocumentLike,
@@ -151,6 +173,7 @@ export async function extractPages(
   end: number,
   cache: ExtractCache,
   onPage?: (done: number, total: number) => void,
+  control?: PagesControl,
 ): Promise<Extracted> {
   if (doc.numPages > MAX_PAGES) throw new LimitError('pages', MAX_PAGES);
   if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 || start > end || end > doc.numPages) {
@@ -161,7 +184,8 @@ export async function extractPages(
   // loadedName から、このかたまりの Font の id つきの情報へ。
   const fonts = new Map<string, FontInfo>();
   const { imageSizes } = cache;
-  for (let p = start + 1; p <= end; p += 1) {
+  for (let p = start + 1; p <= Math.min(end, control?.end ?? end); p += 1) {
+    if (control !== undefined) control.started = p;
     const page = await doc.getPage(p);
     try {
       const viewport = page.getViewport({ scale: 1 });
@@ -208,6 +232,7 @@ export async function extractPages(
       page.cleanup();
     }
     onPage?.(p, doc.numPages);
+    if (control?.pause !== undefined && p < Math.min(end, control.end)) await control.pause();
   }
   return builder.build();
 }

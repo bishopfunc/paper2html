@@ -185,6 +185,13 @@ interface PagesPending {
   range: PageRange;
   /** Worker 0 に load と一緒に送った最初のかたまりで、まだ loaded を受け取っていないか。 */
   loading: boolean;
+  /** Worker の progress で分かった、処理し終えたページの数（文書の先頭から数える）。まだ届いていなければ range.start。 */
+  progress: number;
+  /**
+   * limitPages を送り、pagesLimited を待っているなら、その理由（ADR-0022）。
+   * share は Worker 0 を取り分まで縮めるため、steal は手の空いた Worker が残りを引き取るため。
+   */
+  limiting: 'share' | 'steal' | null;
 }
 
 interface RenderJob {
@@ -409,6 +416,7 @@ export class ExtractClient {
     switch (message.type) {
       case 'loaded':
       case 'pagesExtracted':
+      case 'pagesLimited':
         // 抽出を終えたあとに届いたもの。
         return;
       case 'extracted':
@@ -648,7 +656,7 @@ export class ExtractClient {
         const id = this.nextId;
         this.nextId += 1;
         const range = { start: 0, end: PARALLEL_EXTRACT_THRESHOLD_PAGES };
-        this.main.current = { type: 'pages', id, range, loading: true };
+        this.main.current = { type: 'pages', id, range, loading: true, progress: range.start, limiting: null };
         if (!this.post(this.main, { type: 'extractPages', requestId: id, ...range }, [])) {
           this.finishParallel(new ExtractError('parse'));
         }
@@ -700,6 +708,10 @@ export class ExtractClient {
         this.dispatchPages();
         return;
       case 'progress':
+        // 残りのページを引き取るときの見積もりに使う（stealPages）。
+        if (current.type === 'pages' && message.done > current.range.start && message.done <= current.range.end) {
+          current.progress = message.done;
+        }
         // 全ページを 1 回で頼んだときだけ、Worker が送るページごとの進み具合を伝える。分けたときは、かたまりの数で数える。
         if (
           current.type === 'pages' &&
@@ -709,6 +721,19 @@ export class ExtractClient {
         ) {
           state.onProgress?.(message.done, message.total);
         }
+        return;
+      case 'pagesLimited':
+        // parseWorkerResponse が、縮めた終わりが頼んだ範囲の中にあることを確かめている。
+        if (current.type !== 'pages' || current.limiting === null) return;
+        current.limiting = null;
+        if (message.end < current.range.end) {
+          // 縮めて空いたページを、EXTRACT_CHUNK_PAGES ずつ、手の空いた Worker に頼む。
+          for (let start = message.end; start < current.range.end; start += EXTRACT_CHUNK_PAGES) {
+            state.retry.push({ start, end: Math.min(current.range.end, start + EXTRACT_CHUNK_PAGES) });
+          }
+          current.range = { start: current.range.start, end: message.end };
+        }
+        this.dispatchPages();
         return;
       case 'pagesExtracted':
         if (current.type !== 'pages') return;
@@ -783,6 +808,13 @@ export class ExtractClient {
     const count = extractWorkersForPages(numPages, state.pool.length);
     for (const slot of state.pool.slice(count)) this.leaveExtraction(slot, false);
     for (const slot of state.pool.filter((s) => s.role === 'extra')) this.sendLoad(state, slot);
+    // 分けるなら、Worker 0 の最初のかたまりを、ページの数を Worker の数で割った取り分まで縮める（ADR-0022）。
+    // 先頭のしきい値ぶんを Worker 0 だけが受け持つと、図の多いページが前半にある文書で、ほかの Worker の手が空くため。
+    const main = this.main.current;
+    if (count > 1 && main?.type === 'pages') {
+      const share = Math.ceil(numPages / count);
+      if (share < main.range.end) this.limitPages(this.main, main, share, 'share');
+    }
   }
 
   /**
@@ -832,12 +864,18 @@ export class ExtractClient {
         if (range === null) break;
         const id = this.nextId;
         this.nextId += 1;
-        slot.current = { type: 'pages', id, range, loading: false };
+        slot.current = { type: 'pages', id, range, loading: false, progress: range.start, limiting: null };
         if (!this.post(slot, { type: 'extractPages', requestId: id, start: range.start, end: range.end }, [])) {
           this.finishParallel(new ExtractError('parse'));
           return;
         }
       }
+      // 頼むページが残っていないのに手の空いた Worker があれば、処理中の Worker の残りを引き取る（ADR-0022）。
+      // 引き取りを待っている数を引き、手の空いた Worker 1 つに 1 回だけ頼む。Worker 0 を取り分まで縮める要求は、
+      // 手の空いた Worker のためのものではないので数えない（数えると、その応答を待つ間、ほかの Worker から引き取れない）。
+      const idle = state.pool.filter((s) => state.ready.has(s) && s.current === null).length;
+      const limiting = state.pool.filter((s) => s.current?.type === 'pages' && s.current.limiting === 'steal').length;
+      for (let wanted = idle - limiting; wanted > 0 && this.stealPages(); wanted -= 1);
     }
     if (state.pool.some((s) => s.current?.type === 'pages')) return;
     if (state.failures.length > 0) {
@@ -861,6 +899,36 @@ export class ExtractClient {
     } catch (e) {
       this.finishParallel(e instanceof LimitError ? new ExtractError('limit', e.item, e.limit) : new ExtractError('parse'));
     }
+  }
+
+  /**
+   * 処理中の Worker のうち、まだ始めていないページがいちばん多いものに、終わりを縮める limitPages を送る（ADR-0022）。
+   * 始めていないページは、progress の次の 1 ページを処理中と見なして数え、2 ページ以上あるときだけ、後ろ半分を引き取る。
+   * 縮めて空いたページは、pagesLimited を受け取ってから頼む（Worker が先へ進んでいれば、縮める幅は小さくなる）。
+   * @returns limitPages を送ったか。
+   */
+  private stealPages(): boolean {
+    const state = this.parallel;
+    if (state === null) return false;
+    let victim: { slot: Slot; current: PagesPending; left: number } | null = null;
+    for (const slot of state.pool) {
+      const current = slot.current;
+      if (current?.type !== 'pages' || current.loading || current.limiting !== null) continue;
+      const left = current.range.end - (Math.max(current.progress, current.range.start) + 1);
+      if (left >= 2 && (victim === null || left > victim.left)) victim = { slot, current, left };
+    }
+    if (victim === null) return false;
+    return this.limitPages(victim.slot, victim.current, victim.current.range.end - Math.floor(victim.left / 2), 'steal');
+  }
+
+  /** 処理中のかたまりの終わりを end まで縮める limitPages を送る。送れなければ縮めず、そのかたまりの pagesExtracted を待つ。 */
+  private limitPages(slot: Slot, current: PagesPending, end: number, reason: 'share' | 'steal'): boolean {
+    current.limiting = reason;
+    if (!this.post(slot, { type: 'limitPages', requestId: current.id, end }, [])) {
+      current.limiting = null;
+      return false;
+    }
+    return true;
   }
 
   private nextRange(state: ParallelExtract, numPages: number): PageRange | null {

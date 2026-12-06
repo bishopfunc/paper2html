@@ -72,6 +72,16 @@ export interface ExtractPagesRequest {
   end: number;
 }
 
+/**
+ * viewer → Worker：処理中の extractPages（requestId）の終わりを end まで縮める（設計書 6 章「ページごとの抽出の並列」、ADR-0022）。
+ * 手の空いた Worker に、残りのページを引き取らせるために送る。Worker は、始めたページまでは縮めず、実際の終わりを pagesLimited で返す。
+ */
+export interface LimitPagesRequest {
+  type: 'limitPages';
+  requestId: number;
+  end: number;
+}
+
 /** viewer → Worker：ページの一部を描く。 */
 export interface RenderRegionRequest {
   type: 'renderRegion';
@@ -89,6 +99,7 @@ export type WorkerRequest =
   | OpenRequest
   | LoadRequest
   | ExtractPagesRequest
+  | LimitPagesRequest
   | RenderRegionRequest;
 
 /** Worker → viewer：抽出の結果。 */
@@ -108,6 +119,13 @@ export interface PagesExtractedResponse {
   type: 'pagesExtracted';
   requestId: number;
   data: Extracted;
+}
+
+/** Worker → viewer：limitPages で縮めた後の、処理中の extractPages の終わり（ADR-0022）。 */
+export interface PagesLimitedResponse {
+  type: 'pagesLimited';
+  requestId: number;
+  end: number;
 }
 
 /** Worker → viewer：描いた画像。 */
@@ -151,6 +169,7 @@ export type WorkerResponse =
   | ExtractedResponse
   | LoadedResponse
   | PagesExtractedResponse
+  | PagesLimitedResponse
   | RegionRenderedResponse
   | FailedResponse
   | ProgressResponse;
@@ -242,6 +261,11 @@ export function parseWorkerRequest(data: unknown, origin: string): WorkerRequest
       const { requestId, start, end } = data;
       if (!isIndex(requestId) || !isIndex(start) || !isIndex(end) || start >= end || end > MAX_PAGES) return null;
       return { type: 'extractPages', requestId, start, end };
+    }
+    case 'limitPages': {
+      const { requestId, end } = data;
+      if (!isIndex(requestId) || !isIndex(end) || end < 1 || end > MAX_PAGES) return null;
+      return { type: 'limitPages', requestId, end };
     }
     case 'renderRegion': {
       const { requestId, kind, index, page, width, height } = data;
@@ -350,11 +374,11 @@ export function isExtractedChunk(v: unknown, range: PageRange): v is Extracted {
 }
 
 /**
- * viewer が受け取るメッセージを確かめる。許可リストは extracted、loaded、pagesExtracted、regionRendered、failed、progress。
+ * viewer が受け取るメッセージを確かめる。許可リストは extracted、loaded、pagesExtracted、pagesLimited、regionRendered、failed、progress。
  * progress は、type、done、total のほかのキーがなく、ページの数が 1 以上 MAX_PAGES 以下で、
  * 処理し終えた数がページの数以下のときだけ受け取る。
  * @param pending 送った renderRegion の要求の ID。regionRendered と、render の failed は、この中の ID のときだけ受け取る。
- * @param pagesPending 送った extractPages の要求の ID と範囲。pagesExtracted と、要求の ID のある parse と limit の failed は、
+ * @param pagesPending 送った extractPages の要求の ID と範囲。pagesExtracted、pagesLimited と、要求の ID のある parse と limit の failed は、
  *   この中の ID のときだけ受け取る。
  */
 export function parseWorkerResponse(
@@ -381,6 +405,14 @@ export function parseWorkerResponse(
       const extracted = data['data'];
       if (range === undefined || !isExtractedChunk(extracted, range)) return null;
       return { type: 'pagesExtracted', requestId, data: extracted };
+    }
+    case 'pagesLimited': {
+      // 縮めた終わりは、頼んだ範囲の中で、少なくとも 1 ページを残す（Worker は始めたページまでは縮めない）。
+      const { requestId, end } = data;
+      if (!isIndex(requestId) || !isIndex(end)) return null;
+      const range = pagesPending.get(requestId);
+      if (range === undefined || end <= range.start || end > range.end) return null;
+      return { type: 'pagesLimited', requestId, end };
     }
     case 'regionRendered': {
       const { requestId, kind, index, blob } = data;

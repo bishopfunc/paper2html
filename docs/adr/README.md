@@ -76,5 +76,6 @@ ADR（Architecture Decision Record）には、決めたことと、その理由�
 | [0019](0019-papers-from-public-urls.md) | ベンチマークの論文の PDF は公開の URL からだけ取得し、非公開のリポジトリを使わない | 承認（ADR-0018 を置き換える） |
 | [0020](0020-one-second-from-icon-click.md) | 1 秒の目標を、アイコンを押してから本文と数式を表示し終えるまでにし、PDF の実 URL からの取得を含める | 承認 |
 | [0021](0021-fetch-pdf-in-clicked-tab.md) | アイコンを押したタブの中で PDF を取得するため、`scripting` の権限を足す | 承認（ADR-0003 の権限に `scripting` を足す） |
+| [0022](0022-extract-work-stealing.md) | ページごとの抽出で、手の空いた Worker がほかの Worker のまだ始めていないページを引き取る | 承認（ADR-0011 のかたまりの割り振りに足す） |
 
 新しい ADR は [0000-template.md](0000-template.md) を写して作る。

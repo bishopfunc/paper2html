@@ -205,6 +205,35 @@ describe('ページごとの抽出のメッセージ（セキュリティ）', (
     expect(parseWorkerRequest({ type: 'extractPages', requestId: -1, start: 0, end: 1 }, ORIGIN)).toBeNull();
   });
 
+  it('limitPages は要求の ID が整数で、終わりが 1 以上ページ数の上限以下のときだけ受け取る（ADR-0022）', () => {
+    expect(parseWorkerRequest({ type: 'limitPages', requestId: 3, end: 7 }, ORIGIN)).toEqual({
+      type: 'limitPages',
+      requestId: 3,
+      end: 7,
+    });
+    for (const end of [0, -1, 1.5, 501, '7', undefined]) {
+      expect(parseWorkerRequest({ type: 'limitPages', requestId: 3, end }, ORIGIN)).toBeNull();
+    }
+    expect(parseWorkerRequest({ type: 'limitPages', requestId: -1, end: 7 }, ORIGIN)).toBeNull();
+  });
+
+  it('pagesLimited は送った extractPages の要求の ID で、縮めた終わりが範囲の始まりより後で終わり以下のときだけ受け取る（ADR-0022）', () => {
+    const pending = new Map([[7, { start: 4, end: 12 }]]);
+    expect(parseWorkerResponse({ type: 'pagesLimited', requestId: 7, end: 8 }, new Set(), pending)).toEqual({
+      type: 'pagesLimited',
+      requestId: 7,
+      end: 8,
+    });
+    expect(parseWorkerResponse({ type: 'pagesLimited', requestId: 7, end: 12 }, new Set(), pending)).not.toBeNull();
+    expect(parseWorkerResponse({ type: 'pagesLimited', requestId: 7, end: 5 }, new Set(), pending)).not.toBeNull();
+    // 範囲の外、ページを残さない、ID が違う、renderRegion の要求の ID である、整数でない
+    for (const end of [13, 4, 3, 8.5, '8']) {
+      expect(parseWorkerResponse({ type: 'pagesLimited', requestId: 7, end }, new Set(), pending)).toBeNull();
+    }
+    expect(parseWorkerResponse({ type: 'pagesLimited', requestId: 8, end: 8 }, new Set(), pending)).toBeNull();
+    expect(parseWorkerResponse({ type: 'pagesLimited', requestId: 7, end: 8 }, new Set([7]))).toBeNull();
+  });
+
   it('loaded はページの数が 0 以上でページ数の上限以下のときだけ受け取る', () => {
     expect(parseWorkerResponse({ type: 'loaded', numPages: 57 }, new Set())).toEqual({ type: 'loaded', numPages: 57 });
     expect(parseWorkerResponse({ type: 'loaded', numPages: 0 }, new Set())).toEqual({ type: 'loaded', numPages: 0 });

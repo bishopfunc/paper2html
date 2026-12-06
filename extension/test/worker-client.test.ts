@@ -862,6 +862,118 @@ describe('ExtractClient のページごとの抽出（ADR-0011）', () => {
     expect(progress).toEqual([4, 8, 12, 16, numPages]);
   });
 
+  /** worker に送った limitPages。 */
+  function limits(worker: FakeWorker): { requestId: number; end: number }[] {
+    return worker.posted.filter((m) => (m as { type: string }).type === 'limitPages') as { requestId: number; end: number }[];
+  }
+
+  /** worker に頼んだ最後のかたまりの、start 以上 end 未満の受け渡しの型を返す。 */
+  function replyRange(worker: FakeWorker, start: number, end: number) {
+    const last = pagesRequests(worker).at(-1);
+    if (last === undefined) throw new Error('extractPages を送っていない');
+    const data = chunk(start, end);
+    worker.reply({ type: 'pagesExtracted', requestId: last.requestId, data });
+    return data;
+  }
+
+  it('分けると決まったら、Worker 0 の最初のかたまりを取り分まで縮め、空いたページを手の空いた Worker に頼む（ADR-0022）', async () => {
+    const { main, helper, extra, client } = parallelSetup();
+    const numPages = T + 8;
+    const share = Math.ceil(numPages / 3);
+    const promise = client.extract(PDF, RESOURCES);
+    main.reply({ type: 'loaded', numPages });
+    const mainId = pagesRequests(main)[0]?.requestId;
+    expect(limits(main)).toEqual([{ type: 'limitPages', requestId: mainId, end: share }]);
+    helper.reply({ type: 'loaded', numPages });
+    extra.reply({ type: 'loaded', numPages });
+    expect(pagesRequests(helper).map((r) => [r.start, r.end])).toEqual([[T, T + 4]]);
+    expect(pagesRequests(extra).map((r) => [r.start, r.end])).toEqual([[T + 4, T + 8]]);
+    // Worker 0 は取り分まで縮められた。空いたページは、手の空いた Worker に 4 ページずつ頼む。
+    main.reply({ type: 'pagesLimited', requestId: mainId, end: share });
+    const parts = new Map<number, ReturnType<typeof chunk>>();
+    parts.set(T, replyPages(helper, numPages));
+    expect(pagesRequests(helper).at(-1)).toMatchObject({ start: share, end: share + 4 });
+    parts.set(T + 4, replyPages(extra, numPages));
+    expect(pagesRequests(extra).at(-1)).toMatchObject({ start: share + 4, end: T });
+    parts.set(0, replyRange(main, 0, share));
+    parts.set(share, replyPages(helper, numPages));
+    parts.set(share + 4, replyPages(extra, numPages));
+    const result = await promise;
+    expect(result).toEqual(mergeExtracted([0, share, share + 4, T, T + 4].map((s) => parts.get(s) ?? chunk(0, 0))));
+  });
+
+  it('頼むページが残っていなければ、手の空いた Worker は、処理中の Worker のまだ始めていないページの後ろ半分を引き取る（ADR-0022）', async () => {
+    const { main, helper, client } = parallelSetup();
+    const numPages = T + 4;
+    const promise = client.extract(PDF, RESOURCES);
+    main.reply({ type: 'loaded', numPages });
+    const mainId = pagesRequests(main)[0]?.requestId;
+    // Worker 0 が取り分まで縮められなかった（もう先へ進んでいた）。
+    main.reply({ type: 'pagesLimited', requestId: mainId, end: T });
+    helper.reply({ type: 'loaded', numPages });
+    main.reply({ type: 'progress', done: 3, total: numPages });
+    const tail = replyPages(helper, numPages);
+    // 4 ページ目を処理中と見なし、始めていない 5〜12 ページ目の後ろ半分を引き取る。
+    const left = T - 4;
+    expect(limits(main).at(-1)).toEqual({ type: 'limitPages', requestId: mainId, end: T - Math.floor(left / 2) });
+    // Worker 0 はその間に先へ進み、引き取れるページが減った。
+    main.reply({ type: 'pagesLimited', requestId: mainId, end: T - 2 });
+    expect(pagesRequests(helper).at(-1)).toMatchObject({ start: T - 2, end: T });
+    const head = replyRange(main, 0, T - 2);
+    const middle = replyPages(helper, numPages);
+    await expect(promise).resolves.toEqual(mergeExtracted([head, middle, tail]));
+  });
+
+  it('Worker 0 を取り分まで縮める応答を待っている間も、手の空いた Worker はほかの Worker から引き取る（ADR-0022）', async () => {
+    const { main, helper, extra, client } = parallelSetup();
+    const numPages = T + 8;
+    const promise = client.extract(PDF, RESOURCES);
+    main.reply({ type: 'loaded', numPages });
+    expect(limits(main)).toHaveLength(1);
+    helper.reply({ type: 'loaded', numPages });
+    extra.reply({ type: 'loaded', numPages });
+    extra.reply({ type: 'progress', done: T + 4, total: numPages });
+    // Worker 0 は重いページの途中で、まだ pagesLimited を返していない。
+    const first = replyPages(helper, numPages);
+    const extraId = pagesRequests(extra)[0]?.requestId;
+    expect(limits(extra)).toEqual([{ type: 'limitPages', requestId: extraId, end: T + 7 }]);
+    extra.reply({ type: 'pagesLimited', requestId: extraId, end: T + 7 });
+    expect(pagesRequests(helper).at(-1)).toMatchObject({ start: T + 7, end: T + 8 });
+    const last = replyPages(helper, numPages);
+    const second = replyRange(extra, T + 4, T + 7);
+    const head = replyPages(main, numPages);
+    await expect(promise).resolves.toEqual(mergeExtracted([head, first, second, last]));
+  });
+
+  it('処理中の Worker のまだ始めていないページが 1 ページ以下なら、引き取らない（ADR-0022）', async () => {
+    const { main, helper, client } = parallelSetup();
+    const numPages = T + 4;
+    const promise = client.extract(PDF, RESOURCES);
+    main.reply({ type: 'loaded', numPages });
+    const mainId = pagesRequests(main)[0]?.requestId;
+    main.reply({ type: 'pagesLimited', requestId: mainId, end: T });
+    helper.reply({ type: 'loaded', numPages });
+    main.reply({ type: 'progress', done: T - 2, total: numPages });
+    const tail = replyPages(helper, numPages);
+    expect(limits(main)).toHaveLength(1);
+    const head = replyPages(main, numPages);
+    await expect(promise).resolves.toEqual(mergeExtracted([head, tail]));
+  });
+
+  it('pagesLimited より先にかたまりを終えたら、縮めずにそのかたまりを受け取り、後から届いた pagesLimited は捨てる（ADR-0022）', async () => {
+    const { main, helper, client } = parallelSetup();
+    const numPages = T + 4;
+    const promise = client.extract(PDF, RESOURCES);
+    main.reply({ type: 'loaded', numPages });
+    const mainId = pagesRequests(main)[0]?.requestId;
+    helper.reply({ type: 'loaded', numPages });
+    const head = replyPages(main, numPages);
+    main.reply({ type: 'pagesLimited', requestId: mainId, end: 8 });
+    const tail = replyPages(helper, numPages);
+    await expect(promise).resolves.toEqual(mergeExtracted([head, tail]));
+    expect(pagesRequests(helper)).toHaveLength(1);
+  });
+
   it('頼んだ範囲と違うかたまりと、ほかの Worker に頼んだ要求の ID の応答は捨てる（セキュリティ）', async () => {
     const { main, helper, extra, client } = parallelSetup();
     const promise = client.extract(PDF, RESOURCES);

@@ -1,0 +1,62 @@
+% 図の重いページが前半に集まった 20 ページの fixture（設計書 6 章「ページごとの抽出の並列」、ADR-0022）。
+% 先頭の 6 ページは、細かい path を多く描くベクターの図だけのページで、残りは文章だけの軽いページにする。
+% ページの数がしきい値（12）より多く、3 つの Worker に分けると Worker 0 の取り分（7 ページ）が最初のかたまり（12 ページ）より小さいので、
+% E2E が、Worker 0 にかたまりの途中で limitPages が届き、pagesLimited が返ることを確かめるのに使う。
+% bench（bench/speed/）も、前半が重い文書の抽出の時間を測るのに使う。
+% 文章はこの fixture のために書いたもので、実在の論文から写していない。
+% npm run fixtures で fixtures/pdf/front-heavy.pdf を作り直す。
+\pdftrailerid{pdf2html-front-heavy}
+\documentclass{article}
+\usepackage{tikz}
+\title{A Fixture with Heavy Figures at the Front}
+\author{Dana Example}
+\date{}
+
+% 図だけの 1 ページ。#1 は図の番号で、点の並びを少しずつ変える。
+\newcommand{\heavyfigure}[1]{%
+\begin{figure}[p]
+  \centering
+  \begin{tikzpicture}[x=0.36cm,y=0.36cm]
+    \foreach \i in {0,...,39} {
+      \foreach \j in {0,...,49} {
+        \fill[black!\the\numexpr 20+\i\relax] ({\i+0.1*mod(\j*#1,7)},{\j}) circle (0.12);
+      }
+    }
+    \foreach \k in {0,...,79} {
+      \draw[gray] (0,{0.6*\k}) .. controls ({10+mod(\k*#1,9)},{0.6*\k+3}) and (30,{0.6*\k-3}) .. (40,{0.6*\k});
+    }
+  \end{tikzpicture}
+  \caption{Arrival pattern number #1, drawn as a grid of dots and curves.}
+\end{figure}
+\clearpage
+}
+
+% 文章だけの 1 ページ分の節。#1 は節の番号。
+\newcommand{\lightsection}[1]{%
+\section{Notes on run #1}
+\foreach \p in {1,...,6} {
+This note records what happened during run #1 of the sorting trial, paragraph \p.
+The belt moved at a steady speed, and the gate opened whenever a parcel reached the end of the queue.
+We wrote down the time of each opening, the weight shown by the scale, and whether the camera read the label.
+Most parcels passed without trouble, and the few that did not were sent to a side belt for a second look.
+The numbers from this run agree with the earlier runs within the spread we expected.
+
+}
+\clearpage
+}
+
+\begin{document}
+\maketitle
+\begin{abstract}
+This document exists only to test how the extraction of a paper is split across workers when the first pages are much heavier than the rest.
+\end{abstract}
+\clearpage
+
+\heavyfigure{1}
+\heavyfigure{2}
+\heavyfigure{3}
+\heavyfigure{4}
+\heavyfigure{5}
+\heavyfigure{6}
+\foreach \r in {1,...,13} {\lightsection{\r}}
+\end{document}
