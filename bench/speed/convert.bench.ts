@@ -11,7 +11,7 @@ import type { CDPSession, Page } from '@playwright/test';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, fixturePdfNames, test } from '../../e2e/fixtures.ts';
-import { TARGET_MS, benchTitle, median, readEnv, resultFileName, type SpeedResult } from './options.ts';
+import { ENV_EXTENSION_DIR, TARGET_MS, benchTitle, median, readEnv, resultFileName, type SpeedResult } from './options.ts';
 
 const { runs: RUNS, pdfs: localPdfs, out: OUT, papers: ONLY_PAPERS } = readEnv(process.env);
 // --papers のときは、固定した論文（bench/speed/papers.json）だけを測り、fixtures/pdf/ の PDF は測らない。
@@ -24,10 +24,26 @@ if (targets.length === 0) throw new Error('fixtures/pdf/ に PDF がありませ
 
 test.use({ extraPdfs: Object.fromEntries(localPdfs.map((p) => [p.name, p.path])) });
 
+// --papers：論文のオリジンのホストの権限を足した拡張の写しを読み込み、論文のホストへの要求を通す（ADR-0020、ADR-0021）。
+const benchExtensionDir = process.env[ENV_EXTENSION_DIR];
+if (ONLY_PAPERS && benchExtensionDir !== undefined && benchExtensionDir !== '') {
+  test.use({
+    extensionDir: benchExtensionDir,
+    realUrlHosts: [...new Set(localPdfs.flatMap((p) => (p.url === undefined ? [] : [new URL(p.url).hostname])))],
+    // route を使うと HTTP のキャッシュが効かず、タブの中で読み直す取得もネットワークに出るので、使わない（e2e/fixtures.ts）。
+    routeRequests: false,
+  });
+}
+
 /** 1 回の変換で読んだ時間（ms）。 */
 interface Run {
-  /** viewer の読み込みの開始から表示し終えるまで（pdf2html:convert、取得を含む）。1 秒の目標と比べる。 */
+  /**
+   * 1 秒の目標と比べる時間。押した時刻（clicked）があれば押してから表示まで（pdf2html:since-click）、
+   * なければ viewer の読み込みの開始から表示まで（pdf2html:convert、取得を含む）。
+   */
   total: number;
+  /** PDF をどこで取得したか（pdf2html:fetch-source。tab はアイコンを押したタブの中、network は viewer から）。 */
+  source: string;
   afterFetch: number;
   fetch: number | null;
   measures: Record<string, number>;
@@ -51,7 +67,7 @@ async function waitForConversion(page: Page): Promise<void> {
 }
 
 async function readRun(page: Page): Promise<Run> {
-  const { measures, fetched } = await page.evaluate(() => ({
+  const { measures, fetched, source } = await page.evaluate(() => ({
     measures: Object.fromEntries(
       performance
         .getEntriesByType('measure')
@@ -59,11 +75,12 @@ async function readRun(page: Page): Promise<Run> {
         .map((m) => [m.name, m.duration]),
     ),
     fetched: performance.getEntriesByName('pdf2html:fetched', 'mark')[0]?.startTime ?? null,
+    source: String((performance.getEntriesByName('pdf2html:fetch-source', 'mark')[0] as PerformanceMark | undefined)?.detail ?? ''),
   }));
   const afterFetch = measures['pdf2html:after-fetch'];
-  const total = measures['pdf2html:convert'];
+  const total = measures['pdf2html:since-click'] ?? measures['pdf2html:convert'];
   if (afterFetch === undefined || total === undefined) throw new Error('pdf2html:after-fetch か pdf2html:convert の measure がない');
-  return { total, afterFetch, fetch: fetched, measures };
+  return { total, source, afterFetch, fetch: fetched, measures };
 }
 
 async function chromiumVersion(cdp: CDPSession): Promise<string> {
@@ -94,27 +111,44 @@ for (const target of targets) {
     // viewer は変換を終えると reader のタブを自動で開き（ADR-0009）、reader が表示し終えると viewer のタブを閉じる（ADR-0010）。
     // e2e/fixtures.ts が拡張のページの reader 宛ての chrome.tabs.create を記録するだけにするので、reader は開かない。
     // そのため、同じ viewer のタブで RUNS 回開き直せ、開いた reader が次の回の変換と CPU を取り合うこともない。
-    // 本物の URL の論文は、viewer の要求を本物の回線で取りに行き、CORS の許可を足して返す（ADR-0020）。
-    // 本番ではアイコンを押したときの activeTab がこの許可にあたるが、Playwright ではアイコンを押せないため。
-    // ブラウザのキャッシュは通らないので、毎回、回線から取得し直す時間を測る。
+    // 本物の URL の論文は、利用者が論文をタブで開いている状態から測る（ADR-0020、ADR-0021）。
+    // まず論文の URL をタブで開き（Chrome が本物の回線から取得して表示する。この時間は数えない）、
+    // アイコンを押したときの service worker と同じく、openerTabId と押した時刻（clicked）を付けて viewer を開く。
+    // Playwright ではアイコンを押せないので、押す代わりに service worker の中で viewer のタブを作る。
     const url = target.url;
+    const context = page.context();
+    const serviceWorker = context.serviceWorkers()[0] ?? (await context.waitForEvent('serviceworker'));
     if (url !== undefined) {
-      await page.route(url, async (route) => {
-        const response = await route.fetch();
-        await route.fulfill({ response, headers: { ...response.headers(), 'access-control-allow-origin': '*' } });
-      });
+      await page.goto(url, { waitUntil: 'networkidle' });
     }
-    const openUrl =
-      url === undefined ? viewerUrl(target.name) : `chrome-extension://${extensionId}/viewer.html?src=${encodeURIComponent(url)}`;
     const results: Run[] = [];
     for (let i = 0; i < RUNS; i += 1) {
-      await page.goto(openUrl);
-      await waitForConversion(page);
-      const run = await readRun(page);
+      let viewer = page;
+      if (url === undefined) {
+        await page.goto(viewerUrl(target.name));
+      } else {
+        const opened = context.waitForEvent('page');
+        await serviceWorker.evaluate(
+          async ({ src, viewerPage }) => {
+            const [tab] = await chrome.tabs.query({ url: src });
+            if (tab?.id === undefined) throw new Error('論文のタブが見つからない');
+            const u = new URL(viewerPage);
+            u.searchParams.set('src', src);
+            u.searchParams.set('clicked', String(Date.now()));
+            await chrome.tabs.create({ url: u.href, openerTabId: tab.id, index: tab.index + 1 });
+          },
+          { src: url, viewerPage: `chrome-extension://${extensionId}/viewer.html` },
+        );
+        viewer = await opened;
+      }
+      await waitForConversion(viewer);
+      const run = await readRun(viewer);
       results.push(run);
       log(
-        `  ${String(i + 1)} 回目：総合 ${ms(run.total)}、取得のあと ${ms(run.afterFetch)}、読み込みから取得の終わりまで ${run.fetch === null ? '不明' : ms(run.fetch)}`,
+        `  ${String(i + 1)} 回目：総合 ${ms(run.total)}（取得元 ${run.source}）、取得のあと ${ms(run.afterFetch)}、読み込みから取得の終わりまで ${run.fetch === null ? '不明' : ms(run.fetch)}`,
       );
+      // 論文のときは、次の回のために viewer のタブを閉じる（論文のタブは開いたままにする）。
+      if (viewer !== page) await viewer.close();
     }
 
     const totals = results.map((r) => r.total);
@@ -141,6 +175,7 @@ for (const target of targets) {
         chromium,
         runs: RUNS,
         total: { median: center, min: Math.min(...totals), max: Math.max(...totals), first: totals[0] ?? Number.NaN },
+        source: [...new Set(results.map((r) => r.source))].join('、'),
         afterFetch: { median: median(afterFetch), min: Math.min(...afterFetch), max: Math.max(...afterFetch), first: afterFetch[0] ?? Number.NaN },
         readerDocument: readerDocument.length === 0 ? null : median(readerDocument),
         stages: Object.fromEntries(

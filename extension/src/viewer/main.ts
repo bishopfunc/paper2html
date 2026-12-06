@@ -28,6 +28,7 @@ import { paperSizes } from '../shared/paper-sizes.ts';
 import { applyPaperSizes } from '../shared/dom/paper-sizes.ts';
 import { withDisplayName } from './display-name.ts';
 import { clickToViewerMs } from './click-time.ts';
+import { chromeTabFetchDeps, fetchFromOpenerTab } from './fetch-in-tab.ts';
 import { ReaderBridge } from './reader-bridge.ts';
 import { buildReaderUrl } from '../shared/reader-messages.ts';
 import { parseSrc } from './src.ts';
@@ -415,12 +416,20 @@ async function convertPdf(src: URL): Promise<void> {
     setProgress('fetch');
     // viewer の読み込みの開始から取得を始めるまで（スクリプトの読み込みと Worker、WASM の起動の開始）。
     const fetchStart = measureSince('pdf2html:boot', 0);
-    const bytes = await fetchPdf(src, {
-      fetch: globalThis.fetch.bind(globalThis),
-      onProgress: (received, total) => {
-        setProgress('fetch', total === null ? null : received / total);
-      },
-    });
+    // まず、アイコンを押したタブの中で読む。タブはもう PDF を取得しているので、ネットワークに出ずに読める（ADR-0021）。
+    // 使えなければ、これまでどおり viewer から取得する。
+    const fromTab = await fetchFromOpenerTab(src, chromeTabFetchDeps());
+    const bytes =
+      fromTab.bytes ??
+      (await fetchPdf(src, {
+        fetch: globalThis.fetch.bind(globalThis),
+        onProgress: (received, total) => {
+          setProgress('fetch', total === null ? null : received / total);
+        },
+      }));
+    // どちらで取得したか。bench が表に出す（ADR-0021）。タブで読めなかった理由はコンソールにだけ出す（URL を含めない）。
+    performance.mark('pdf2html:fetch-source', { detail: fromTab.bytes === null ? 'network' : 'tab' });
+    if (fromTab.bytes === null && fromTab.reason !== 'scheme') console.info(`pdf2html: タブの中で読めなかった（${fromTab.reason}）`);
     performance.mark('pdf2html:fetched');
     performance.measure('pdf2html:fetch', { start: 0, end: 'pdf2html:fetched' });
     // 取得を始めてから本体を読み終えるまで（本物の URL では回線の時間がほとんどを占める）。

@@ -27,6 +27,15 @@ When the user clicks the toolbar icon, the extension reads the URL of that tab a
 
 根拠：ADR-0003「権限の第一候補」、設計書 12 章「manifest の権限」。
 
+### scripting
+
+```text
+To read the PDF that is already open in the tab where the user clicked the icon, without downloading it again, the extension runs a function in that tab with chrome.scripting.executeScript. The function fetches the tab's own PDF URL (served from Chrome's HTTP cache when available) and returns its bytes to the extension page that converts it. The extension requests no host permissions, so scripting can be used only on the tab that activeTab grants when the user clicks the icon. If this fails, the extension page fetches the PDF itself.
+```
+
+根拠：ADR-0021「決定」、設計書 7 章「ワンクリック変換」の 4、12 章「manifest の権限」、15 章 U20。
+日本語の理由は「アイコンを押したタブで開いている PDF を、もう一度ダウンロードせずに読むため」。
+
 ### optional_host_permissions：file:///*
 
 ```text

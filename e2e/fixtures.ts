@@ -135,6 +135,25 @@ interface WorkerFixtures {
    * bench が、引数で渡された手元の PDF（コミットしない第三者の論文）を配るのに使う。
    */
   extraPdfs: Record<string, string>;
+  /**
+   * 読み込む拡張のディレクトリ。既定は dist/。
+   * bench の論文ごとの総合は、dist/ の写しの manifest に論文のオリジンのホストの権限を足したものを読み込む
+   * （アイコンを押したときの activeTab の代わり。ADR-0021）。
+   */
+  extensionDir: string;
+  /**
+   * 外への要求を遮断しないホスト（bench の論文ごとの総合が、本物の URL から論文を開くため。ADR-0020）。
+   * 既定は空で、E2E ではこれまでどおりすべての外への要求を遮断する。
+   */
+  realUrlHosts: string[];
+  /**
+   * 外への要求を Playwright の route で受けて遮断するか。既定は true。
+   * bench の論文ごとの総合は false にする。Playwright は route を使うと HTTP のキャッシュを使わなくなり、
+   * タブが取得した PDF をタブの中で読み直す（ADR-0021）ときにもネットワークに出てしまうため（Playwright 1.65.2、2026-12-06 の実測）。
+   * また、route は Chrome の PDF ビューアの chrome://resources の読み込みも捕まえて止めてしまう。
+   * false のときも、名前の解決を 127.0.0.1 と realUrlHosts のほかはすべて失敗させるので、ほかの外への要求は届かない。
+   */
+  routeRequests: boolean;
   pdfOrigin: string;
 }
 
@@ -158,6 +177,9 @@ function collectPageErrors(page: Page, errors: string[]): void {
 
 export const test = base.extend<Fixtures, WorkerFixtures>({
   extraPdfs: [{}, { scope: 'worker', option: true }],
+  extensionDir: [distDir, { scope: 'worker', option: true }],
+  realUrlHosts: [[], { scope: 'worker', option: true }],
+  routeRequests: [true, { scope: 'worker', option: true }],
 
   pdfOrigin: [
     async ({ extraPdfs }, use) => {
@@ -190,20 +212,38 @@ export const test = base.extend<Fixtures, WorkerFixtures>({
   // playwright.config.ts の use（ロケール、タイムゾーン、配色、動きを減らす設定、画面の大きさ）を、
   // 持続的なコンテキストにも渡す（docs/dev/e2e.md「環境をそろえる」）。
   context: async (
-    { pdfOrigin, extraPdfs, externalRequests, pageErrors, locale, timezoneId, colorScheme, reducedMotion, viewport },
+    {
+      pdfOrigin,
+      extraPdfs,
+      extensionDir,
+      realUrlHosts,
+      routeRequests,
+      externalRequests,
+      pageErrors,
+      locale,
+      timezoneId,
+      colorScheme,
+      reducedMotion,
+      viewport,
+    },
     use,
   ) => {
-    if (!existsSync(join(distDir, 'manifest.json'))) {
+    // ホスト名は host-resolver-rules と比べる文字列なので、名前の形だけを受け付ける。
+    for (const host of realUrlHosts) {
+      if (!/^[a-z0-9.-]{1,253}$/.test(host)) throw new Error(`realUrlHosts の形が違う: ${host}`);
+    }
+    if (!existsSync(join(extensionDir, 'manifest.json'))) {
       throw new Error('dist/ がありません。npm run e2e（npm run build を含む）で流してください。');
     }
     const context = await chromium.launchPersistentContext('', {
       channel: 'chromium',
       args: [
-        `--disable-extensions-except=${distDir}`,
-        `--load-extension=${distDir}`,
+        `--disable-extensions-except=${extensionDir}`,
+        `--load-extension=${extensionDir}`,
         // Playwright の route は、service worker と Chromium 自身（更新の確認など）の要求を捕まえない。
         // そうした要求も外に届かないよう、名前の解決を 127.0.0.1 のほかはすべて失敗させる（ADR-0001）。
-        '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1',
+        // bench の論文ごとの総合だけは、論文のホストの名前を解決する（realUrlHosts）。
+        `--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1${realUrlHosts.map((h) => `, EXCLUDE ${h}`).join('')}`,
       ],
       ...(locale === undefined ? {} : { locale }),
       ...(timezoneId === undefined ? {} : { timezoneId }),
@@ -221,9 +261,14 @@ export const test = base.extend<Fixtures, WorkerFixtures>({
     );
     try {
       await context.addInitScript(recordReaderTabs, { readerUrl: READER_URL, key: READER_TABS_KEY });
-      await context.route('**/*', async (route) => {
+      if (routeRequests) await context.route('**/*', async (route) => {
         const url = route.request().url();
-        if (url.startsWith(`${pdfOrigin}/`) || url.startsWith('chrome-extension://') || localPdfUrls.has(url)) {
+        if (
+          url.startsWith(`${pdfOrigin}/`) ||
+          url.startsWith('chrome-extension://') ||
+          localPdfUrls.has(url) ||
+          (realUrlHosts.length > 0 && url.startsWith('https://') && realUrlHosts.includes(new URL(url).hostname))
+        ) {
           await route.continue();
         } else if (url.startsWith(READER_URL) && readerFilePath(url) !== null) {
           // reader は GitHub Pages の代わりに dist-site/reader/ から応答する。外の名前の解決はしない。

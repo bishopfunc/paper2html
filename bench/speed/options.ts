@@ -21,6 +21,17 @@ export const ENV_PDFS = 'PDF2HTML_BENCH_PDFS';
 export const ENV_OUT = 'PDF2HTML_BENCH_OUT';
 /** 1 なら fixtures/pdf/ の PDF を測らず、渡した PDF（--papers の論文）だけを測る。 */
 export const ENV_ONLY_LOCAL = 'PDF2HTML_BENCH_ONLY_LOCAL';
+/** --papers で読み込む拡張の写しのディレクトリ（論文のオリジンのホストの権限を足したもの。ADR-0021）。 */
+export const ENV_EXTENSION_DIR = 'PDF2HTML_BENCH_EXTENSION_DIR';
+
+/**
+ * --papers で読み込む拡張の写しの manifest。論文のオリジンだけのホストの権限を足す（ADR-0021）。
+ * Playwright ではアイコンを押せず activeTab を与えられないので、同じくタブに関数を入れることを許すホストの権限で代える。
+ */
+export function benchManifest(manifest: Record<string, unknown>, urls: readonly string[]): Record<string, unknown> {
+  const origins = [...new Set(urls.map((u) => `${new URL(u).origin}/*`))].sort();
+  return { ...manifest, host_permissions: origins };
+}
 
 /** 引数で渡された手元の PDF。name はローカルの HTTP サーバーで配るパス、label は出力に出す名前。 */
 export interface LocalPdf {
@@ -53,6 +64,8 @@ export interface SpeedResult {
    * Playwright ではアイコンを押せないので、押してから viewer の読み込みまでは含まない。
    */
   total: { median: number; min: number; max: number; first: number };
+  /** PDF の取得元（tab：アイコンを押したタブの中、network：viewer から。回ごとに違えば「、」でつなぐ）。 */
+  source: string;
   /** 取得を終えてから本文と数式を表示し終えるまで（pdf2html:after-fetch）の ms。 */
   afterFetch: { median: number; min: number; max: number; first: number };
   /** reader に渡す文書ができるまで（pdf2html:reader-document）の中央値の ms。記録がなければ null。 */
@@ -258,12 +271,13 @@ export function buildSpeedMarkdown(meta: SpeedMeta, results: readonly SpeedResul
   const f = (v: number | undefined | null): string => (v === undefined || v === null ? '—' : v.toFixed(1));
   const over = results.filter((r) => !r.ok).length;
   const chromium = [...new Set(results.map((r) => r.chromium))].join('、');
-  const what = meta.kind === 'papers' ? '論文' : 'PDF';
   const lines = [
     meta.kind === 'papers' ? '### 変換の速さ（論文ごとの総合）' : '### 変換の速さ（個別ケース：fixtures/pdf/）',
     '',
     `${cell(meta.date)}、${cell(meta.machine)}、Node ${cell(meta.node)}${chromium === '' ? '' : `、${cell(chromium)}`}`,
-    `各${what}を ${String(meta.runs)} 回開いた中央値。総合は、viewer の読み込みの開始から本文と数式を表示し終えるまで（pdf2html:convert、取得を含む）で、${String(TARGET_MS)} ms と比べる。`,
+    meta.kind === 'papers'
+      ? `各論文を ${String(meta.runs)} 回開いた中央値。論文をタブで開いた状態から、アイコンを押したときと同じく service worker が viewer を開き、総合は押してから本文と数式を表示し終えるまで（pdf2html:since-click、取得を含む）で、${String(TARGET_MS)} ms と比べる。`
+      : `各 PDF を ${String(meta.runs)} 回開いた中央値。総合は、viewer の読み込みの開始から本文と数式を表示し終えるまで（pdf2html:convert、取得を含む）で、${String(TARGET_MS)} ms と比べる。`,
     results.length === 0
       ? '結果がない（bench が途中で止まった）。'
       : over === 0
@@ -273,13 +287,13 @@ export function buildSpeedMarkdown(meta: SpeedMeta, results: readonly SpeedResul
   ];
   if (meta.kind === 'papers') {
     lines.push(
-      '論文は本物の URL から取得する。段階は順に続くので、足すと総合になる（中央値どうしなので少しずれる）。アイコンを押してから viewer の読み込みまでは含まない。',
+      '段階は順に続くので、押してから viewer の読み込みまで（pdf2html:click-to-viewer）を足すと総合になる（中央値どうしなので少しずれる）。取得元の tab はアイコンを押したタブの中で、network は viewer から本物の URL で取得したこと（ADR-0021）。',
       '',
-      `| 論文 | 総合 (ms) | ${PAPER_STAGES.map(([, label]) => label).join(' | ')} | 目標 | ${OUTSIDE_STAGES.map(([, label]) => label).join(' | ')} |`,
-      `|---|---:|${PAPER_STAGES.map(() => '---:').join('|')}|:---:|${OUTSIDE_STAGES.map(() => '---:').join('|')}|`,
+      `| 論文 | 総合 (ms) | 取得元 | 押してから viewer まで | ${PAPER_STAGES.map(([, label]) => label).join(' | ')} | 目標 | ${OUTSIDE_STAGES.map(([, label]) => label).join(' | ')} |`,
+      `|---|---:|:---:|---:|${PAPER_STAGES.map(() => '---:').join('|')}|:---:|${OUTSIDE_STAGES.map(() => '---:').join('|')}|`,
       ...results.map(
         (r) =>
-          `| ${cell(paperTitle(r.title))} | **${f(r.total.median)}** | ${PAPER_STAGES.map(([key]) => f(r.stages[key])).join(' | ')} | ${r.ok ? '以内' : '**超過**'} | ${OUTSIDE_STAGES.map(([key]) => f(r.stages[key])).join(' | ')} |`,
+          `| ${cell(paperTitle(r.title))} | **${f(r.total.median)}** | ${cell(r.source === '' ? '—' : r.source)} | ${f(r.stages['pdf2html:click-to-viewer'])} | ${PAPER_STAGES.map(([key]) => f(r.stages[key])).join(' | ')} | ${r.ok ? '以内' : '**超過**'} | ${OUTSIDE_STAGES.map(([key]) => f(r.stages[key])).join(' | ')} |`,
       ),
     );
   } else {
@@ -332,6 +346,7 @@ export function parseSpeedData(value: unknown): SpeedData {
       title: str(r['title'], `results[${String(i)}].title`),
       chromium: str(r['chromium'], `results[${String(i)}].chromium`),
       runs: num(r['runs'], `results[${String(i)}].runs`),
+      source: str(r['source'] ?? '', `results[${String(i)}].source`),
       total: {
         median: num(t['median'], 'total.median'),
         min: num(t['min'], 'total.min'),

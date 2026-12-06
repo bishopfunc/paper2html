@@ -65,8 +65,10 @@ You can delete both with Chrome's "Clear browsing data".
 
 #### Permissions
 
-The only permission the extension requests at install time is `activeTab`.
+The only permissions the extension requests at install time are `activeTab` and `scripting`.
 `activeTab` grants access only to the tab where you click the icon, and only at that time.
+`scripting` is used to read the PDF already open in the tab where you click the icon, without downloading it again.
+It works only on the tab that `activeTab` grants (the tab where you click the icon), and the extension does nothing in that tab other than read the PDF.
 
 Only when you convert a PDF saved on your computer for the first time, the extension requests permission to read local files (`file:///*`).
 It requests this only when you click the "ローカルのファイルの読み込みを許可" (Allow reading local files) button in the tab that shows the converted paper.
