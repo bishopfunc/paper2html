@@ -443,7 +443,8 @@ def merge_continuation_rows(rows: list[list[WordJson]]) -> list[list[WordJson]]:
     その範囲に重なる語がなく、語の数がいちばん多い行の半分以下の行を、前の行の続き（セルの中の折り返し）とみなす。
     左端の列だけが空でほかの列の埋まった行（multirow のまとまりの 2 行目以降）は、表の行として数える（ADR-0024）。
     左端の列だけに語があり、すぐ上とすぐ下の行の左端の列が空の行は、縦に結合したまとまりの名前（multirow）とみなし、
-    表の行に数えない（ADR-0024）。
+    表の行に数えない（ADR-0024）。ただし、上に続く左端の列が空の行のすぐ上が左端の列だけの行なら、名前をまとまりの
+    最初の行に置いた表なので、表の行に数える。
     """
     if not rows:
         return []
@@ -456,6 +457,13 @@ def merge_continuation_rows(rows: list[list[WordJson]]) -> list[list[WordJson]]:
     def only_first_col(r: list[WordJson]) -> bool:
         return all(w["x0"] < c1 and w["x1"] > c0 for w in r)
 
+    def heading_above(k: int) -> bool:
+        # 上に続く、左端の列が空の行のすぐ上が左端の列だけの行なら、上の行はその行を名前にしたまとまり（ADR-0024）。
+        j = k - 1
+        while j >= 0 and not in_first_col(rows[j]):
+            j -= 1
+        return j >= 0 and only_first_col(rows[j])
+
     out: list[list[WordJson]] = []
     for k, r in enumerate(rows):
         continuation = not in_first_col(r) and 2 * len(r) <= len(widest)
@@ -464,6 +472,7 @@ def merge_continuation_rows(rows: list[list[WordJson]]) -> list[list[WordJson]]:
             and 0 < k < len(rows) - 1
             and not in_first_col(rows[k - 1])
             and not in_first_col(rows[k + 1])
+            and not heading_above(k)
         )
         if out and (continuation or label):
             out[-1] = sorted(out[-1] + r, key=lambda w: w["x0"])

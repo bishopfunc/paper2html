@@ -208,6 +208,16 @@ def test_左端の列だけが空の行は表の行に数え縦の中央のま�
     assert len(rows) == 6
 
 
+def test_まとまりの名前を最初の行に置いた表では名前の行を表の行に数える() -> None:
+    words = [w(10, 0, 40, 10, "Model"), w(60, 0, 90, 10, "a"), w(110, 0, 150, 10, "b")]
+    for k, y in enumerate((15, 45)):
+        words.append(w(10, y, 40, y + 10, f"G{k}"))
+        for i, yy in enumerate((y + 10, y + 20)):
+            words += [w(60, yy, 90, yy + 10, f"s{i}"), w(110, yy, 150, yy + 10, "1")]
+    rows = score.merge_continuation_rows(score.cluster_rows(words))
+    assert len(rows) == 7
+
+
 def test_表の_PDF_側の文字列はキャプションを本体と同じ側の位置に置く() -> None:
     rows = [[w(0, 0, 10, 10, "A"), w(20, 0, 30, 10, "1")], [w(0, 20, 10, 30, "B"), w(20, 20, 30, 30, "2")]]
     below = [w(0, 50, 40, 60, "Table"), w(45, 50, 50, 60, "1:")]

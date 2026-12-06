@@ -800,14 +800,17 @@ fn group_labels(grid: &mut Vec<GridRow>) -> Vec<RowSpan> {
         // 最初の列が空で、ほかの列に字形のある、名前の行と同じ側（見出しか本文）の行か。
         let member =
             |row: &GridRow| row.header == header && row.empty_at(0) && !row.cells.is_empty();
-        let label_only = grid.get(r).is_some_and(|row| {
-            !row.rule_above
-                && row.cells.len() == 1
+        // 最初の列だけに字形のある行か。
+        let first_only = |row: &GridRow| {
+            row.cells.len() == 1
                 && row
                     .cells
                     .first()
                     .is_some_and(|c| c.first == 0 && c.last == 0)
-        });
+        };
+        let label_only = grid
+            .get(r)
+            .is_some_and(|row| !row.rule_above && first_only(row));
         if !label_only {
             r += 1;
             continue;
@@ -832,7 +835,14 @@ fn group_labels(grid: &mut Vec<GridRow>) -> Vec<RowSpan> {
             r += 1;
             continue;
         };
-        if up == 0 || down == 0 || up.abs_diff(down) > 1 {
+        // 上の行の続きのすぐ上が、最初の列だけに字形のある行（罫線をはさまない）なら、上の行はその行を見出しにした
+        // まとまり（罫線のない表で、まとまりの名前を最初の行に置いたもの）なので、結合しない。
+        let heading_above = up < r
+            && grid.get(r - up).is_some_and(|row| !row.rule_above)
+            && grid
+                .get(r - up - 1)
+                .is_some_and(|row| row.header == header && first_only(row));
+        if up == 0 || down == 0 || up.abs_diff(down) > 1 || heading_above {
             r += 1;
             continue;
         }
