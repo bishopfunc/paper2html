@@ -179,7 +179,21 @@ pub const UNCAPTIONED_IMAGE_MIN: Ratio = Ratio::new(3, 1);
 pub const IMAGE_FIT_TOLERANCE: Ratio = Ratio::new(1, 2);
 /// 表の範囲に使う横長の Rule：表の範囲の幅の 80% 以上（提案）。
 pub const TABLE_WIDE_RULE: Ratio = Ratio::new(80, 100);
-/// 表の列の境とみなす隙間：フォントサイズの 1.0 倍を超える。
-pub const TABLE_COLUMN_GAP: Ratio = Ratio::new(1, 1);
+/// 表の列の境とみなす隙間：フォントサイズの 0.5 倍を超える（7 章「HTML の表にする条件」の 2、3）。
+/// 表のセルの語の間は両端揃えで広がらず、フォントサイズの 1/4〜1/3 ほどになる。
+pub const TABLE_COLUMN_GAP: Ratio = Ratio::new(1, 2);
+/// 表のセルの語の境とみなす隙間：フォントサイズの 1/5 以上（7 章「HTML の表にする条件」の 3）。
+/// 語の中の字形の間は 0 に近く、語の間はフォントサイズの 1/4 ほどになる。
+pub const TABLE_WORD_GAP: Ratio = Ratio::new(1, 5);
+/// 行の間隔の詰まっていない表：行のベースラインの差がフォントサイズの 1.17 倍以上（7 章「HTML の表にする条件」の 8）。
+/// LaTeX の表は行の間隔がフォントサイズの 1.2 倍ほどで、`\hline` だけの表や小さな字の表は 1.1 倍ほどになる。
+pub const TABLE_LOOSE_ROW_PITCH: Ratio = Ratio::new(117, 100);
+/// 太い罫線とみなす Rule の太さ：0.6 pt 以上（7 章「HTML の表にする条件」の 9）。
+/// booktabs の `\toprule` は 0.8 pt ほど、`\midrule` と `\hline` は 0.4〜0.55 pt ほどになる。
+pub const TABLE_HEAVY_RULE: Coord = 38;
+/// 本文の段落の行に数えない、字形の間の隙間：フォントサイズの 1.0 倍を超える（7 章「表の範囲」）。
+pub const BODY_LINE_MAX_GAP: Ratio = Ratio::new(1, 1);
+/// 表のセルが列の端か中心にそろうとみなす差：セルのフォントサイズの 0.5 倍以内（7 章「HTML の表にする条件」の 7）。
+pub const TABLE_ALIGN_TOLERANCE: Ratio = Ratio::new(1, 2);
 /// 表の列の境とみなす行の割合：8 割以上。
 pub const TABLE_COLUMN_ROW_SHARE: Ratio = Ratio::new(8, 10);

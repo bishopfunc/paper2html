@@ -64,6 +64,8 @@
   --border-width: 1px;
   /* 表の上下の太い線の太さ。 */
   --rule-heavy: 1.5px;
+  /* 表の上下の太い罫線（booktabs の \toprule と \bottomrule は中の罫線の 1.6 倍の太さ）。 */
+  --table-rule-heavy: 2px;
   --focus-ring: 2px;
   --focus-offset: 2px;
   --underline-offset: 0.18em;
