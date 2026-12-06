@@ -485,6 +485,7 @@ impl<'a> PageCtx<'a> {
                 width > 0
                     && mode_size(input, l) == Some(self.body_size)
                     && thresholds::BODY_LINE_WIDTH.ge(i64::from(l.bbox.w), i64::from(width))
+                    && !has_column_gap(input, l)
             })
             .collect();
         let spacing = median_spacing(col);
@@ -552,24 +553,53 @@ impl<'a> PageCtx<'a> {
             };
             let size = mode_size(input, start);
             let mut members = vec![k];
+            let mut last = k;
             let mut j = k + 1;
-            while let (Some(prev), Some(next)) = (col.get(j - 1), col.get(j)) {
+            // 本文を横に回り込ませた表や図（`wraptable`）のキャプションは、回り込んだ本文の行と交互に並ぶ。
+            // キャプションの始まりの行と横に重ならない行は飛ばし、飛ばしたあとは、キャプションと横に重なる行の
+            // 行間と、キャプションの始まりの行の左端で続きを決める（設計書 7 章「図の範囲」）。
+            let beside =
+                |l: &Line| l.bbox.right() <= start.bbox.x || l.bbox.x >= start.bbox.right();
+            let overlapping: Vec<Line> = col.iter().filter(|l| !beside(l)).cloned().collect();
+            let wrapped_spacing = median_spacing(&overlapping);
+            let mut skipped = false;
+            while let (Some(prev), Some(next)) = (col.get(last), col.get(j)) {
+                if beside(next) {
+                    skipped = true;
+                    j += 1;
+                    continue;
+                }
                 // 行と次の行の間に水平の Rule があれば止める（表の見出しの行をキャプションに入れないため）。
                 let ruled = rules.iter().any(|r| {
                     let cy = center_y(r);
                     cy > prev.baseline && cy < next.bbox.y && r.x < right && r.right() > left
                 });
-                if !close(prev, next)
+                let (near, indent) = if skipped {
+                    let gap = i64::from(next.baseline) - i64::from(prev.baseline);
+                    let near = wrapped_spacing.is_some_and(|s| {
+                        gap > 0 && thresholds::PARAGRAPH_LINE_SPACING.le(gap, i64::from(s))
+                    });
+                    let indent = thresholds::PARAGRAPH_INDENT.ge(
+                        i64::from(next.bbox.x) - i64::from(start.bbox.x),
+                        i64::from(next.size),
+                    );
+                    (near, indent)
+                } else {
+                    (close(prev, next), indented(next))
+                };
+                if !near
                     || ruled
-                    || indented(next)
+                    || indent
                     || mode_size(input, next) != size
                     || caption_start(input, next).is_some()
                 {
                     break;
                 }
                 members.push(j);
+                last = j;
                 j += 1;
             }
+            let j = last + 1;
             let ci = self.captions.len();
             let mut rect = start.bbox;
             for &m in &members {
@@ -762,6 +792,30 @@ pub(crate) fn mode_size(input: &Input, line: &Line) -> Option<Coord> {
         i += n.max(1);
     }
     best.map(|(s, _)| s)
+}
+
+/// 行の字形の間に、表の列の境とみなす隙間（フォントサイズの 1.0 倍を超える隙間）があるか。
+/// 本文のフォントサイズで段の幅いっぱいに組んだ表の行を、本文の段落の行に数えないために使う（設計書 7 章「表の範囲」）。
+/// 両端揃えの本文の語の間は、フォントサイズの 1.0 倍まで広がらない。
+pub(crate) fn has_column_gap(input: &Input, line: &Line) -> bool {
+    let mut right: Option<Coord> = None;
+    for &gi in &line.glyphs {
+        let Some(g) = input.glyphs.get(gi) else {
+            continue;
+        };
+        if input.glyph_text(gi).iter().all(|&b| b == b' ') {
+            continue;
+        }
+        if let Some(r) = right {
+            let gap = i64::from(g.x) - i64::from(r);
+            if !thresholds::BODY_LINE_MAX_GAP.le(gap, i64::from(g.size)) {
+                return true;
+            }
+        }
+        let end = g.x.saturating_add(g.w);
+        right = Some(right.map_or(end, |r| r.max(end)));
+    }
+    false
 }
 
 /// 段の行のベースラインの差（正のもの）の中央値。差がなければ `None`。

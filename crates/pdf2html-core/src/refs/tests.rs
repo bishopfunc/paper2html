@@ -5,8 +5,8 @@
 use super::*;
 use crate::figures::test_page::PageBuilder;
 use crate::types::{
-    ExcludedCounts, FigureItem, FigureKind, Heading, MathItem, MathSpan, Reference, Region,
-    Section, TableCell, TableItem, TableRow,
+    CellAlign, CellRules, ExcludedCounts, FigureItem, FigureKind, Heading, MathItem, MathSpan,
+    Reference, Region, Section, TableCell, TableItem, TableRow,
 };
 
 fn id(kind: IdKind, rest: &str) -> Id {
@@ -407,11 +407,19 @@ fn cross_doc(paragraph: &str) -> Document {
     doc.tables.push(TableItem {
         id: Some(id(IdKind::Table, "2")),
         caption: Vec::new(),
+        caption_below: false,
+        compact: false,
+        thin_frame: false,
         columns: 1,
         rows: vec![TableRow {
             header: false,
+            rule_above: false,
+            heavy_rule_above: false,
             cells: vec![TableCell {
                 colspan: 1,
+                rowspan: 1,
+                align: CellAlign::Left,
+                rules: CellRules::default(),
                 content: vec![text("see Eq. (3)")],
             }],
         }],

@@ -24,14 +24,23 @@ const NO_EXTENSION: AllowlistExtension = {
 };
 
 /**
- * 表の列の数の見積もり：行の中のセルの数の最大値。
- * 表の担当への約束：すべての行に結合したセルがある表では列の数より小さくなり、colspan を拒みうる。
+ * 表の列の数の見積もり：行ごとに、行のセルの数と、上の行から縦に結合したセル（rowspan）の数を足した値の最大値。
+ * 表の担当への約束：すべての行に列にまたがるセルがある表では列の数より小さくなり、colspan を拒みうる。
  * そういう表を HTML の表にするときは、この見積もりを列の数の決め方に合わせて直す。
  */
 function maxCellsInRow(table: Element): number {
   let max = 0;
+  // 上の行から続く縦の結合の、残りの行の数（行ごとに 1 ずつ減らす）。rowspan の値を確かめる前に呼ばれうるので、
+  // 1 以上の整数でない値は 1 とみなす。
+  let carried: number[] = [];
   for (const row of table.querySelectorAll('tr')) {
-    max = Math.max(max, row.querySelectorAll(':scope > td, :scope > th').length);
+    const cells = [...row.querySelectorAll(':scope > td, :scope > th')];
+    max = Math.max(max, cells.length + carried.length);
+    carried = carried.map((n) => n - 1).filter((n) => n > 0);
+    for (const c of cells) {
+      const rows = Number(c.getAttribute('rowspan') ?? '1');
+      if (Number.isInteger(rows) && rows > 1) carried.push(rows - 1);
+    }
   }
   return max;
 }
@@ -45,10 +54,22 @@ function checkCoreAttributes(el: Element, extension: AllowlistExtension): boolea
       return false;
     }
     if (attr.name === 'href' && tag !== 'a') return false;
-    if (attr.name === 'colspan' && tag !== 'td' && tag !== 'th') return false;
+    if ((attr.name === 'colspan' || attr.name === 'rowspan') && tag !== 'td' && tag !== 'th') {
+      return false;
+    }
     if (attr.name === 'colspan') {
       const table = el.closest('table');
       if (table === null || Number(attr.value) > maxCellsInRow(table)) return false;
+    }
+    if (attr.name === 'rowspan') {
+      // 縦の結合は、セルの行から、その行のある thead か tbody の最後の行までに収める。
+      const row = el.closest('tr');
+      const section = row?.parentElement;
+      if (row === null || row === undefined || section === null || section === undefined) {
+        return false;
+      }
+      const rows = [...section.children].filter((c) => c.localName === 'tr');
+      if (Number(attr.value) > rows.length - rows.indexOf(row)) return false;
     }
   }
   return true;

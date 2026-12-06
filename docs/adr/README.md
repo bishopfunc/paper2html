@@ -78,5 +78,6 @@ ADR（Architecture Decision Record）には、決めたことと、その理由�
 | [0021](0021-fetch-pdf-in-clicked-tab.md) | アイコンを押したタブの中で PDF を取得するため、`scripting` の権限を足す | 承認（ADR-0003 の権限に `scripting` を足す） |
 | [0022](0022-extract-work-stealing.md) | ページごとの抽出で、手の空いた Worker がほかの Worker のまだ始めていないページを引き取る | 承認（ADR-0011 のかたまりの割り振りに足す） |
 | [0023](0023-sizes-like-pdf-at-125-percent-again.md) | 本文、図、表、数式、キャプションの基準の倍率を、PDF を 125% で見たときに戻す | 承認（ADR-0014 の倍率を置き換える） |
+| [0024](0024-table-rubric-caption-order-and-group-rows.md) | HTML の表のルールの採点で、キャプションを PDF の位置に置き、左端の列だけが空の行を表の行に数える | 承認（ADR-0016 の rubric を版 3 にする） |
 
 新しい ADR は [0000-template.md](0000-template.md) を写して作る。

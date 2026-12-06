@@ -197,6 +197,36 @@ def test_セルの中で折り返した行は前の行にまとめる() -> None:
     assert score.row_ratio_score(len(rows), 6) < 1.0
 
 
+def test_左端の列だけが空の行は表の行に数え縦の中央のまとまりの名前は数えない() -> None:
+    # 見出し 1 行と、左端の列の空な 4 行の真ん中に名前（multirow）を置いたまとまりの表。
+    words = [w(60, 0, 90, 10, "a"), w(110, 0, 150, 10, "b")]
+    for i, y in enumerate((15, 30, 45, 60)):
+        words += [w(60, y, 90, y + 10, f"s{i}"), w(110, y, 150, y + 10, "1")]
+    words.append(w(10, 38, 40, 48, "Name"))
+    words += [w(10, 75, 40, 85, "Other"), w(60, 75, 90, 85, "s"), w(110, 75, 150, 85, "2")]
+    rows = score.merge_continuation_rows(score.cluster_rows(words))
+    assert len(rows) == 6
+
+
+def test_まとまりの名前を最初の行に置いた表では名前の行を表の行に数える() -> None:
+    words = [w(10, 0, 40, 10, "Model"), w(60, 0, 90, 10, "a"), w(110, 0, 150, 10, "b")]
+    for k, y in enumerate((15, 45)):
+        words.append(w(10, y, 40, y + 10, f"G{k}"))
+        for i, yy in enumerate((y + 10, y + 20)):
+            words += [w(60, yy, 90, yy + 10, f"s{i}"), w(110, yy, 150, yy + 10, "1")]
+    rows = score.merge_continuation_rows(score.cluster_rows(words))
+    assert len(rows) == 7
+
+
+def test_表の_PDF_側の文字列はキャプションを本体と同じ側の位置に置く() -> None:
+    rows = [[w(0, 0, 10, 10, "A"), w(20, 0, 30, 10, "1")], [w(0, 20, 10, 30, "B"), w(20, 20, 30, 30, "2")]]
+    below = [w(0, 50, 40, 60, "Table"), w(45, 50, 50, 60, "1:")]
+    above = [w(0, -30, 40, -20, "Table"), w(45, -30, 50, -20, "1:")]
+    assert score.table_pdf_text("Table 1:", below, rows) == "A 1\nB 2\nTable 1:"
+    assert score.table_pdf_text("Table 1:", above, rows) == "Table 1:\nA 1\nB 2"
+    assert score.table_pdf_text("", [], rows) == "A 1\nB 2"
+
+
 def test_表示の表の語からキャプションの語を除く() -> None:
     cap = [w(0, 0, 40, 10, "Table"), w(45, 0, 50, 10, "1"), w(50, 0, 53, 10, ":"), w(58, 0, 90, 10, "Results")]
     body = [w(0, 20, 30, 30, "A"), w(40, 20, 60, 30, "B")]

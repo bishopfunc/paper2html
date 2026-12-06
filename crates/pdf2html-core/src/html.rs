@@ -16,7 +16,7 @@
 //! | インライン数式 | `<span class="math-inline" data-math="番号" data-testid="viewer-math"></span>` |
 //! | 別行数式 | `<div class="equation" id="eq-…">` `<div class="math-display" data-math="番号" data-testid="viewer-math"></div>` `<span class="equation-number">(3)</span>` `</div>` |
 //! | 図と画像にする表 | `<figure id="fig-…">` `<div class="figure-frame" data-figure="番号" data-ratio="幅/高さ" data-testid="viewer-figure"></div>` `<figcaption>` `</figure>` |
-//! | HTML の表 | `<figure id="tab-…">` `<figcaption>` `<table data-testid="viewer-table">` `<thead>` `<tbody>` `</figure>` |
+//! | HTML の表 | `<figure id="tab-…">` `<figcaption>`（PDF でキャプションが表の下なら `</table>` の後ろ） `<table class="table-compact frame-thin" data-testid="viewer-table">` `<thead>` `<tbody>` `<tr class="rule-above rule-above-heavy">` `<td rowspan="…" class="align-center rule-left rule-right rule-below">` `</figure>`（クラスは当てはまるものだけ） |
 //! | 参考文献 | `<ol class="references">` `<li id="bib-…" data-testid="viewer-reference">` `<span class="reference-label">`（ラベルをコアが作った項目は `<li id="bib-…" class="reference-hanging" …>`） |
 //! | 題名の脚注 | 先頭（概要より前）の `<div class="title-notes">` 脚注 `</div>` |
 //! | 本文の脚注 | `<div class="footnotes">` 脚注 `</div>` |
@@ -26,7 +26,7 @@
 //! | 著者の欄 | 先頭（題名の脚注より前）の `<div class="authors">` `<div class="author-row">` `<div class="author">` `<span class="author-line">` 行 `</span>` `</div>` `</div>` `</div>`。行の中は `<b>`、`<i>`、`<span class="mono">`、`<sup>` |
 
 use crate::authors::{AuthorRow, AuthorSpan};
-use crate::types::{Block, Document, Footnote, Id, Inline, TableItem};
+use crate::types::{Block, CellAlign, Document, FigureKind, Footnote, Id, Inline, TableItem};
 
 /// 使ってよいタグ（設計書 5 章の許可リスト）。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -153,6 +153,26 @@ pub enum Class {
     Mono,
     /// ラベルが PDF に刷られていない参考文献の項目（ぶら下げインデントで組み、作ったラベルは左の余白に置く）。
     ReferenceHanging,
+    /// 前の行との間に罫線を引く表の行。
+    RuleAbove,
+    /// 中央にそろえる表のセル。
+    AlignCenter,
+    /// 行の間隔を詰めて表示する表。
+    TableCompact,
+    /// 上下の罫線を細く引く表。
+    FrameThin,
+    /// 前の行との間に太い罫線を引く表の行。
+    RuleAboveHeavy,
+    /// 左に縦の罫線を引く表のセル。
+    RuleLeft,
+    /// 右に縦の罫線を引く表のセル。
+    RuleRight,
+    /// 下に罫線（`\cmidrule` のような一部の列だけの罫線）を、両端を少し短くして引く表のセル。
+    RuleBelow,
+    /// 下に、隣のセルの下にも続く罫線を引く表のセル。
+    RuleBelowJoined,
+    /// 右にそろえる表のセル。
+    AlignRight,
 }
 
 impl Class {
@@ -179,6 +199,16 @@ impl Class {
             Class::AuthorLine => b"author-line",
             Class::Mono => b"mono",
             Class::ReferenceHanging => b"reference-hanging",
+            Class::RuleAbove => b"rule-above",
+            Class::AlignCenter => b"align-center",
+            Class::TableCompact => b"table-compact",
+            Class::FrameThin => b"frame-thin",
+            Class::RuleAboveHeavy => b"rule-above-heavy",
+            Class::RuleLeft => b"rule-left",
+            Class::RuleRight => b"rule-right",
+            Class::RuleBelow => b"rule-below",
+            Class::RuleBelowJoined => b"rule-below-joined",
+            Class::AlignRight => b"align-right",
         }
     }
 }
@@ -226,6 +256,8 @@ pub enum Attr<'a> {
     Class(Class),
     /// `colspan`（呼び出し側が 1 以上、列の数以下にする）。
     Colspan(u32),
+    /// `rowspan`（呼び出し側が 1 以上、そのセルの行から表の最後の行までの行の数以下にする）。
+    Rowspan(u32),
     /// `data-math`（数式の番号）。
     DataMath(u32),
     /// `data-figure`（図の番号）。
@@ -367,22 +399,41 @@ impl HtmlWriter {
     }
 
     /// タグを開く。属性の値は `"` で囲む。
+    /// [`Attr::Class`] が 2 つ以上あれば、最初の位置に 1 つの `class` 属性として、空白 1 つで区切って書く。
     pub fn open(&mut self, tag: Tag, attrs: &[Attr<'_>]) {
         self.out.push(b'<');
         self.out.extend_from_slice(tag.name());
+        let mut class_written = false;
         for a in attrs {
+            if matches!(a, Attr::Class(_)) && class_written {
+                continue;
+            }
             self.out.push(b' ');
             match a {
                 Attr::Id(id) => {
                     self.out.extend_from_slice(b"id=\"");
                     escape_into(&mut self.out, id.as_bytes());
                 }
-                Attr::Class(c) => {
+                Attr::Class(_) => {
+                    class_written = true;
                     self.out.extend_from_slice(b"class=\"");
-                    self.out.extend_from_slice(c.name());
+                    let mut first = true;
+                    for b in attrs {
+                        if let Attr::Class(c) = b {
+                            if !first {
+                                self.out.push(b' ');
+                            }
+                            self.out.extend_from_slice(c.name());
+                            first = false;
+                        }
+                    }
                 }
                 Attr::Colspan(n) => {
                     self.out.extend_from_slice(b"colspan=\"");
+                    push_u32(&mut self.out, *n);
+                }
+                Attr::Rowspan(n) => {
+                    self.out.extend_from_slice(b"rowspan=\"");
                     push_u32(&mut self.out, *n);
                 }
                 Attr::DataMath(n) => {
@@ -530,12 +581,22 @@ fn write_footnotes(w: &mut HtmlWriter, doc: &Document, class: Class, items: &[us
 }
 
 fn write_table(w: &mut HtmlWriter, t: &TableItem) {
-    w.open(Tag::Table, &[Attr::TestId(TestId::Table)]);
+    let mut table_attrs: Vec<Attr<'_>> = Vec::with_capacity(3);
+    if t.compact {
+        table_attrs.push(Attr::Class(Class::TableCompact));
+    }
+    if t.thin_frame {
+        table_attrs.push(Attr::Class(Class::FrameThin));
+    }
+    table_attrs.push(Attr::TestId(TestId::Table));
+    w.open(Tag::Table, &table_attrs);
     // 見出しの行は先頭にまとめる約束（TableItem::rows）だが、本文の行のあとに見出しの行が来ても
     // `<thead>` を 2 つ作らないよう、`<tbody>` を開いたあとの行はすべて本文の行として書く。
     let mut in_head = false;
     let mut in_body = false;
-    for row in &t.rows {
+    let total = t.rows.len();
+    let head_rows = t.rows.iter().take_while(|r| r.header).count();
+    for (r, row) in t.rows.iter().enumerate() {
         let header = row.header && !in_body;
         if header && !in_head {
             w.open(Tag::Thead, &[]);
@@ -549,15 +610,49 @@ fn write_table(w: &mut HtmlWriter, t: &TableItem) {
             w.open(Tag::Tbody, &[]);
             in_body = true;
         }
-        w.open(Tag::Tr, &[]);
+        match (row.rule_above, row.heavy_rule_above) {
+            (true, true) => w.open(
+                Tag::Tr,
+                &[
+                    Attr::Class(Class::RuleAbove),
+                    Attr::Class(Class::RuleAboveHeavy),
+                ],
+            ),
+            (true, false) => w.open(Tag::Tr, &[Attr::Class(Class::RuleAbove)]),
+            _ => w.open(Tag::Tr, &[]),
+        }
+        // 縦の結合は、見出しと本文の境（`<thead>` と `<tbody>`）と表の最後の行を越えない。
+        let rows_left = if header { head_rows - r } else { total - r };
         for cell in &row.cells {
             let span = cell.colspan.clamp(1, t.columns.max(1));
+            let rows = cell
+                .rowspan
+                .clamp(1, u32::try_from(rows_left).unwrap_or(1).max(1));
             let tag = if header { Tag::Th } else { Tag::Td };
+            let mut attrs: Vec<Attr<'_>> = Vec::with_capacity(6);
             if span > 1 {
-                w.open(tag, &[Attr::Colspan(span)]);
-            } else {
-                w.open(tag, &[]);
+                attrs.push(Attr::Colspan(span));
             }
+            if rows > 1 {
+                attrs.push(Attr::Rowspan(rows));
+            }
+            match cell.align {
+                CellAlign::Left => {}
+                CellAlign::Center => attrs.push(Attr::Class(Class::AlignCenter)),
+                CellAlign::Right => attrs.push(Attr::Class(Class::AlignRight)),
+            }
+            if cell.rules.left {
+                attrs.push(Attr::Class(Class::RuleLeft));
+            }
+            if cell.rules.right {
+                attrs.push(Attr::Class(Class::RuleRight));
+            }
+            if cell.rules.below_joined {
+                attrs.push(Attr::Class(Class::RuleBelowJoined));
+            } else if cell.rules.below {
+                attrs.push(Attr::Class(Class::RuleBelow));
+            }
+            w.open(tag, &attrs);
             write_inlines(w, &cell.content);
             w.close();
         }
@@ -610,6 +705,16 @@ fn write_block(w: &mut HtmlWriter, doc: &Document, block: &Block) {
                 Some(id) => w.open(Tag::Figure, &[Attr::Id(id)]),
                 None => w.open(Tag::Figure, &[]),
             }
+            // 画像にする表のキャプションは、PDF と同じく表の上か下に置く（設計書 9 章「表示の状態」）。
+            // 図のキャプションは下に置く。
+            let caption_above = f.kind == FigureKind::TableImage
+                && !crate::tables::caption_below(&f.region)
+                && !f.caption.is_empty();
+            if caption_above {
+                w.open(Tag::Figcaption, &[]);
+                write_inlines(w, &f.caption);
+                w.close();
+            }
             let (rw, rh) = crate::figures::ratio(&f.region.rect);
             w.open(
                 Tag::Div,
@@ -621,7 +726,7 @@ fn write_block(w: &mut HtmlWriter, doc: &Document, block: &Block) {
                 ],
             );
             w.close();
-            if !f.caption.is_empty() {
+            if !caption_above && !f.caption.is_empty() {
                 w.open(Tag::Figcaption, &[]);
                 write_inlines(w, &f.caption);
                 w.close();
@@ -636,12 +741,18 @@ fn write_block(w: &mut HtmlWriter, doc: &Document, block: &Block) {
                 Some(id) => w.open(Tag::Figure, &[Attr::Id(id)]),
                 None => w.open(Tag::Figure, &[]),
             }
-            if !t.caption.is_empty() {
+            // キャプションは PDF と同じく表の上か下に置く（設計書 9 章「表示の状態」）。
+            if !t.caption_below && !t.caption.is_empty() {
                 w.open(Tag::Figcaption, &[]);
                 write_inlines(w, &t.caption);
                 w.close();
             }
             write_table(w, t);
+            if t.caption_below && !t.caption.is_empty() {
+                w.open(Tag::Figcaption, &[]);
+                write_inlines(w, &t.caption);
+                w.close();
+            }
             w.close();
         }
         Block::References(items) => {

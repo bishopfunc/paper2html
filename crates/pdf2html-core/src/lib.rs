@@ -228,17 +228,23 @@ pub fn convert(input: &Input) -> Result<ConvertOutput, ConvertError> {
         figure_block.push(b.push_figure(FigureKind::Figure, IdKind::Figure, region));
     }
     let mut table_block = Vec::with_capacity(table_regions.len());
-    // HTML の表のセルの行。字の大きさ（ConvertOutput の font_sizes）を決めるのに使う。
-    let mut table_lines: Vec<types::Line> = Vec::new();
+    // HTML の表ごとの、セルの行のフォントサイズ。字の大きさ（ConvertOutput の font_sizes）を決めるのに使う。
+    let mut table_sizes: Vec<i32> = Vec::new();
     for (k, region) in table_regions.iter().enumerate() {
         let block = match tables::build_table(input, region, body_size) {
-            TableContent::Cells { columns, rows } => {
-                for row in &rows {
-                    for cell in &row.cells {
-                        table_lines.extend(cell.group.lines.iter().cloned());
-                    }
-                }
-                b.push_table(region, columns, rows)
+            TableContent::Cells {
+                columns,
+                compact,
+                thin_frame,
+                rows,
+            } => {
+                let cell_lines: Vec<&types::Line> = rows
+                    .iter()
+                    .flat_map(|row| row.cells.iter())
+                    .flat_map(|cell| cell.group.lines.iter())
+                    .collect();
+                table_sizes.extend(lines::dominant_line_size(&cell_lines));
+                b.push_table(region, columns, (compact, thin_frame), rows)
             }
             TableContent::Image => {
                 // 画像にする表の範囲の字形だけを、除いた字形として数える（設計書 5 章「コアの型」）。
@@ -420,11 +426,10 @@ pub fn convert(input: &Input) -> Result<ConvertOutput, ConvertError> {
     html.extend(html::render_document(&doc));
     let caption_lines: Vec<&types::Line> =
         all_regions.iter().flat_map(|r| r.caption.iter()).collect();
-    let table_line_refs: Vec<&types::Line> = table_lines.iter().collect();
     let font_sizes = output::FontSizes {
         body: body_size,
         caption: lines::dominant_line_size(&caption_lines),
-        table: lines::dominant_line_size(&table_line_refs),
+        table: tables::common_size(&table_sizes),
     };
     output::build(&doc, html, font_sizes)
 }
@@ -452,6 +457,31 @@ impl Builder<'_> {
             .collect();
         let marks = math::find_marks(self.input, group, self.body_size);
         paragraph::inlines(self.input, group, &refs, &marks, &self.words)
+    }
+
+    /// 表のセルの中身。2 行以上のセル（折り返した見出しをまとめたセル）は、行ごとに組み立てて改行（`\n`）でつなぐ。
+    /// viewer はセルの改行をそのまま改行として表示する（設計書 7 章「HTML の表にする条件」の 5）。
+    fn cell_content(&mut self, group: &types::LineGroup) -> Vec<Inline> {
+        if group.lines.len() < 2 {
+            return self.inline_content(group);
+        }
+        let mut out = Vec::new();
+        for (k, line) in group.lines.iter().enumerate() {
+            if k > 0 {
+                out.push(Inline::Text {
+                    text: b"\n".to_vec(),
+                    bold: false,
+                    italic: false,
+                    mono: false,
+                });
+            }
+            let one = types::LineGroup {
+                page: group.page,
+                lines: vec![line.clone()],
+            };
+            out.extend(self.inline_content(&one));
+        }
+        out
     }
 
     /// 脚注を `doc.footnotes` に足し、その位置を返す。ID は [`notes::link`] が付け直す。
@@ -547,6 +577,7 @@ impl Builder<'_> {
         &mut self,
         region: &Region,
         columns: u32,
+        (compact, thin_frame): (bool, bool),
         rows: Vec<types::DraftTableRow>,
     ) -> Block {
         let (caption, _) = self.caption(region);
@@ -556,11 +587,16 @@ impl Builder<'_> {
             for cell in row.cells {
                 cells.push(TableCell {
                     colspan: cell.colspan,
-                    content: self.inline_content(&cell.group),
+                    rowspan: cell.rowspan,
+                    align: cell.align,
+                    rules: cell.rules,
+                    content: self.cell_content(&cell.group),
                 });
             }
             out_rows.push(TableRow {
                 header: row.header,
+                rule_above: row.rule_above,
+                heavy_rule_above: row.heavy_rule_above,
                 cells,
             });
         }
@@ -571,7 +607,10 @@ impl Builder<'_> {
                 .as_ref()
                 .and_then(|n| number_id(IdKind::Table, n)),
             caption,
+            caption_below: tables::caption_below(region),
             columns,
+            compact,
+            thin_frame,
             rows: out_rows,
         });
         Block::Table(index)

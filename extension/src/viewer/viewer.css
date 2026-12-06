@@ -664,42 +664,157 @@ figcaption {
 
 /* ---- 表 ---- */
 
-/* 表の figure は、キャプションが表の上に来る（コアの html.rs）。広い表は figure の中で横に流す。 */
+/* 表の figure のキャプションは、PDF と同じく表の上か下に来る（コアの html.rs）。広い表は figure の中で横に流す。 */
 figure:has(> table) {
   overflow-x: auto;
+  /* 横に流すための overflow で、表の上下の罫線（border-collapse で表の外に半分はみ出す）が切れないようにする。 */
+  padding-block: 2px;
 }
 
 figure:has(> table) figcaption {
   margin: 0 0 var(--space-2);
 }
 
-/* 縦の線を引かず、上下の太い線と見出しの行の下の細い線の 3 本だけにする（booktabs の組み方）。 */
+figure:has(> table) table + figcaption {
+  margin: var(--space-2) 0 0;
+}
+
+/* 上下の太い線と、PDF で引いた罫線だけを引く。行の間の表の幅いっぱいの罫線は rule-above、
+ * 一部の列だけの罫線（\cmidrule）は rule-below、縦の罫線は rule-left と rule-right（コアの html.rs）。
+ * 行の高さと列の間は、PDF の表（LaTeX の \tabcolsep は字の 0.55 倍ほど）に近づける。 */
 .article table {
   margin: 0 auto;
   border-collapse: collapse;
-  border-top: var(--rule-heavy) solid var(--color-rule);
-  border-bottom: var(--rule-heavy) solid var(--color-rule);
+  border-top: var(--table-rule-heavy) solid var(--color-rule);
+  border-bottom: var(--table-rule-heavy) solid var(--color-rule);
   /* PDF の表の字の本文に対する比（設計書 9 章「字と図の大きさ」）。em は figure の字（本文の字）を指す。 */
   font-size: calc(var(--paper-table-ratio, 0.875) * 1em);
   font-variant-numeric: tabular-nums;
-  line-height: var(--line-height-tight);
+  line-height: 1.2;
 }
 
+/* セルの中では折り返さず、コアが入れた改行（折り返した見出しをまとめたセル）だけで行を分ける。
+ * 画面の幅で折り返すと、行の高さと列の並びが PDF と変わるため。 */
 .article th,
 .article td {
-  padding: var(--space-1) var(--space-3);
+  padding: 0.08em 0.5em;
   text-align: left;
   vertical-align: top;
+  white-space: pre;
 }
 
-.article thead th {
+/* 見出しの字の太さは、PDF の字形のまま（太字は中身の b）にする。
+ * 行の数の違う見出しのセルは、PDF の \multirow と同じく縦の中央にそろえる。 */
+.article th {
+  font-weight: inherit;
+  vertical-align: middle;
+}
+
+.article th.align-center,
+.article td.align-center {
+  text-align: center;
+}
+
+.article th.align-right,
+.article td.align-right {
+  text-align: right;
+}
+
+/* 縦に結合したセル（\multirow のまとまりの名前）は、PDF と同じく縦の中央に置く。 */
+.article th[rowspan],
+.article td[rowspan] {
+  vertical-align: middle;
+}
+
+.article tr.rule-above > th,
+.article tr.rule-above > td {
+  padding-top: 0.25em;
+  border-top: var(--border-width) solid var(--color-rule);
+}
+
+.article thead tr:first-child > th,
+.article tbody tr:first-child > td,
+.article tbody tr:first-child > th {
+  padding-top: 0.25em;
+}
+
+.article thead tr:last-child > th,
+.article tbody tr:last-child > td,
+.article tbody tr:last-child > th {
+  padding-bottom: 0.25em;
+}
+
+.article th.rule-left,
+.article td.rule-left {
+  border-left: var(--border-width) solid var(--color-rule);
+}
+
+.article th.rule-right,
+.article td.rule-right {
+  border-right: var(--border-width) solid var(--color-rule);
+}
+
+/* \cmidrule(lr) と同じく、両端を少し短くした線にする。隣り合う列の罫線がつながって見えないようにするため。
+ * 1 本の罫線が 2 つ以上のセルの下を通るとき（rule-below-joined）は、続いた線にする。 */
+.article th.rule-below,
+.article td.rule-below {
+  background-image: linear-gradient(var(--color-rule), var(--color-rule));
+  background-position: bottom center;
+  background-repeat: no-repeat;
+  background-size: calc(100% - 0.5em) var(--border-width);
+}
+
+.article th.rule-below-joined,
+.article td.rule-below-joined {
   border-bottom: var(--border-width) solid var(--color-rule);
-  font-weight: var(--font-weight-strong);
 }
 
-.article tbody tr:first-child td,
-.article tbody tr:first-child th {
-  padding-top: var(--space-2);
+/* booktabs は \cmidrule の上下にも空きを入れるので、2 段の見出しの段の間を少し空ける。
+ * 行の間隔を詰めた表（table-compact）の padding より優先する。 */
+.article table th.rule-below,
+.article table th.rule-below-joined,
+.article table.table-compact th.rule-below,
+.article table.table-compact th.rule-below-joined {
+  padding-bottom: 0.2em;
+}
+
+.article table thead tr + tr > th,
+.article table.table-compact thead tr + tr > th {
+  padding-top: 0.2em;
+}
+
+.article tr.rule-above-heavy > th,
+.article tr.rule-above-heavy > td {
+  border-top-width: var(--table-rule-heavy);
+}
+
+.article table.frame-thin {
+  border-top-width: var(--border-width);
+  border-bottom-width: var(--border-width);
+}
+
+/* PDF で行の間隔が詰まった表（コアの table-compact。LaTeX の \hline だけの表など）は、行の間と罫線の前後の空きを詰める。 */
+.article table.table-compact {
+  line-height: 1.05;
+}
+
+.article table.table-compact th,
+.article table.table-compact td {
+  padding-block: 0.02em;
+}
+
+.article table.table-compact tr.rule-above > th,
+.article table.table-compact tr.rule-above > td,
+.article table.table-compact thead tr:first-child > th,
+.article table.table-compact tbody tr:first-child > td,
+.article table.table-compact tbody tr:first-child > th {
+  padding-top: 0.08em;
+}
+
+.article table.table-compact thead tr:last-child > th,
+.article table.table-compact tbody tr:last-child > td,
+.article table.table-compact tbody tr:last-child > th {
+  padding-bottom: 0.08em;
 }
 
 /* ---- 参考文献 ---- */

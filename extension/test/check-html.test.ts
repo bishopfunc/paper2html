@@ -61,6 +61,44 @@ describe('checkHtml（セキュリティ）', () => {
     ).toBeNull();
   });
 
+  it('表の罫線とそろえ方のクラスを空白で並べた class と、縦の結合の rowspan を通す', () => {
+    const html =
+      '<figure><table class="table-compact frame-thin" data-testid="viewer-table"><tbody>' +
+      '<tr><td rowspan="2">L</td><td class="align-right rule-left rule-right rule-below">1</td></tr>' +
+      '<tr class="rule-above rule-above-heavy"><td class="align-center rule-below-joined">2</td></tr>' +
+      '</tbody></table><figcaption>Table 1</figcaption></figure>';
+    const fragment = checkHtml(html, document);
+    expect(fragment?.querySelector('td[rowspan]')?.textContent).toBe('L');
+  });
+
+  it('縦に結合したセルのある表の列の数は、上の行から続くセルも数えて colspan を確かめる', () => {
+    const html =
+      '<table><tbody><tr><td rowspan="2">L</td><td colspan="2">a</td></tr>' +
+      '<tr><td>b</td><td>c</td></tr><tr><td colspan="3">d</td></tr></tbody></table>';
+    expect(checkHtml(html, document)).not.toBeNull();
+    expect(
+      checkHtml(
+        '<table><tbody><tr><td rowspan="2">L</td><td>a</td></tr><tr><td colspan="3">b</td></tr></tbody></table>',
+        document,
+      ),
+    ).toBeNull();
+  });
+
+  it('一覧にないクラスを含む class と、行の数を超える rowspan と、td と th のほかの rowspan を拒む', () => {
+    expect(checkHtml('<p class="footnote evil">a</p>', document)).toBeNull();
+    expect(checkHtml('<p class="footnote  footnote-mark">a</p>', document)).toBeNull();
+    expect(
+      checkHtml('<table><tbody><tr><td rowspan="3">a</td></tr><tr><td>b</td></tr></tbody></table>', document),
+    ).toBeNull();
+    expect(
+      checkHtml(
+        '<table><thead><tr><th rowspan="2">a</th></tr></thead><tbody><tr><td>b</td></tr></tbody></table>',
+        document,
+      ),
+    ).toBeNull();
+    expect(checkHtml('<p rowspan="1">a</p>', document)).toBeNull();
+  });
+
   it('href を a のほかで、colspan を td と th のほかで使う html を拒む', () => {
     expect(checkHtml('<p href="#sec-1">a</p>', document)).toBeNull();
     expect(
