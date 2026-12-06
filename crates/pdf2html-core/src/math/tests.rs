@@ -1283,6 +1283,40 @@ fn words(b: &mut B, font: usize, x: i32, y: i32, text: &str) -> i32 {
 }
 
 #[test]
+fn 本文が_cmr_でない段落では_cmr_の語を数式の字形にする() {
+    // Attention Is All You Need の `LayerNorm(x + Sublayer(x))`：本文は Times、LayerNorm は CMR10。
+    let mut b = B::new();
+    let x = words(&mut b, TIMES, 1000, 1000, "the output of each sublayer is");
+    let mut x = words(&mut b, CMR, x, 1000, "LayerNorm");
+    x -= 50;
+    b.g("(", CMR, x, 1000, 100);
+    b.g("x", CMMI, x + 50, 1000, 100);
+    b.g(")", CMR, x + 100, 1000, 100);
+    words(&mut b, TIMES, x + 200, 1000, "where");
+    assert_eq!(b.inline_texts(), vec!["LayerNorm(x)"]);
+}
+
+#[test]
+fn 本文が_cmr_の段落では_cmr_の語を本文のままにする() {
+    let mut b = B::new();
+    let x = words(&mut b, CMR, 1000, 1000, "the output of each sublayer is");
+    let x = words(&mut b, CMR, x, 1000, "LayerNorm");
+    b.g("x", CMMI, x, 1000, 100);
+    assert_eq!(b.inline_texts(), vec!["x"]);
+}
+
+#[test]
+fn 立体の語の最後の字の添字を語の全体に付ける() {
+    // `\mathrm{head}_1` が `\mathrm{hea}\mathrm{d}_{1}` に割れないこと。
+    let mut b = B::new();
+    for (k, c) in "head".chars().enumerate() {
+        b.g(&c.to_string(), CMR, 1000 + k as i32 * 50, 1000, 100);
+    }
+    b.g("1", CMR, 1200, 1015, 70);
+    assert_eq!(b.assemble(false).as_deref(), Ok("\\text{head}_{1}"));
+}
+
+#[test]
 fn 縦に積んだ_cmex_の縦線の部品を_1_つの縦線にして左右を対にする() {
     // `large.tex` の `\left| \hat{\theta}_{n} - \theta \right|`：0x0C の字形が 3 つずつ縦に積まれて返った。
     let mut b = B::new();
