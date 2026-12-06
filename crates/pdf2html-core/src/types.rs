@@ -531,6 +531,8 @@ pub struct FrontMatter {
     pub abstract_heading: Option<usize>,
     /// 概要のブロック。段落として概要の節に入れる。
     pub abstract_blocks: Vec<usize>,
+    /// 題名より上のブロック（上から順）。つないで記号のない 1 つの題名の脚注にする（設計書 7 章「題名、著者、概要」）。
+    pub above_title: Vec<usize>,
 }
 
 /// 段落の中のまとまり（設計書 5 章「コアの型」の Inline）。
