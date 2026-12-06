@@ -18,6 +18,7 @@ import { join } from 'node:path';
 import { chromium, type BrowserContext, type CDPSession, type Locator, type Page } from '@playwright/test';
 import { READER_URL } from '../extension/src/shared/reader-messages.ts';
 import { readerFilePath, startPdfServer } from '../e2e/fixtures.ts';
+import { which } from './tools.ts';
 
 const repoRoot = join(import.meta.dirname, '..');
 const distDir = join(repoRoot, 'dist');
@@ -547,12 +548,13 @@ function toGif(s: Session, segments: Segment[], out: string): void {
 }
 
 function media(args: string[]): void {
-  run('uv', ['run', '--quiet', '--python', '3.12', join(import.meta.dirname, 'demo_media.py'), ...args]);
-}
-
-function run(cmd: string, args: string[]): void {
-  const r = spawnSync(cmd, args, { stdio: 'inherit' });
-  if (r.status !== 0) throw new Error(`${cmd} が失敗しました`);
+  // 作業フォルダに置かれた同じ名前の実行ファイルを呼ばないよう、PATH の絶対パスのディレクトリから探す（docs/dev/security.md）。
+  const uv = which('uv');
+  if (uv === null) throw new Error('uv が見つかりません。uv を入れてください。');
+  const r = spawnSync(uv, ['run', '--quiet', '--python', '3.12', join(import.meta.dirname, 'demo_media.py'), ...args], {
+    stdio: 'inherit',
+  });
+  if (r.status !== 0) throw new Error('scripts/demo_media.py が失敗しました');
 }
 
 async function main(): Promise<void> {
