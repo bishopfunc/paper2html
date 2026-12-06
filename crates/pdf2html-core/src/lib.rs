@@ -20,7 +20,7 @@
 //! | 7 | [`figures::remove_region_glyphs`] | 同 7 | 図・表・参考文献 |
 //! | 8 | [`tables::build_table`]（図と表は段落より先に Document に入れる。キャプションと表のセルのインライン数式も、ここで 11 の関数で組み立てる） | 7 章「HTML の表にする条件」 | 図・表・参考文献 |
 //! | 9 | [`paragraph::group_blocks`]（中で [`math::find_display`]） | 同 8、9、7 章「別行数式とインライン数式」 | コアの文字の流れ、数式 |
-//! | 10 | [`headings::detect`]、[`headings::front_matter`]、[`headings::assign_ids`] | 7 章「目次と見出し」 | コアの文字の流れ |
+//! | 10 | [`headings::join_wrapped`]、[`headings::detect`]、[`headings::front_matter`]、[`headings::assign_ids`] | 7 章「目次と見出し」 | コアの文字の流れ |
 //! | 10a | [`refs::find_references`]（参考文献の節の行を項目に分ける。項目の本文も 11 の関数で組み立てる。見出しと最後の項目の間の図と表は、見出しの直前の節の末尾に移す） | 7 章「参考文献の一覧」 | 図・表・参考文献 |
 //! | 11 | [`math::find_inline`]、[`math::assemble`]、[`paragraph::inlines`]（段落ごと） | 7 章「数式の TeX 化」、「段組みと読み順の復元」の 10 | 数式、コアの文字の流れ |
 //! | 11a | [`math::find_marks`]（段落ごと。右肩の記号を [`paragraph::inlines`] に渡す） | 7 章「右肩の記号とリンク」 | コアの文字の流れ |
@@ -250,6 +250,7 @@ pub fn convert(input: &Input) -> Result<ConvertOutput, ConvertError> {
     }
 
     let drafts = paragraph::group_blocks(input, &order, &figure_regions, &table_regions, body_size);
+    let drafts = headings::join_wrapped(input, drafts, body_size);
     let headings_found = headings::detect(input, &drafts, body_size);
     let front = headings::front_matter(input, &drafts, &headings_found, body_size);
 
