@@ -179,7 +179,7 @@ fn spans(input: &Input, line: &Line, glyphs: &[usize]) -> Vec<AuthorSpan> {
     out
 }
 
-/// フォント名が等幅のフォントか（Computer Modern と Latin Modern のタイプライター体、Courier、Inconsolata、Nimbus Mono、名前に `Mono` を含むもの）。
+/// フォント名が等幅のフォントか（Computer Modern と Latin Modern のタイプライター体、Courier、Inconsolata、Nimbus Mono、名前に `Mono` を含むもの。`Monotype` は除く）。
 ///
 /// 抽出 Worker は等幅のビットを渡さないので（設計書 5 章「受け渡しの型」の Font）、名前で見分ける。
 pub fn mono_font(name: &[u8]) -> bool {
@@ -187,6 +187,8 @@ pub fn mono_font(name: &[u8]) -> bool {
         return false;
     };
     let lower = name.to_ascii_lowercase();
+    // Monotype 社の書体（MonotypeCorsiva、MonotypeSorts など）は、名前に `mono` を含むが等幅ではないので除く。
+    let lower = lower.replace("monotype", "");
     [
         "cmtt",
         "sftt",

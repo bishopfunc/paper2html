@@ -199,7 +199,15 @@ fn 等幅のフォントを名前で見分ける() {
     ] {
         assert!(mono_font(name.as_bytes()), "{name}");
     }
-    for name in ["NimbusRomNo9L-Regu", "CMR10", "ArialMT", ""] {
+    // Monotype 社の書体（MonotypeCorsiva、MonotypeSorts）は名前に `Mono` を含むが等幅ではない。
+    for name in [
+        "NimbusRomNo9L-Regu",
+        "CMR10",
+        "ArialMT",
+        "MonotypeCorsiva",
+        "MonotypeSorts",
+        "",
+    ] {
         assert!(!mono_font(name.as_bytes()), "{name}");
     }
 }
