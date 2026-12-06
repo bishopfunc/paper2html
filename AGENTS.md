@@ -23,7 +23,7 @@
 | `bench/` | ベンチマーク。`speed/` は変換時間（設計書 14 章「速さ」）、`quality/` は見た目（設計書 14 章「見た目」、ADR-0016）で、文書は `docs/` にまとめる（[bench/docs/README.md](bench/docs/README.md)） |
 | `outputs/` | 見た目のベンチマークの報告（`<日時>_<benchmark>/`）。コミットしない。ベンチマークに使う論文の PDF は、リポジトリの外の `~/.cache/paper2html/papers/` に置き、これもコミットしない |
 | `docs/media/` | README の録画（GIF）と、arXiv HTML、ar5iv と並べた画像。`scripts/record-demos.ts`（`npm run record`）が作る |
-| `scripts/` | 開発のスクリプト（ツールチェーンの確かめ、wasm-pack の導入、fixtures の作り直し、zip の作成）。Node で TypeScript のまま動かす |
+| `scripts/` | 開発のスクリプト（ツールチェーンの確かめ、wasm-pack の導入、fixtures の作り直し、zip の作成、リリースのタグと版の突き合わせ）。Node で TypeScript のまま動かす |
 | [docs/features.md](docs/features.md) | 機能一覧。今ある機能と一言の説明 |
 | [docs/glossary.md](docs/glossary.md) | 用語集。開発の用語の意味 |
 | [docs/design_doc/](docs/design_doc/README.md) | 設計書。仕様の正本 |

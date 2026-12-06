@@ -109,6 +109,37 @@ PR を作ったら、merge の前に、レビューするモデルを利用者�
 - 件名が `feat:` の PR が `docs/features.md` を変えていなければ、CI が落ちる。
 - GitHub の設定で main を保護し、CI（`pr`）を必須にしておくと、画面からの merge も同じ条件になる。
 
+## リリース
+
+`v<版>` のタグ（例 `v0.1.0`）を push すると、`.github/workflows/release.yml` が拡張をビルドし、`npm run package` の zip（`pdf2html-<版>.zip`）を GitHub Release に添付する。
+Chrome Web Store には、この zip を手で上げる。
+ワークフローの決まりの正本は[設計書](../design_doc/20261204_092505_design_doc.md) 12 章「拡張のリリース」に置く。
+
+```sh
+# 1. 版を上げる PR を作る。package.json と package-lock.json は npm version で、manifest.json は手で直す
+npm version 0.2.0 --no-git-tag-version
+#    extension/public/manifest.json の "version" を "0.2.0" にする。npm run check が 3 つのファイルの食い違いを見つける
+
+# 2. PR を merge し、main の CI が通ったら、main の今のコミットにタグを付ける
+git fetch origin
+version=$(node -p 'require("./extension/public/manifest.json").version')
+git ls-remote --tags origin "v$version"   # 何も出なければ、その版のタグはまだない
+gh release view "v$version"               # release not found なら、その版の Release はまだない
+git tag -a "v$version" -m "v$version" origin/main
+git push origin "v$version"
+
+# 3. ワークフローが通り、Release に zip が付いたことを確かめる
+gh run list --workflow release.yml --limit 1
+gh release view "v$version" --json assets --jq '.assets[].name'
+```
+
+- タグは `v<major>.<minor>.<patch>` の形にする。
+  タグの版が、manifest.json、package.json、package-lock.json の `version` と食い違えば、ワークフローは Release を作らずに失敗する。
+- main の歴史にないコミットにタグを付けると、ワークフローは失敗する。
+- 同じ版のタグと Release は作り直さない。
+  Chrome Web Store は、一度上げた版より大きい版しか受け付けないため。
+  ワークフローが失敗したら、原因を直して次の版を出す。
+
 ## テンプレート
 
 GitHub の画面から作るときも、`gh` で作るときも、同じファイルを使う。

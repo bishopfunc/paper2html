@@ -1,6 +1,6 @@
 // README の機能の録画（docs/media/*.gif）を作る（README「機能」）。
 // 使い方：npm run build && npm run build:site の後に node scripts/record-demos.ts [場面の名前 ...]
-//   場面を省くと、すべての GIF を撮り直す。compare は arXiv HTML、ar5iv と並べた画像を作る（arXiv に要求を出す）。
+//   場面を省くと、すべての GIF を撮り直す。compare は元の PDF、arXiv HTML、ar5iv と並べた画像を作る（arXiv に要求を出す）。
 //   --probe は、各論文の reader の全体のスクリーンショットと HTML を一時ディレクトリに書く（場面を作るときに使う）。
 // - 毎回、使い捨てのプロファイル（履歴、ログイン、ほかの拡張のない、シークレットウィンドウと同じ状態）の Chromium に dist/ だけを読み込む。
 //   Google Chrome は --load-extension を受け付けないので、E2E と同じ Playwright の Chromium を使う（docs/dev/e2e.md「しくみ」）。
@@ -19,6 +19,7 @@ import { READER_URL } from '../extension/src/shared/reader-messages.ts';
 import { readerFilePath, startPdfServer } from '../e2e/fixtures.ts';
 import { which } from './tools.ts';
 import { ensurePinnedPdf, type PinnedPdf } from '../bench/shared/pinned-pdf.ts';
+import { CSS_PX_PER_PT } from '../extension/src/shared/paper-sizes.ts';
 
 const repoRoot = join(import.meta.dirname, '..');
 const distDir = join(repoRoot, 'dist');
@@ -438,7 +439,7 @@ const SCENES: Record<string, Scene> = {
   ),
 };
 
-/** arXiv HTML、ar5iv と並べる節。arXiv の 2 つの HTML は、取得した日の版を撮る（2026-12-06 に撮った）。 */
+/** 元の PDF、arXiv HTML、ar5iv と並べる節。arXiv の 2 つの HTML は、取得した日の版を撮る。 */
 const COMPARISONS: readonly { name: string; paper: PaperId; heading: RegExp; arxiv: string; ar5iv: string }[] = [
   {
     name: 'compare-text',
@@ -477,7 +478,10 @@ async function shotSection(page: Page, heading: RegExp, out: string): Promise<vo
   });
 }
 
-/** pdf2html の reader、arXiv HTML、ar5iv の同じ節を撮り、横に並べる。 */
+/**
+ * 元の PDF、pdf2html の reader、arXiv HTML、ar5iv の同じ節を撮り、2 × 2 に並べる。
+ * PDF は viewer と同じ縮尺（Chrome で PDF を 125% で見たとき、CSS_PX_PER_PT）で描くので、字の大きさを見比べられる。
+ */
 async function compare(served: ReadonlyMap<string, string>): Promise<void> {
   const dir = mkdtempSync(join(tmpdir(), 'pdf2html-compare-'));
   // arXiv の 2 つの HTML は、拡張を入れない別の使い捨てのブラウザで開く（こちらは外に出る）。
@@ -485,6 +489,9 @@ async function compare(served: ReadonlyMap<string, string>): Promise<void> {
   try {
     const web = await browser.newContext({ viewport: VIEWPORT, locale: 'ja-JP', colorScheme: 'light' });
     for (const c of COMPARISONS) {
+      const pdfPath = served.get(PAPERS[c.paper].fileName);
+      if (pdfPath === undefined) throw new Error(`PDF がありません：${c.paper}`);
+      media(['pdfclip', pdfPath, c.heading.source, String(CSS_PX_PER_PT), String(CLIP.width), String(CLIP.height), join(dir, 'pdf.png')]);
       const s = await openSession(served);
       try {
         const { reader } = await convert(s, PAPERS[c.paper].fileName, 0);
@@ -499,7 +506,20 @@ async function compare(served: ReadonlyMap<string, string>): Promise<void> {
         await page.close();
       }
       const out = join(mediaDir, `${c.name}.png`);
-      media(['stitch', out, 'pdf2html', join(dir, 'pdf2html.png'), 'arXiv HTML', join(dir, 'arxiv.png'), 'ar5iv', join(dir, 'ar5iv.png')]);
+      media([
+        'stitch',
+        out,
+        '2',
+        // 見出しの字は Pillow の既定のフォントで描き、日本語の字形がないので英語にする。
+        'Original PDF',
+        join(dir, 'pdf.png'),
+        'pdf2html',
+        join(dir, 'pdf2html.png'),
+        'arXiv HTML',
+        join(dir, 'arxiv.png'),
+        'ar5iv',
+        join(dir, 'ar5iv.png'),
+      ]);
       console.log(`${c.name}: ${out}`);
     }
   } finally {
