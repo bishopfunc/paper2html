@@ -12,46 +12,27 @@ export const ICON_SIZES = [16, 32, 48, 128] as const;
 export type IconSize = (typeof ICON_SIZES)[number];
 
 export const iconDir = join(repoRoot, 'extension', 'public', 'icons');
-/** 32 px 以上の元の SVG（32 の格子に「PAPER」「2HTML」の 2 行）。 */
+/** 元の SVG（16 の格子に「P2H」）。どの大きさの PNG も、この SVG から描く。 */
 export const iconSvgPath = join(iconDir, 'icon.svg');
-/** 16 px の元の SVG（16 の格子に「P2H」）。10 字は 16 px に収まらないため、別に描く。 */
-export const iconSmallSvgPath = join(iconDir, 'icon-small.svg');
-
-export interface IconSources {
-  /** icon.svg の中身。 */
-  large: string;
-  /** icon-small.svg の中身。 */
-  small: string;
-}
 
 /**
- * 大きさごとに、どの SVG を、何 px の正方形に描くか。残りは外周の透明の余白にする。
- * 図は、元の SVG の格子の整数倍で描く（文字の線を画素の格子に乗せ、にじませないため）。
- * 48 px は 32 の格子を 1.5 倍にするとにじむので、32 px で描いて外周に 8 px の余白を置く。
- * 128 px は Chrome Web Store の決まりで外周 16 px を透明にし、32 の格子を 3 倍の 96 px で描く。
+ * 大きさごとに、元の SVG を何 px の正方形に描くか。残りは外周の透明の余白にする。
+ * 図は 16 の格子の整数倍で描く（文字の線を画素の格子に乗せ、にじませないため）。
+ * 16、32、48 px は余白を置かずに 1、2、3 倍で描く。
+ * 128 px は Chrome Web Store の決まりで外周 16 px を透明にし、6 倍の 96 px で描く。
  */
-export const ICON_LAYOUT: Record<IconSize, { source: keyof IconSources; art: number }> = {
-  16: { source: 'small', art: 16 },
-  32: { source: 'large', art: 32 },
-  48: { source: 'large', art: 32 },
-  128: { source: 'large', art: 96 },
-};
+export const ICON_ART: Record<IconSize, number> = { 16: 16, 32: 32, 48: 48, 128: 96 };
 
 export function iconPngPath(size: IconSize): string {
   return join(iconDir, `icon${String(size)}.png`);
 }
 
-export function readIconSources(): IconSources {
-  return { large: readFileSync(iconSvgPath, 'utf8'), small: readFileSync(iconSmallSvgPath, 'utf8') };
-}
-
 /** 元の SVG を size px の正方形に描いた PNG（8 ビットの RGBA）。 */
-export function renderIcon(size: IconSize, sources: IconSources = readIconSources()): Buffer {
-  const { source, art } = ICON_LAYOUT[size];
-  const svg = sources[source];
+export function renderIcon(size: IconSize, svg: string = readFileSync(iconSvgPath, 'utf8')): Buffer {
+  const art = ICON_ART[size];
   const pad = (size - art) / 2;
   // 余白を置くときは、元の SVG を画像として中央に置いた SVG を描く。
-  // 元の SVG の viewBox を広げる方法では、128 px の余白（32 の格子で 16/3）を割り切れる値で書けないため。
+  // 元の SVG の viewBox を広げる方法では、128 px の余白（16 の格子で 8/3）を割り切れる値で書けないため。
   const page =
     pad === 0
       ? svg
