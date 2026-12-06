@@ -79,11 +79,13 @@ pub fn detect(input: &Input, blocks: &[DraftBlock], body_size: i32) -> Vec<Optio
     let mut last: BTreeMap<NumberKind, Vec<u32>> = BTreeMap::new();
     for (i, block) in blocks.iter().enumerate() {
         // 段の下端の脚注は飛ばして次のブロックを見る。段の最後の行の見出しの後ろに、その段の脚注が来るため。
+        // 次が図か表の見出しも候補にする。付録の節が図から始まると（Attention Is All You Need の
+        // `Attention Visualizations`、2026-12-07）、見出しが参考文献の最後の項目の続きになったため。
         let next_is_lines = matches!(
             blocks
                 .get(i + 1..)
                 .and_then(|rest| rest.iter().find(|b| !matches!(b, DraftBlock::Footnote(_)))),
-            Some(DraftBlock::Lines(_))
+            Some(DraftBlock::Lines(_) | DraftBlock::Figure(_) | DraftBlock::Table(_))
         );
         let cand = match block {
             DraftBlock::Lines(g) if next_is_lines && !title.contains(&i) => {

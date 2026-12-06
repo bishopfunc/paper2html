@@ -691,6 +691,26 @@ fn 同じ_id_が先に出ていれば後のものに続く番号を付ける() {
 }
 
 #[test]
+fn 次が図のブロックの番号のない見出しも見出しにする() {
+    // Attention Is All You Need の付録 `Attention Visualizations` は、図から始まる。
+    let input = page_of(&[BODY, (12, BOLD, "Attention Visualizations"), BODY]);
+    let mut blocks = test_flow::blocks(&input);
+    let at = test_flow::block_texts(&input, &blocks)
+        .iter()
+        .position(|t| t == "Attention Visualizations")
+        .expect("見出しのブロック");
+    // 見出しの後ろの段落を図に置き換える。
+    blocks[at + 1] = DraftBlock::Figure(0);
+    let body = crate::lines::body_font_size(&input);
+    let found: Vec<String> = detect(&input, &blocks, body)
+        .into_iter()
+        .flatten()
+        .map(|h| String::from_utf8(h.text).unwrap_or_default())
+        .collect();
+    assert_eq!(found, vec!["Attention Visualizations"]);
+}
+
+#[test]
 fn 最初の番号つきの見出しの直前が札のブロックなら_その手前の段落を概要にする() {
     // `acm-float-refs.tex`：概要（9 pt）が ACM Reference Format の段落と分かれ、参考文献（7 pt）が多いので
     // 本文のフォントサイズが 7 pt になり、概要が段落らしいブロックに当たらない。

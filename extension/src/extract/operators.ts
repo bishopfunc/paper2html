@@ -18,6 +18,8 @@ const HORIZONTAL_TOLERANCE = 1e-3;
 const IDENTITY: Matrix = [1, 0, 0, 1, 0, 0];
 /** Int32Array に入る最大の整数。 */
 const INT32_MAX = 2 ** 31 - 1;
+/** 1 pt あたりの座標の単位（1/64 pt。round.ts の toUnits と同じ）。 */
+const UNITS_PER_PT = 64;
 
 /** 字形の位置と大きさを求めるのに要る、フォントの情報。 */
 export interface FontInfo {
@@ -69,6 +71,12 @@ interface GraphicsState {
   y: number;
   lineX: number;
   lineY: number;
+  /**
+   * クリップの範囲を含む矩形（viewport の座標、pt。[左, 上, 右, 下]）。クリップがなければ null。
+   * Form XObject の BBox と、クリップのパスの外接矩形を重ねた範囲にする。パスの外接矩形はクリップの形を含むので、
+   * この矩形の外にある字形は描かれない。
+   */
+  clip: readonly [number, number, number, number] | null;
 }
 
 function initialState(): GraphicsState {
@@ -90,6 +98,7 @@ function initialState(): GraphicsState {
     y: 0,
     lineX: 0,
     lineY: 0,
+    clip: null,
   };
 }
 
@@ -147,6 +156,40 @@ export function interpretPage(builder: ExtractBuilder, page: PageOperators): Uni
     const prev = stack.pop();
     // 釣り合わない restore は無視する（pdf.js の canvas.js と同じ）。
     if (prev !== undefined) s = prev;
+  };
+  // clip と eoClip の命令は、次の constructPath の経路をクリップにする（pdf.js は経路の前に clip の命令を置く）。
+  let pendingClip = false;
+  /** 1/64 pt の矩形を、クリップの範囲で切る。範囲と重ならなければ null。クリップがなければそのまま返す。 */
+  const clipUnits = (r: UnitRect): UnitRect | null => {
+    const c = s.clip;
+    if (c === null) return r;
+    const x0 = Math.max(r.x / UNITS_PER_PT, c[0]);
+    const y0 = Math.max(r.y / UNITS_PER_PT, c[1]);
+    const x1 = Math.min((r.x + r.w) / UNITS_PER_PT, c[2]);
+    const y1 = Math.min((r.y + r.h) / UNITS_PER_PT, c[3]);
+    // rectUnits は左右と上下を入れ替えて正の幅にするので、重ならないことは先に確かめる。
+    if (x0 > x1 || y0 > y1) return null;
+    return rectUnits(x0, y0, x1, y1);
+  };
+  /** 今の CTM で写した矩形 [x0, y0, x1, y1] を、クリップの範囲に重ねる。値が有限でなければ何もしない。 */
+  const clipTo = (b: ArrayLike<number>): void => {
+    const [x0, y0, x1, y1] = [b[0], b[1], b[2], b[3]];
+    if (
+      x0 === undefined ||
+      y0 === undefined ||
+      x1 === undefined ||
+      y1 === undefined ||
+      ![x0, y0, x1, y1].every((v) => Number.isFinite(v))
+    ) {
+      return;
+    }
+    const t = multiply(page.viewport, s.ctm);
+    const corners = [apply(t, x0, y0), apply(t, x1, y0), apply(t, x0, y1), apply(t, x1, y1)];
+    const xs = corners.map((c) => c[0]);
+    const ys = corners.map((c) => c[1]);
+    const r: [number, number, number, number] = [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
+    const c = s.clip;
+    s.clip = c === null ? r : [Math.max(c[0], r[0]), Math.max(c[1], r[1]), Math.min(c[2], r[2]), Math.min(c[3], r[3])];
   };
   const moveText = (x: number, y: number): void => {
     s.lineX += x;
@@ -222,6 +265,18 @@ export function interpretPage(builder: ExtractBuilder, page: PageOperators): Uni
       }
       const [a, b, c, d, e, f] = multiply(m, glyphMatrix);
       const size = Math.hypot(c, d);
+      // クリップの外にある字形（中心がクリップの範囲の外）は描かれないので、Glyph にしない。
+      // Attention Is All You Need（arXiv 1706.03762v7）の 13 ページ目の図では、Form XObject の BBox の外にある
+      // 描かれない題の文字（`Input-Input Layer5`）が上の見出しと同じ高さに返り、見出しが図の範囲に入った（2026-12-07）。
+      if (s.clip !== null) {
+        const cx = e + (a * width * font.widthScale) / 2;
+        const cy = f - ((font.ascent + font.descent) * size) / 2;
+        const [l, t, r, btm] = s.clip;
+        if (!(cx >= l && cx <= r && cy >= t && cy <= btm)) {
+          skip();
+          continue;
+        }
+      }
       // 水平の判定は viewport で写した後の行列で行う。y は下向きなので、上下が正しい文字では d が負になる。
       const horizontal =
         size > 0 &&
@@ -290,8 +345,15 @@ export function interpretPage(builder: ExtractBuilder, page: PageOperators): Uni
         push();
         const t = asMatrix(args[0]);
         if (t !== null) s.ctm = multiply(s.ctm, t);
+        // Form XObject は BBox で切って描かれる（PDF 32000-1 の 8.10.1）。
+        const bbox = args[1];
+        if (isNumberList(bbox) && bbox.length === 4) clipTo(bbox);
         break;
       }
+      case OP.clip:
+      case OP.eoClip:
+        pendingClip = true;
+        break;
       case OP.paintFormXObjectEnd:
         pop();
         break;
@@ -362,14 +424,27 @@ export function interpretPage(builder: ExtractBuilder, page: PageOperators): Uni
         showText(list(args[0]));
         break;
       case OP.constructPath: {
+        if (pendingClip) {
+          // 経路の外接矩形（pdf.js が引数の 3 つ目に入れる [x0, y0, x1, y1]）でクリップの範囲を狭める。
+          pendingClip = false;
+          const minMax = args[2];
+          if (isNumberList(minMax) && minMax.length === 4) clipTo(minMax);
+        }
         const data = list(args[1])[0];
         if (typeof args[0] !== 'number' || !isNumberList(data)) break;
         const t = multiply(page.viewport, s.ctm);
         const r = classifyPath(args[0], data, { t, lineWidth: s.lineWidth, fillVisible: s.fillVisible }, page.size);
-        for (const rule of r.rules) builder.addRule(rule);
+        // Rule と PathBox は、クリップの範囲で切る。範囲の外は描かれないので、外に出た部分を図や表の範囲に入れないため
+        // （Attention Is All You Need の 13 ページ目の図で、BBox の外の凡例の四角が PathBox を見出しまで広げた、2026-12-07）。
+        for (const rule of r.rules) {
+          const c = clipUnits(rule);
+          if (c !== null) builder.addRule(c);
+        }
         for (const box of r.boxes) {
+          const c = clipUnits(box);
+          if (c === null) continue;
           if (boxes.length >= MAX_RAW_PATHS_PER_PAGE) throw new LimitError('paths', MAX_RAW_PATHS_PER_PAGE);
-          boxes.push(box);
+          boxes.push(c);
         }
         break;
       }

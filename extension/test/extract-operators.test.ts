@@ -382,3 +382,55 @@ describe('interpretPage（画像）', () => {
     expect(Array.from(resolved.out.images)).toEqual([0, 0, 782 * 64, 640, 640, 3, 4]);
   });
 });
+
+describe('interpretPage（クリップ）', () => {
+  const path = (op: number, data: number[], minMax: number[] | null = null): Op => [
+    OP.constructPath,
+    [op, [new Float32Array(data)], minMax === null ? null : new Float32Array(minMax)],
+  ];
+  const square = (x0: number, y0: number, x1: number, y1: number): number[] => [
+    DRAW.moveTo, x0, y0, DRAW.lineTo, x1, y0, DRAW.lineTo, x1, y1, DRAW.lineTo, x0, y1, DRAW.closePath,
+  ];
+
+  it('Form XObject の BBox の外に中心がある字形は Glyph にせず skipped に数え、Form の後では切らない', () => {
+    // Attention Is All You Need の 13 ページ目の図：BBox の外の描かれない題の文字が、上の見出しを図の範囲に入れた。
+    const { out, texts } = run([
+      [OP.paintFormXObjectBegin, [[1, 0, 0, 1, 100, 100], [0, 0, 200, 100]]],
+      BT,
+      font(10),
+      tm(1, 0, 0, 1, 10, 50),
+      show(g('A', 500)),
+      tm(1, 0, 0, 1, 10, 150),
+      show(g('B', 500)),
+      [OP.paintFormXObjectEnd, []],
+      BT,
+      font(10),
+      tm(1, 0, 0, 1, 110, 250),
+      show(g('C', 500)),
+    ]);
+    expect(texts).toEqual(['A', 'C']);
+    expect(out.pages[PAGE.SKIPPED]).toBe(1);
+  });
+
+  it('clip の後の経路の外接矩形で PathBox と Rule を切り、restore で戻す', () => {
+    const { out, boxes } = run([
+      [OP.save, []],
+      [OP.clip, []],
+      path(OP.endPath, square(100, 100, 200, 200), [100, 100, 200, 200]),
+      // 上半分がクリップの外に出る四角と、右がはみ出す線、クリップの外の線。
+      path(OP.fill, square(120, 150, 180, 260)),
+      path(OP.stroke, [DRAW.moveTo, 150, 120, DRAW.lineTo, 300, 120]),
+      path(OP.stroke, [DRAW.moveTo, 300, 300, DRAW.lineTo, 400, 300]),
+      [OP.restore, []],
+      path(OP.fill, square(120, 150, 180, 260)),
+    ]);
+    // 切った四角：x 120〜180 pt、y は 792 − 200 = 592 pt から 792 − 150 = 642 pt まで。restore の後は切らない。
+    expect(boxes).toEqual([
+      { x: 120 * 64, y: 592 * 64, w: 60 * 64, h: 50 * 64 },
+      { x: 120 * 64, y: 532 * 64, w: 60 * 64, h: 110 * 64 },
+    ]);
+    // 線は x 150〜200 pt に切り、クリップの外の線は作らない。
+    expect(out.rules.length).toBe(RULE_FIELDS);
+    expect([out.rules[0], out.rules[2]]).toEqual([150 * 64, 50 * 64]);
+  });
+});

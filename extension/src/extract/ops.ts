@@ -17,6 +17,8 @@ export const OP = {
   closeFillStroke: 26,
   closeEOFillStroke: 27,
   endPath: 28,
+  clip: 29,
+  eoClip: 30,
   beginText: 31,
   endText: 32,
   setCharSpacing: 33,
