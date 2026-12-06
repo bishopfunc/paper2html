@@ -46,7 +46,7 @@
     { "id": "math-display-wh", "category": "math", "subcategory": "段の下端の別行数式（×、括弧の中の語）", "mode": "math", "page": 10, "clip": [68, 759, 295, 776],
       "render": { "selector": "div.equation, p", "hasText": "GPU power consumption" } },
     { "id": "math-display-co2", "category": "math", "subcategory": "別行数式（下付きの 2、×）", "mode": "math", "page": 10, "clip": [355, 271, 476, 289],
-      "render": { "selector": "div.equation, p", "hasText": "= MWh" } },
+      "render": { "selector": "div.equation", "hasText": "MWh" } },
     { "id": "math-inline-adam", "category": "math", "subcategory": "インライン数式：ギリシャ文字の添字（β_1 = 0.9）（図をまたいで右の段へ続く段落）", "mode": "text", "page": 3, "clip": [68, 679, 293, 775], "continuation": { "page": 3, "clip": [303, 436, 527, 464] },
       "render": { "selector": "p,li", "hasText": "trained using the AdamW" } },
     { "id": "math-inline-swiglu", "category": "math", "subcategory": "インライン数式：分数（2/3 4d）と段落の頭の太字", "mode": "text", "page": 3, "clip": [68, 494, 293, 566],

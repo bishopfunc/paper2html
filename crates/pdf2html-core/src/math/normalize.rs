@@ -2,6 +2,7 @@
 //!
 //! 正規化では、空白を除き（`\text{…}` の中の空白は 1 つにそろえて残す）、添字の波括弧をそろえ（`x^{2}` と `x^2`）、
 //! 同じ意味の書き方を 1 つにそろえる（`\le` と `\leq`、`\dfrac` と `\frac`、`x'` と `x^{\prime}`、`x_i^2` と `x^2_i`）。
+//! 区切りの大きさの指定（`\left`、`\right`、`\Bigl` など）は除く。
 //! 空の波括弧（`{}`）は除く。テストだけで使う。
 
 /// 正規化の途中の字句。
@@ -41,6 +42,26 @@ fn synonym(name: &str) -> &str {
         "rbrace" => "}",
         other => other,
     }
+}
+
+fn is_delimiter_size(name: &str) -> bool {
+    matches!(
+        name,
+        "left"
+            | "right"
+            | "big"
+            | "Big"
+            | "bigg"
+            | "Bigg"
+            | "bigl"
+            | "bigr"
+            | "Bigl"
+            | "Bigr"
+            | "biggl"
+            | "biggr"
+            | "Biggl"
+            | "Biggr"
+    )
 }
 
 fn tokenize(s: &str) -> Vec<Tok> {
@@ -89,7 +110,11 @@ fn tokenize(s: &str) -> Vec<Tok> {
                         continue;
                     }
                 }
-                out.push(Tok::Cmd(synonym(&name).to_string()));
+                // 区切りの大きさの指定（`\left`、`\Bigl` など）は、PDF の区切りの大きさが同じなら描いた結果が同じなので比べない。
+                // 組み立ては大きさの分かる CMEX の区切りを `\Bigl(` のように書き、元の TeX は `\left(` と書くことがあるため。
+                if !is_delimiter_size(&name) {
+                    out.push(Tok::Cmd(synonym(&name).to_string()));
+                }
                 i = j;
             } else if i + 1 < chars.len() {
                 out.push(Tok::Cmd(chars[i + 1].to_string()));

@@ -196,7 +196,8 @@ def parse_cases_arg(s: str | None) -> list[str] | None:
 
 # NFKC が '-'（U+002D）に変えないハイフン（U+2010 HYPHEN、U+2011 NON-BREAKING HYPHEN）を '-' にする表。
 # Unicode の対応表を持つフォントの PDF は、ハイフンをこれらの文字で取り出すことがあり、見た目は同じなので区別しない。
-HYPHENS = str.maketrans({"\u2010": "-", "\u2011": "-"})
+# ハイフンの文字と、同じ記号を表す文字の統一。KaTeX は `\mid` を U+2223（∣）と書き、PDF の文字は U+007C（|）になる（ADR-0025）。
+HYPHENS = str.maketrans({"\u2010": "-", "\u2011": "-", "\u2223": "|"})
 
 
 def nfkc(s: str) -> str:
@@ -705,6 +706,84 @@ def body_bbox(g: Gray) -> Box | None:
     return (x0 + lb[0], y0 + lb[1], x0 + lb[2], y0 + lb[3])
 
 
+# 式の番号の語（`(7)`、`(3a)`、`(A.1)`）。
+EQUATION_NUMBER_RE = re.compile(r"^\([0-9A-Za-z.]+\)$")
+
+
+def math_body_bbox(g: Gray, words: list[WordJson]) -> Box | None:
+    """別行数式の本体のインクの外接矩形。いちばん右の語が式の番号「(n)」なら、その語の横の範囲（左右 2 px の余裕）のインクを除く。
+
+    番号の語がなければ body_bbox（インクのない列の幅から番号を推し量る）に戻す。
+    body_bbox は、背の高い式で本体と番号の隙間がインクの高さの 2 倍に届かず、番号を本体に含めることがある（ADR-0025）。
+    """
+    texts = [w for w in words if w["text"].strip()]
+    if texts:
+        last = max(texts, key=lambda w: w["x1"])
+        if EQUATION_NUMBER_RE.match(last["text"].strip()):
+            h = g.copy()
+            x0 = max(0, int(math.floor(last["x0"])) - 2)
+            x1 = min(g.shape[1], int(math.ceil(last["x1"])) + 2)
+            h[:, x0:x1] = 255
+            bb = ink_bbox(cast(Gray, h))
+            if bb is not None:
+                return bb
+    return body_bbox(g)
+
+
+# shape_sim の前処理のぼかし（px）。字形の線（1〜2 px）の位置が 1 px ずれただけで SSIM が大きく下がるのを和らげる。
+SHAPE_BLUR_SIGMA = 1.0
+# shape_sim の、上下にずらして探す幅（px）。
+SHAPE_TILE_DY = 2
+
+
+def math_shape_sim(pdf: Gray, ren: Gray, pa: Box, ra: Box) -> float:
+    """math の shape_sim（RUBRIC.md、ADR-0025）。
+
+    両方を本体の外接矩形で切り、表示を PDF の切り抜きと同じ幅と高さに拡縮する（縦横比の違いは aspect_score が測る）。
+    両方を σ 1 px でぼかし、PDF の切り抜きを幅が高さの 2 倍（24 px 以上）の区画に分け、区画ごとに、表示の同じ位置から
+    左右に区画の幅の 4 分の 1、上下に 2 px までずらした中で最も高い ssim をとり、PDF の区画のインクの画素数で重み付けて平均する。
+    KaTeX と TeX では字の間の空きが少しずつ違い、横に長い式の右のほうほど字が数 px ずれるため、式の全体を 1 回の ssim で比べると、
+    同じ式でも 0.2〜0.4 にしかならなかった（ADR-0025）。
+    """
+    px0, py0, px1, py1 = (int(v) for v in pa)
+    rx0, ry0, rx1, ry1 = (int(v) for v in ra)
+    pc = pdf[py0:py1, px0:px1]
+    rc0 = ren[ry0:ry1, rx0:rx1]
+    if pc.size == 0 or rc0.size == 0:
+        return 0.0
+    h, w = pc.shape
+    rc = resize_to(cast(Gray, rc0), w, h)
+    k = int(2 * round(3 * SHAPE_BLUR_SIGMA) + 1)
+    pb = cast(Gray, cv2.GaussianBlur(pc, (k, k), SHAPE_BLUR_SIGMA))
+    rb = cast(Gray, cv2.GaussianBlur(rc, (k, k), SHAPE_BLUR_SIGMA))
+    dy = SHAPE_TILE_DY
+    pad = np.full((dy, w), 255, np.uint8)
+    rbp = np.vstack([pad, rb, pad])
+    tile = max(2 * h, 24)
+    reach = tile // 4
+    values: list[float] = []
+    weights: list[int] = []
+    x = 0
+    while x < w:
+        x1 = min(w, x + tile)
+        pt = cast(Gray, pb[:, x:x1])
+        ink = int((pc[:, x:x1] < INK_THRESHOLD).sum())
+        if ink > 0:
+            best = 0.0
+            for oy in range(2 * dy + 1):
+                for dx in range(-reach, reach + 1):
+                    a, b = x + dx, x1 + dx
+                    if a < 0 or b > w:
+                        continue
+                    best = max(best, ssim(pt, cast(Gray, rbp[oy : oy + h, a:b])))
+            values.append(best)
+            weights.append(ink)
+        x = x1
+    if not weights:
+        return 1.0
+    return float(np.average(values, weights=weights))
+
+
 def crop_ink_scaled(
     pdf: Gray, ren: Gray, pa: Box | None = None, ra: Box | None = None
 ) -> tuple[Gray, Gray, Transform, Transform] | None:
@@ -1089,19 +1168,21 @@ def score_case(case: Case, out: Path) -> dict[str, Any]:
             notes.append("表示に KaTeX の MathML がない")
         metrics["symbol_sim"] = text_sim(symbol_text(pdf_text), symbol_text(ren_math))
         rg = read_gray(ren_visual_png) if ren_visual_png.exists() else ren_g
-        pb, rb = body_bbox(pdf_g), body_bbox(rg)
+        # 表示の語の位置は render.png の座標なので、render-visual.png を使うときは語から番号を探さない。
+        pb = math_body_bbox(pdf_g, pdf_words)
+        rb = math_body_bbox(rg, ren_words if rg is ren_g else [])
         if pb != ink_bbox(pdf_g):
             notes.append("PDF の式の番号を除いて比べた")
         if rb != ink_bbox(rg):
             notes.append("表示の式の番号を除いて比べた")
         metrics["aspect_score"] = aspect_score(pb, rb)
         prepped = crop_ink_scaled(pdf_g, rg, pb, rb)
-        if prepped is None:
+        if prepped is None or pb is None or rb is None:
             notes.append("どちらかにインクがないので shape_sim を 0 にした")
             metrics["shape_sim"] = 0.0
         else:
             pp, rp, tp, tr = prepped
-            metrics["shape_sim"] = ssim(pp, rp)
+            metrics["shape_sim"] = math_shape_sim(pdf_g, rg, pb, rb)
             if rg is not ren_g:
                 tr = _shift_into(tr, ren_g, rg)
             diffs += pixel_diffs(pixel_diff(pp, rp), tp, tr)

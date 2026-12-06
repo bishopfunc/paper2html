@@ -129,12 +129,108 @@ pub(crate) fn build(
         }
         b.process(job)?;
     }
+    left_align_rows_without_relation(&mut b.tree);
+    if !display {
+        keep_leading_binary_space(&mut b);
+        wrap_script_only_inline(&mut b, span);
+    }
     // 仕事の深さは仕事を積んだ時点の値で、あとで同じ仕事の中で箱をさらに箱で包む（根号の中の根号、
     // アクセントの付いた箱の添字など）と増えない。そこで、組み上げた木の深さを数え直して上限と比べる。
     if tree_depth(&b.tree) > limits::MAX_MATH_DEPTH {
         return Err(MathError::TooDeep);
     }
     Ok(b.tree)
+}
+
+/// インライン数式の先頭の字形が演算の記号（`+`、`-`、`−`、`×`、`·`、`±`）で、次の字形との隙間がフォントサイズの 0.15 倍を
+/// 超えれば（演算の記号の空白があれば）、先頭に空の要素（`{}`）を置く。KaTeX は数式の先頭の演算の記号を単項の記号として
+/// 空白を入れずに描き、`input length $+ 50$` の `+ 50` が `+50` と詰まったため（Attention の 6.1 節、2026-12-07）。
+fn keep_leading_binary_space(b: &mut Builder<'_>) {
+    let mut gs: Vec<&G<'_>> = b.glyphs.iter().collect();
+    gs.sort_by_key(|g| (g.x, g.id));
+    let (Some(first), Some(second)) = (gs.first(), gs.get(1)) else {
+        return;
+    };
+    let binary = first
+        .ch
+        .is_some_and(|c| matches!(c, '+' | '-' | '−' | '×' | '·' | '±'));
+    let gap = i64::from(second.x) - i64::from(first.right);
+    if !binary || gap <= thresholds::SPACE_GAP.of(first.size) {
+        return;
+    }
+    let root = b.tree.root;
+    let empty = b.alloc(Node::Empty);
+    if let Some(Node::Row(children)) = b.tree.nodes.get_mut(root) {
+        children.insert(0, empty);
+    }
+}
+
+/// インライン数式の字形がすべて、行の基準のベースライン（`span.baseline_from_bottom`）に対して同じ側の添字の位置にあれば、
+/// 数式の全体を空の基準の添字（`{}_{2}`）にする。本文の語の右下の添字（`tCO$_2$eq` の 2）だけの数式が、
+/// 本文の大きさの `2` として描かれたため（LLaMA の 6 章、2026-12-07）。
+fn wrap_script_only_inline(b: &mut Builder<'_>, span: &MathSpan) {
+    // 範囲の決まっていない数式（範囲の高さが 0）では、行の基準のベースラインが分からないので当てない。
+    if span.rect.h <= 0 {
+        return;
+    }
+    let line_base = span.rect.bottom().saturating_sub(span.baseline_from_bottom);
+    let mut side: Option<bool> = None;
+    for g in &b.glyphs {
+        match detect::script_position(g, line_base, b.body) {
+            Some(s) if side.is_none_or(|v| v == s) => side = Some(s),
+            _ => return,
+        }
+    }
+    let Some(up) = side else { return };
+    let base = b.alloc(Node::Empty);
+    let root = b.tree.root;
+    let node = if up {
+        Node::Scripts(base, None, Some(root))
+    } else {
+        Node::Scripts(base, Some(root), None)
+    };
+    b.tree.root = b.alloc(node);
+}
+
+/// 「TeX の組み立て」の 2 の但し書き：`aligned` の行のどれかに関係の記号がなければ（`&` がなければ）、
+/// どの行も `&` を行の先頭に置き、左端でそろえる。
+/// 関係の記号のない行は `&` の左の右揃えの列にすべて入り、1 行目の `\nabla L =` が 2 行目の右端の先に描かれたため
+/// （DPO の 4 章の勾配の式、2026-12-07）。
+fn left_align_rows_without_relation(tree: &mut Tree) {
+    let aligned: Vec<Vec<usize>> = tree
+        .nodes
+        .iter()
+        .filter_map(|n| match n {
+            Node::Aligned(rows) => Some(rows.clone()),
+            _ => None,
+        })
+        .collect();
+    for rows in aligned {
+        let has_mark = |id: usize, tree: &Tree| match tree.nodes.get(id) {
+            Some(Node::Row(children)) => children
+                .iter()
+                .any(|&c| matches!(tree.nodes.get(c), Some(Node::AlignMark))),
+            _ => false,
+        };
+        if rows.iter().all(|&r| has_mark(r, tree)) {
+            continue;
+        }
+        for &r in &rows {
+            let Some(Node::Row(children)) = tree.nodes.get(r) else {
+                continue;
+            };
+            let mut kept: Vec<usize> = children
+                .iter()
+                .copied()
+                .filter(|&c| !matches!(tree.nodes.get(c), Some(Node::AlignMark)))
+                .collect();
+            tree.nodes.push(Node::AlignMark);
+            kept.insert(0, tree.nodes.len() - 1);
+            if let Some(slot) = tree.nodes.get_mut(r) {
+                *slot = Node::Row(kept);
+            }
+        }
+    }
 }
 
 /// 箱の木の深さ（根から葉までの道で、[`Node::Row`] を除いた箱の数の最大）。
@@ -319,6 +415,7 @@ impl<'a> Builder<'a> {
 
     fn process(&mut self, job: Job) -> Result<(), MathError> {
         let mut items = job.items;
+        self.take_braces(&mut items, job.depth)?;
         self.take_roots(&mut items, job.depth)?;
         self.take_fractions(&mut items, job.depth);
         self.take_overlines(&mut items, job.depth);
@@ -334,9 +431,28 @@ impl<'a> Builder<'a> {
             let rows = self.split_rows(&items);
             if rows.len() > 1 {
                 // 背の高い区切りと、ベースラインの違う 2 本以上の行があれば、行列か cases とみなす（「TeX の組み立て」の 2）。
-                let tall = items
-                    .iter()
-                    .any(|it| matches!(self.sym(it), Some(Sym::Delim(..))));
+                // ただし、文字コードから大きさの分かる CMEX の区切りは、cmex10 の字形の深さから縦の範囲を求め、
+                // どの区切りの縦の範囲も 1 本の行の基準のベースラインにしかかからなければ、行ごとに組む。
+                // 1 行目が `\nabla L =` だけで 2 行目に `\Big[ … \Big]` のある式が画像になったため（DPO の 4 章の勾配の式、2026-12-07）。
+                let row_bases: Vec<Coord> = rows.iter().map(|r| self.reference(r).0).collect();
+                let tall = items.iter().any(|it| {
+                    if !matches!(self.sym(it), Some(Sym::Delim(..))) {
+                        return false;
+                    }
+                    let Some(g) = self.glyph_of(it) else {
+                        return true;
+                    };
+                    let Some(t) = g.ch.and_then(symbols::cmex_delim_depth_tenths) else {
+                        return true;
+                    };
+                    let top = i64::from(g.y) - i64::from(g.size) / 10;
+                    let bottom = i64::from(g.y) + i64::from(g.size) * t / 10;
+                    row_bases
+                        .iter()
+                        .filter(|&&y| i64::from(y) >= top && i64::from(y) <= bottom)
+                        .count()
+                        >= 2
+                });
                 if tall {
                     return Err(MathError::Unsupported);
                 }
@@ -440,6 +556,270 @@ impl<'a> Builder<'a> {
         children.push(cases);
         self.set(target, Node::Row(children));
         Ok(true)
+    }
+
+    /// 3 の前（横に置いた波括弧）：CMEX の部品の並び（[`detect::brace_spans`]）を `\underbrace{…}_{…}` か
+    /// `\overbrace{…}^{…}` にする。中身は波括弧の横の範囲に中央があり、波括弧の上（`\overbrace` なら下）にある要素を、
+    /// 波括弧の近くから縦の隙間が本文のフォントサイズの 0.5 倍以内で続けてたどったもの。説明の文字は、波括弧の下（上）の
+    /// 本文のフォントサイズ以内にある要素を、横の隙間が 0.5 倍以内の固まりに分け、中央が波括弧の横の範囲にある固まりとする。
+    /// 部品の文字（`|`、`{`、`z`、`}`）を区切りや大きな記号として引く前に当てる。
+    fn take_braces(&mut self, items: &mut Vec<Item>, depth: usize) -> Result<(), MathError> {
+        let pad = thresholds::FRACTION_RULE_PAD.of(self.body);
+        let stack_gap = thresholds::FRACTION_STACK_GAP.of(self.body);
+        let reach = thresholds::LARGE_OPERATOR_GAP.of(self.body);
+        let neighbor = thresholds::MATH_NEIGHBOR_GAP.of(self.body);
+        loop {
+            // 要素の中の字形だけを並べ、その位置から要素の位置へ戻す。
+            let glyph_items: Vec<usize> = (0..items.len())
+                .filter(|&j| {
+                    items
+                        .get(j)
+                        .is_some_and(|it| matches!(it.kind, Kind::Glyph(_)))
+                })
+                .collect();
+            let gs: Vec<G<'a>> = glyph_items
+                .iter()
+                .filter_map(|&j| items.get(j).and_then(|it| self.glyph_of(it).copied()))
+                .collect();
+            if gs.len() != glyph_items.len() {
+                return Err(MathError::Unsupported);
+            }
+            let Some(brace) = detect::brace_spans(&gs, self.body).into_iter().next() else {
+                return Ok(());
+            };
+            let pieces: Vec<usize> = brace
+                .pieces
+                .iter()
+                .filter_map(|&k| glyph_items.get(k).copied())
+                .collect();
+            let x0 = i64::from(brace.x0) - pad;
+            let x1 = i64::from(brace.x1) + pad;
+            let by = i64::from(brace.y);
+            let in_span = |c: i64| c >= x0 && c <= x1;
+            // 中身の候補：波括弧の横の範囲に中央があり、ベースラインが波括弧の側（下の波括弧なら上）にある要素。
+            let body_side = |it: &Item| {
+                if brace.under {
+                    i64::from(it.baseline) < by
+                } else {
+                    i64::from(it.baseline) > by
+                }
+            };
+            let candidates: Vec<usize> = (0..items.len())
+                .filter(|j| !pieces.contains(j))
+                .filter(|&j| {
+                    items.get(j).is_some_and(|it| {
+                        in_span(i64::from(it.center_x()))
+                            && body_side(it)
+                            && !self.is_brace_piece(it)
+                    })
+                })
+                .collect();
+            // 波括弧に最も近い要素から、縦の隙間が 0.5 倍以内の要素を続けてたどる。
+            let distance = |it: &Item| {
+                if brace.under {
+                    by - i64::from(it.rect.bottom())
+                } else {
+                    i64::from(it.rect.y) - by
+                }
+            };
+            let mut chosen: Vec<usize> = Vec::new();
+            if let Some(&nearest) = candidates
+                .iter()
+                .min_by_key(|&&j| items.get(j).map_or(i64::MAX, |it| distance(it).max(0)))
+            {
+                chosen.push(nearest);
+                let mut queue = vec![nearest];
+                while let Some(c) = queue.pop() {
+                    let Some(cr) = items.get(c).map(|it| it.rect) else {
+                        continue;
+                    };
+                    for &j in &candidates {
+                        if chosen.contains(&j) {
+                            continue;
+                        }
+                        if items
+                            .get(j)
+                            .is_some_and(|it| vertical_gap(&it.rect, &cr) <= stack_gap)
+                        {
+                            chosen.push(j);
+                            queue.push(j);
+                        }
+                    }
+                }
+            }
+            if chosen.is_empty() {
+                return Err(MathError::Unsupported);
+            }
+            // 説明の文字の候補：ベースラインが波括弧の反対の側にあり、波括弧から本文のフォントサイズ以内の要素。
+            let mut notes: Vec<usize> = (0..items.len())
+                .filter(|j| !pieces.contains(j) && !chosen.contains(j))
+                .filter(|&j| {
+                    items.get(j).is_some_and(|it| {
+                        let d = if brace.under {
+                            i64::from(it.baseline) - by
+                        } else {
+                            by - i64::from(it.baseline)
+                        };
+                        d > 0 && d <= reach && !self.is_brace_piece(it)
+                    })
+                })
+                .collect();
+            notes.sort_by_key(|&j| items.get(j).map_or(0, |it| it.rect.x));
+            // 横の隙間で固まりに分け、中央が波括弧の横の範囲にある固まりだけを残す。
+            let mut note: Vec<usize> = Vec::new();
+            let mut cluster: Vec<usize> = Vec::new();
+            let mut right: Option<i64> = None;
+            let flush = |cluster: &mut Vec<usize>, note: &mut Vec<usize>, items: &[Item]| {
+                let l = cluster
+                    .iter()
+                    .filter_map(|&j| items.get(j))
+                    .map(|it| it.rect.x)
+                    .min();
+                let r = cluster
+                    .iter()
+                    .filter_map(|&j| items.get(j))
+                    .map(|it| it.rect.right())
+                    .max();
+                if let (Some(l), Some(r)) = (l, r)
+                    && in_span(i64::from(detect::mid(l, r)))
+                {
+                    note.append(cluster);
+                }
+                cluster.clear();
+            };
+            for &j in &notes {
+                let Some(it) = items.get(j) else { continue };
+                if right.is_some_and(|r| i64::from(it.rect.x) - r > neighbor) {
+                    flush(&mut cluster, &mut note, items);
+                }
+                cluster.push(j);
+                right = Some(right.map_or(i64::from(it.rect.right()), |r| {
+                    r.max(i64::from(it.rect.right()))
+                }));
+            }
+            flush(&mut cluster, &mut note, items);
+            // 説明の文字の添字（`f(r_\phi, \pi_\text{ref})` の φ と ref）は、波括弧から本文のフォントサイズより離れることがあるので、
+            // 選んだ説明の文字と縦の隙間が 0.5 倍以内、横の隙間が 0.5 倍以内の、本文より小さい要素を続けて足す（DPO の式 (10)、2026-12-07）。
+            let mut changed = !note.is_empty();
+            while changed {
+                changed = false;
+                for j in 0..items.len() {
+                    if pieces.contains(&j) || chosen.contains(&j) || note.contains(&j) {
+                        continue;
+                    }
+                    let Some(it) = items.get(j) else { continue };
+                    let far_side = if brace.under {
+                        i64::from(it.baseline) > by
+                    } else {
+                        i64::from(it.baseline) < by
+                    };
+                    if !far_side || !detect::smaller(it.size, self.body) || self.is_brace_piece(it)
+                    {
+                        continue;
+                    }
+                    let near_note = note.iter().filter_map(|&k| items.get(k)).any(|n| {
+                        let hgap = (i64::from(it.rect.x) - i64::from(n.rect.right()))
+                            .max(i64::from(n.rect.x) - i64::from(it.rect.right()));
+                        hgap <= neighbor && vertical_gap(&it.rect, &n.rect) <= stack_gap
+                    });
+                    if near_note {
+                        note.push(j);
+                        changed = true;
+                    }
+                }
+            }
+
+            let body_items: Vec<Item> = chosen
+                .iter()
+                .filter_map(|&j| items.get(j).copied())
+                .collect();
+            let note_items: Vec<Item> =
+                note.iter().filter_map(|&j| items.get(j).copied()).collect();
+            let mut parts = body_items.clone();
+            parts.extend(note_items.iter().copied());
+            parts.extend(pieces.iter().filter_map(|&j| items.get(j).copied()));
+            let base = {
+                let gs: Vec<G<'a>> = body_items
+                    .iter()
+                    .filter_map(|p| self.glyph_of(p).copied())
+                    .collect();
+                detect::reference_baseline(&gs).map(|(y, _)| y)
+            };
+            let size = body_items.iter().map(|x| x.size).max().unwrap_or(self.body);
+            let body_id = self.child(body_items, depth);
+            let cmd = tex::command_index(if brace.under {
+                b"underbrace"
+            } else {
+                b"overbrace"
+            })
+            .ok_or(MathError::Unsupported)?;
+            let group = self.alloc(Node::Group(cmd, body_id));
+            let id = if note_items.is_empty() {
+                group
+            } else {
+                let note_id = self.child(note_items, depth);
+                if brace.under {
+                    self.alloc(Node::Scripts(group, Some(note_id), None))
+                } else {
+                    self.alloc(Node::Scripts(group, None, Some(note_id)))
+                }
+            };
+            let mut boxed = self.boxed(id, &parts, base, true);
+            boxed.size = size;
+            let mut rest: Vec<Item> = Vec::with_capacity(items.len());
+            for (j, x) in items.iter().enumerate() {
+                if !pieces.contains(&j) && !chosen.contains(&j) && !note.contains(&j) {
+                    rest.push(*x);
+                }
+            }
+            rest.push(boxed);
+            *items = rest;
+        }
+    }
+
+    /// 縦線 `items[k]` を含む、隙間なく続く縦線の列の左右の要素との横の隙間が、どちらも縦線のフォントサイズの 0.15 倍を
+    /// 超えるか（両隣があるときだけ）。`\mid\mid`（KL の `||`）は、関係の記号どうしの間に空白が入らず、外側だけが空くため。
+    fn spaced(&self, items: &[Item], k: usize) -> bool {
+        let Some(it) = items.get(k) else {
+            return false;
+        };
+        let gap = thresholds::SPACE_GAP.of(it.size);
+        let bar = |j: usize| {
+            items.get(j).is_some_and(|x| {
+                self.glyph_of(x)
+                    .is_some_and(|g| g.ch == Some('|') && g.kind != FontKind::LargeSymbol)
+            })
+        };
+        let touching = |a: usize, b: usize| match (items.get(a), items.get(b)) {
+            (Some(x), Some(y)) => i64::from(y.rect.x) - i64::from(x.rect.right()) <= gap,
+            _ => false,
+        };
+        let mut first = k;
+        while first > 0 && bar(first - 1) && touching(first - 1, first) {
+            first -= 1;
+        }
+        let mut last = k;
+        while bar(last + 1) && touching(last, last + 1) {
+            last += 1;
+        }
+        let (Some(prev), Some(a), Some(b), Some(next)) = (
+            first.checked_sub(1).and_then(|p| items.get(p)),
+            items.get(first),
+            items.get(last),
+            items.get(last + 1),
+        ) else {
+            return false;
+        };
+        i64::from(a.rect.x) - i64::from(prev.rect.right()) > gap
+            && i64::from(next.rect.x) - i64::from(b.rect.right()) > gap
+    }
+
+    /// 横に置いた波括弧の部品になりうる CMEX の字形か。
+    fn is_brace_piece(&self, it: &Item) -> bool {
+        self.glyph_of(it).is_some_and(|g| {
+            g.kind == FontKind::LargeSymbol
+                && g.ch.is_some_and(|c| matches!(c, '|' | '{' | 'z' | '}'))
+        })
     }
 
     /// 3. 根号：根号の字形の右上から始まる Rule の下の字形を中身にする。
@@ -1126,9 +1506,21 @@ impl<'a> Builder<'a> {
                     && g.ch.is_some_and(|c| c.is_ascii_alphabetic())
             })
         };
+        // CMR でない本文の立体のフォント（Times など）の句読点は、数式の字形ではなく `\text{…}` の中の文字なので、
+        // 英字に続けば語に入れる。入れないと語の後ろの空白が句読点の前に入り、`Thm. 1` が `Thm.1` になったため
+        // （DPO の式 (9) の説明の文字、2026-12-07）。
+        // ハイフンは、後ろに英字が続くときだけ語に入れる（`\text{GPU-h}`。入れないと数式の `-` になり、マイナスとして描かれる）。
+        let text_punct = |it: &Item, next: Option<&Item>| {
+            self.glyph_of(it).is_some_and(|g| {
+                g.kind == (FontKind::BodyUpright { cmr: false })
+                    && g.ch.is_some_and(|c| {
+                        matches!(c, '.' | ',' | ';' | ':') || c == '-' && next.is_some_and(upright)
+                    })
+            })
+        };
         let mut n = 0;
         while let Some(it) = items.get(k + n) {
-            if !upright(it) {
+            if !(upright(it) || n > 0 && text_punct(it, items.get(k + n + 1))) {
                 break;
             }
             if n > 0 {
@@ -1439,8 +1831,12 @@ impl<'a> Builder<'a> {
                             })
                         };
                         let mut text = Vec::with_capacity(word.len() + 2);
+                        // 前の語の `\text{…}` が空白で終わっていれば、空白を重ねない（`\text{higher }\text{ weight}` が 2 つ分空くため）。
+                        let after_space = matches!(out.last(), Some(Entry::Node(id))
+                            if matches!(self.tree.nodes.get(*id), Some(Node::Text(t)) if t.last() == Some(&b' ')));
                         if k > 0
                             && gap_before
+                            && !after_space
                             && ordinary(k.checked_sub(1).and_then(|p| items.get(p)))
                         {
                             text.push(b' ');
@@ -1485,6 +1881,9 @@ impl<'a> Builder<'a> {
                 }
                 _ => {
                     let entry = match symbols::lookup(g.kind, g.text) {
+                        // 縦線の左右に、関係の記号の空白（本文のフォントサイズの 0.15 倍を超える隙間）があれば `\mid` にする。
+                        // `|` のままでは KaTeX が空白を入れず、`π(y | x)` が `π(y|x)` と詰まって描かれたため（DPO の式、2026-12-07）。
+                        Sym::Char(b'|') if self.spaced(items, k) => Entry::Node(self.cmd(b"mid")?),
                         Sym::Char(b) => Entry::Node(self.alloc(Node::Char(b))),
                         Sym::Escaped(b) => Entry::Node(self.alloc(Node::Escaped(b))),
                         Sym::Cmd(name) | Sym::LargeOp(name) => Entry::Node(self.cmd(name)?),
@@ -1493,7 +1892,12 @@ impl<'a> Builder<'a> {
                             let idx = tex::command_index(cmd).ok_or(MathError::Unsupported)?;
                             Entry::Node(self.alloc(Node::Group(idx, ch)))
                         }
-                        Sym::Delim(d, left, size) => Entry::Delim(d, left, size),
+                        Sym::Delim(d, left, size) => Entry::Delim(
+                            d,
+                            left,
+                            size,
+                            g.ch.and_then(symbols::cmex_delim_depth_tenths).is_some(),
+                        ),
                         Sym::Text | Sym::Accent(_) => {
                             Entry::Node(self.alloc(Node::Text(g.text.to_vec())))
                         }
@@ -1518,21 +1922,37 @@ impl<'a> Builder<'a> {
                         v.push(id);
                     }
                 }
-                Entry::Delim(d, true, size) => {
+                Entry::Delim(d, true, size, known) => {
                     if frames.len() > limits::MAX_MATH_DEPTH {
                         return Err(MathError::TooDeep);
                     }
-                    frames.push((Some((d, size)), Vec::new()));
+                    frames.push((Some((d, size, known)), Vec::new()));
                 }
-                Entry::Delim(d, false, size) => {
+                Entry::Delim(d, false, size, known) => {
                     if frames.len() > 1 {
-                        let Some((Some((left, _)), inner)) = frames.pop() else {
+                        let Some((Some((left, left_size, left_known)), inner)) = frames.pop()
+                        else {
                             return Err(MathError::Unsupported);
                         };
-                        let row = self.alloc(Node::Row(inner));
-                        let id = self.alloc(Node::LeftRight(left, row, d));
+                        // 左右とも文字コードから大きさの分かる区切りなら、`\left` と `\right` ではなく、PDF と同じ大きさの
+                        // `\biggl[` と `\biggr]` にする。`\left` と `\right` は中身の高さに合わせて伸び、
+                        // `\underbrace` の説明の文字まで囲む大きな括弧になったため（DPO の式 (7) と (10)、2026-12-07）。
+                        let ids = if left_known && known {
+                            let lc = tex::command_index(symbols::sized_command(left_size, true))
+                                .ok_or(MathError::Unsupported)?;
+                            let rc = tex::command_index(symbols::sized_command(size, false))
+                                .ok_or(MathError::Unsupported)?;
+                            let mut ids = Vec::with_capacity(inner.len() + 2);
+                            ids.push(self.alloc(Node::Sized(lc, left, true)));
+                            ids.extend(inner);
+                            ids.push(self.alloc(Node::Sized(rc, d, false)));
+                            ids
+                        } else {
+                            let row = self.alloc(Node::Row(inner));
+                            vec![self.alloc(Node::LeftRight(left, row, d))]
+                        };
                         if let Some((_, v)) = frames.last_mut() {
-                            v.push(id);
+                            v.extend(ids);
                         }
                     } else {
                         let c = tex::command_index(symbols::sized_command(size, false))
@@ -1551,7 +1971,7 @@ impl<'a> Builder<'a> {
                 break;
             };
             let mut ids = Vec::with_capacity(inner.len() + 1);
-            if let Some((d, size)) = open {
+            if let Some((d, size, _)) = open {
                 let c = tex::command_index(symbols::sized_command(size, true))
                     .ok_or(MathError::Unsupported)?;
                 ids.push(self.alloc(Node::Sized(c, d, true)));
@@ -1566,10 +1986,11 @@ impl<'a> Builder<'a> {
 }
 
 /// 開いた区切り（なければ外側）と、その中身の箱。
-type Frame = (Option<(Delim, symbols::DelimSize)>, Vec<usize>);
+type Frame = (Option<(Delim, symbols::DelimSize, bool)>, Vec<usize>);
 
 /// [`Builder::make_nodes`] の結果の要素。
 enum Entry {
     Node(usize),
-    Delim(Delim, bool, symbols::DelimSize),
+    /// 区切り（区切り、左か、大きさ、大きさが文字コードから分かるか）。
+    Delim(Delim, bool, symbols::DelimSize, bool),
 }
