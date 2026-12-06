@@ -1,0 +1,31 @@
+% 1 段組みの論文で、題名の脚注と本文の脚注を確かめる（設計書 7 章「脚注」）。
+% 1 ページ目の下端には、著者名の \thanks の脚注（∗ と †。∗ は 2 人の著者から指す）と、記号のない学会名の行と、
+% 序論の語から番号で指す本文の脚注 1 を刷る。
+% 2 ページ目には、短い本文の脚注 2 と 3（字下げがそろって 1 つの段落の候補にまとまる）と、語の後ろに空白を置いて付けた脚注 4 を刷る。
+% 文章はすべて fixture のために書いた。
+% コアの単体テスト（crates/pdf2html-core/tests/fixtures.rs）が、抽出した fixtures/extracted/footnotes.json を使う。
+\pdftrailerid{pdf2html-footnotes}
+\documentclass[10pt]{article}
+\usepackage[letterpaper,margin=1.25in]{geometry}
+\newcommand{\filler}{The sentences in this paragraph were written for the fixture only, and they keep the line full so that the paragraph runs over several lines of the page. }
+\title{Notes at the Foot of the Page}
+\author{Alice Example\thanks{Equal contribution. The order of the names was decided by a coin.}
+  \and Bob Example\footnotemark[1]
+  \and Carol Example\thanks{Work done while visiting the Example Lab.}}
+\date{}
+\begin{document}
+\maketitle
+{\let\thefootnote\relax\footnotetext{Fixture Conference on Page Layout (FCPL 2026), Nowhere.}}
+\begin{abstract}
+This abstract was written for the fixture. The paper below carries notes for the title, notes for the body, and a mark placed after a space.
+\end{abstract}
+\section{Introduction}
+The first paragraph of the body has a numbered note on the first page\footnote{The first body note sits on the first page and is pointed to from this sentence.} and goes on for a while. \filler\filler\filler
+
+The second paragraph closes the first page. \filler\filler\filler\filler\filler\filler\filler\filler\filler\filler\filler\filler\filler\filler\filler
+\newpage
+\section{Method}
+The method has two short notes, one here\footnote{A short note.} and one there\footnote{Another short note.} in the same sentence. \filler\filler\filler
+
+The last paragraph ends with a mark after a space \footnote{This note is pointed to by a mark that follows a space.}. \filler\filler\filler
+\end{document}

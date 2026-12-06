@@ -243,12 +243,14 @@ fn empty_doc() -> Document {
     Document {
         title: Vec::new(),
         authors: Vec::new(),
+        title_notes: Vec::new(),
         abstract_blocks: Vec::new(),
         sections: Vec::new(),
         math: Vec::new(),
         figures: Vec::new(),
         tables: Vec::new(),
         references: Vec::new(),
+        footnotes: Vec::new(),
         glyph_count: 0,
         excluded: ExcludedCounts::default(),
     }
@@ -650,7 +652,7 @@ mod safety {
                         prop_assert!(allowed.contains(&target.as_bytes().to_vec()));
                         joined.extend_from_slice(text);
                     }
-                    Inline::Math(_) => {}
+                    Inline::Math(_) | Inline::FootnoteRef { .. } => {}
                 }
             }
             prop_assert_eq!(joined, s.into_bytes());

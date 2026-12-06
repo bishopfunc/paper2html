@@ -3,8 +3,8 @@
 
 use super::*;
 use crate::types::{
-    ExcludedCounts, FigureItem, FigureKind, Heading, IdKind, MathItem, MathSpan, Reference, Region,
-    Section, TableCell, TableRow,
+    ExcludedCounts, FigureItem, FigureKind, Footnote, Heading, IdKind, MathItem, MathSpan,
+    Reference, Region, Section, TableCell, TableRow,
 };
 use proptest::prelude::*;
 
@@ -20,12 +20,14 @@ fn empty_doc() -> Document {
     Document {
         title: Vec::new(),
         authors: Vec::new(),
+        title_notes: Vec::new(),
         abstract_blocks: Vec::new(),
         sections: Vec::new(),
         math: Vec::new(),
         figures: Vec::new(),
         tables: Vec::new(),
         references: Vec::new(),
+        footnotes: Vec::new(),
         glyph_count: 0,
         excluded: ExcludedCounts::default(),
     }
@@ -426,4 +428,56 @@ proptest! {
     fn sanitize_の出力は正しい_utf8_になる(bytes in prop::collection::vec(any::<u8>(), 0..64)) {
         prop_assert!(String::from_utf8(sanitize(&bytes)).is_ok());
     }
+}
+
+#[test]
+fn 題名の脚注を先頭に本文の脚注を囲みに書き右肩の記号を上付きのリンクにする() {
+    let note = |n: usize, label: &str, body: &str| Footnote {
+        id: Id::numbered(IdKind::Footnote, b"", n),
+        label: label.as_bytes().to_vec(),
+        page: 0,
+        body: vec![text(body)],
+    };
+    let mut doc = empty_doc();
+    doc.footnotes = vec![
+        note(1, "∗", "Equal."),
+        note(2, "", "A <venue>."),
+        note(3, "1", "Body."),
+    ];
+    doc.title_notes = vec![0, 1];
+    doc.abstract_blocks = vec![Block::Paragraph(vec![text("Abs")])];
+    doc.sections = vec![Section {
+        heading: None,
+        blocks: vec![
+            Block::Paragraph(vec![
+                text("word"),
+                Inline::FootnoteRef {
+                    label: b"1".to_vec(),
+                    page: 0,
+                    target: Some(Id::numbered(IdKind::Footnote, b"", 3)),
+                },
+                text(" and"),
+                Inline::FootnoteRef {
+                    label: b"\xe2\x80\xa0".to_vec(),
+                    page: 0,
+                    target: None,
+                },
+            ]),
+            Block::Footnotes(vec![2]),
+        ],
+    }];
+    let html = String::from_utf8(render_document(&doc)).expect("UTF-8");
+    assert_eq!(
+        html,
+        concat!(
+            r#"<div class="title-notes">"#,
+            r#"<p class="footnote" id="fn-1" data-testid="viewer-footnote"><sup class="footnote-mark">∗</sup>Equal.</p>"#,
+            r#"<p class="footnote" id="fn-2" data-testid="viewer-footnote">A &lt;venue&gt;.</p>"#,
+            r#"</div>"#,
+            r#"<section class="abstract"><p data-testid="viewer-paragraph">Abs</p></section>"#,
+            r##"<section><p data-testid="viewer-paragraph">word<sup class="footnote-ref"><a href="#fn-3">1</a></sup> and<sup class="footnote-ref">†</sup></p>"##,
+            r#"<div class="footnotes"><p class="footnote" id="fn-3" data-testid="viewer-footnote"><sup class="footnote-mark">1</sup>Body.</p></div>"#,
+            r#"</section>"#,
+        )
+    );
 }

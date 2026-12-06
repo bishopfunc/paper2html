@@ -23,7 +23,8 @@
 //! | 10 | [`headings::detect`]、[`headings::front_matter`]、[`headings::assign_ids`] | 7 章「目次と見出し」 | コアの文字の流れ |
 //! | 10a | [`refs::find_references`]（参考文献の節の行を項目に分ける。項目の本文も 11 の関数で組み立てる。見出しと最後の項目の間の図と表は、見出しの直前の節の末尾に移す） | 7 章「参考文献の一覧」 | 図・表・参考文献 |
 //! | 11 | [`math::find_inline`]、[`math::assemble`]、[`paragraph::inlines`]（段落ごと） | 7 章「数式の TeX 化」、「段組みと読み順の復元」の 10 | 数式、コアの文字の流れ |
-//! | 12 | [`refs::link`] | 7 章「参考文献と相互参照のリンク」 | 図・表・参考文献 |
+//! | 11a | [`math::find_marks`]（段落ごと。右肩の記号を [`paragraph::inlines`] に渡す） | 7 章「右肩の記号とリンク」 | コアの文字の流れ |
+//! | 12 | [`notes::link`]、[`refs::link`] | 7 章「脚注」「参考文献と相互参照のリンク」 | コアの文字の流れ、図・表・参考文献 |
 //! | 13 | [`html::render_document`]、[`output::build`] | 5 章「変換の出力」「HTML のエスケープと許可するタグ」 | 土台 |
 //!
 //! しきい値は [`thresholds`]、上限は [`limits`] に集める（設計書 4 章「コアの書き方」）。
@@ -43,6 +44,7 @@ pub mod layout;
 pub mod limits;
 pub mod lines;
 pub mod math;
+pub mod notes;
 pub mod order;
 pub mod output;
 pub mod paragraph;
@@ -61,8 +63,8 @@ pub use output::ConvertOutput;
 pub use types::Input;
 
 use types::{
-    Block, Document, DraftBlock, ExcludedCounts, FigureItem, FigureKind, Heading, IdKind, Inline,
-    MathItem, Reference, Region, Section, TableCell, TableContent, TableItem, TableRow,
+    Block, Document, DraftBlock, ExcludedCounts, FigureItem, FigureKind, Footnote, Heading, IdKind,
+    Inline, MathItem, Reference, Region, Section, TableCell, TableContent, TableItem, TableRow,
 };
 
 /// 上限を超えた項目（設計書 6 章「上限」、13 章）。viewer がエラーの文言の括弧の中に出す。
@@ -194,12 +196,14 @@ pub fn convert(input: &Input) -> Result<ConvertOutput, ConvertError> {
         doc: Document {
             title: Vec::new(),
             authors: Vec::new(),
+            title_notes: Vec::new(),
             abstract_blocks: Vec::new(),
             sections: Vec::new(),
             math: Vec::new(),
             figures: Vec::new(),
             tables: Vec::new(),
             references: Vec::new(),
+            footnotes: Vec::new(),
             glyph_count: input.glyphs.len() as u64,
             excluded: ExcludedCounts {
                 skipped_by_extractor: input
@@ -340,8 +344,19 @@ pub fn convert(input: &Input) -> Result<ConvertOutput, ConvertError> {
             }
             continue;
         }
+        // 続く脚注は 1 つの囲みにまとめる（設計書 7 章「題名の脚注と本文の脚注」）。題名の脚注は notes::link が外す。
+        if let DraftBlock::Footnote(f) = draft {
+            let k = b.push_footnote(f);
+            let follows = i > 0 && matches!(drafts.get(i - 1), Some(DraftBlock::Footnote(_)));
+            match current.blocks.last_mut() {
+                Some(Block::Footnotes(v)) if follows => v.push(k),
+                _ => current.blocks.push(Block::Footnotes(vec![k])),
+            }
+            continue;
+        }
         let block = match draft {
             DraftBlock::Lines(g) => Block::Paragraph(b.inline_content(g)),
+            DraftBlock::Footnote(_) => continue,
             DraftBlock::DisplayMath(span) => b.push_display_math(span),
             DraftBlock::Figure(k) => match figure_block.get(*k) {
                 Some(block) => block.clone(),
@@ -363,6 +378,7 @@ pub fn convert(input: &Input) -> Result<ConvertOutput, ConvertError> {
     }
 
     let mut doc = b.doc;
+    notes::link(&mut doc, !front.title.is_empty());
     refs::link(&mut doc);
 
     let html = html::render_document(&doc);
@@ -398,7 +414,21 @@ impl Builder<'_> {
             .iter()
             .filter_map(|&k| self.doc.math.get(k).map(|m| (k, &m.span)))
             .collect();
-        paragraph::inlines(self.input, group, &refs, &self.words)
+        let marks = math::find_marks(self.input, group, self.body_size);
+        paragraph::inlines(self.input, group, &refs, &marks, &self.words)
+    }
+
+    /// 脚注を `doc.footnotes` に足し、その位置を返す。ID は [`notes::link`] が付け直す。
+    fn push_footnote(&mut self, draft: &types::FootnoteDraft) -> usize {
+        let body = self.inline_content(&draft.group);
+        let index = self.doc.footnotes.len();
+        self.doc.footnotes.push(Footnote {
+            id: types::Id::numbered(IdKind::Footnote, b"", index + 1),
+            label: draft.label.clone(),
+            page: draft.group.page,
+            body,
+        });
+        index
     }
 
     /// 数式を組み立てて `doc.math` に足し、その位置を返す。組み立てに失敗した数式の字形は除いた字形に数える。

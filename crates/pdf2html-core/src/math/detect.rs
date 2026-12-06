@@ -220,10 +220,32 @@ fn footnote_marks(glyphs: &[G<'_>], baseline: Coord, body: Coord) -> Vec<bool> {
             if let (Some(p), Some(before), Some(adj)) =
                 (prev, k.checked_sub(1).and_then(|j| glyphs.get(j)), adjacent)
             {
-                let near = gap(adj, first) <= thresholds::SPACE_GAP.of(first.size.max(adj.size));
+                // 語のすぐ後ろ（句読点をはさまない）の数字だけの記号なら、空白ほどの空きも許す（`gradients ⁴.`）。
+                // 後ろが行末か句読点か空きのときだけにし、`exp ∗(…)` のような数式の続きを記号にしない。
+                let digits = glyphs
+                    .get(start..end)
+                    .is_some_and(|r| r.iter().all(is_digit));
+                let after_ok = match glyphs.get(end) {
+                    None => true,
+                    Some(next) => {
+                        matches!(next.ch, Some('.' | ',' | ';' | ':' | ')'))
+                            || glyphs.get(end - 1).is_some_and(|last| {
+                                gap(last, next) > thresholds::SPACE_GAP.of(next.size)
+                            })
+                    }
+                };
+                let spaced = k == start - 1
+                    && digits
+                    && after_ok
+                    && thresholds::FOOTNOTE_MARK_SPACE.le(gap(adj, first), i64::from(body));
+                let near =
+                    gap(adj, first) <= thresholds::SPACE_GAP.of(first.size.max(adj.size)) || spaced;
                 let pair = gap(before, p) <= thresholds::SPACE_GAP.of(p.size);
-                word_before =
-                    near && p.is_letter() && before.is_letter() && pair && !p.kind.is_math();
+                // 句読点をはさんだ閉じ括弧の後ろ（`[Macrini et al. 2011].²`）。句読点の後ろの上付きは数式としては読めない。
+                let closing = k + 2 == start && matches!(p.ch, Some(')' | ']'));
+                word_before = near
+                    && ((p.is_letter() && before.is_letter() && pair && !p.kind.is_math())
+                        || closing);
             }
         }
         // 行の先頭にあり、すぐ後ろに英字が続くもの（脚注の本文の先頭の記号）。
@@ -614,6 +636,28 @@ fn bbox(glyphs: &[&G<'_>]) -> Option<Rect> {
         });
     }
     r
+}
+
+/// 段落の行から、右肩の記号（脚注か所属の記号）の字形の続きを見つける（設計書 7 章「右肩の記号とリンク」）。
+pub(crate) fn find_marks(input: &Input, group: &LineGroup, body: Coord) -> Vec<Vec<usize>> {
+    let mut out = Vec::new();
+    for line in &group.lines {
+        let glyphs = line_glyphs(input, line);
+        let baseline = reference_baseline(&glyphs).map_or(0, |(y, _)| y);
+        let marks = footnote_marks(&glyphs, baseline, body);
+        let mut run: Vec<usize> = Vec::new();
+        for (g, &m) in glyphs.iter().zip(&marks) {
+            if m {
+                run.push(g.id);
+            } else if !run.is_empty() {
+                out.push(core::mem::take(&mut run));
+            }
+        }
+        if !run.is_empty() {
+            out.push(run);
+        }
+    }
+    out
 }
 
 /// 段落の行から、インライン数式の字形の続きを見つける（設計書 7 章「数式の字形の見分け方」「別行数式とインライン数式」）。

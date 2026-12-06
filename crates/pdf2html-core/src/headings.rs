@@ -78,7 +78,13 @@ pub fn detect(input: &Input, blocks: &[DraftBlock], body_size: i32) -> Vec<Optio
     let mut after_refs = false;
     let mut last: BTreeMap<NumberKind, Vec<u32>> = BTreeMap::new();
     for (i, block) in blocks.iter().enumerate() {
-        let next_is_lines = matches!(blocks.get(i + 1), Some(DraftBlock::Lines(_)));
+        // 段の下端の脚注は飛ばして次のブロックを見る。段の最後の行の見出しの後ろに、その段の脚注が来るため。
+        let next_is_lines = matches!(
+            blocks
+                .get(i + 1..)
+                .and_then(|rest| rest.iter().find(|b| !matches!(b, DraftBlock::Footnote(_)))),
+            Some(DraftBlock::Lines(_))
+        );
         let cand = match block {
             DraftBlock::Lines(g) if next_is_lines && !title.contains(&i) => {
                 candidate(input, g, body_size, after_refs)

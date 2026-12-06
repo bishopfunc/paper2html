@@ -78,6 +78,17 @@ pub fn find_inline(input: &Input, group: &LineGroup, body_size: i32) -> Vec<Math
     detect::find_inline(input, group, body_size)
 }
 
+/// 段落の行から、右肩の記号（脚注か所属の記号）の字形の続きを見つける。
+///
+/// - 入力：検査済みの `input`、段落の行 `group`、本文のフォントサイズ `body_size`。
+/// - 出力：記号の続きごとの字形の番号（`Input::glyphs` の中の位置）の列（読み順）。続きは行をまたがない。
+///   [`find_inline`] は、ここで見つける字形を数式にしない。
+///
+/// 設計書 7 章「数式の字形の見分け方」の上付きの但し書きで見つける（7 章「右肩の記号とリンク」）。
+pub fn find_marks(input: &Input, group: &LineGroup, body_size: i32) -> Vec<Vec<usize>> {
+    detect::find_marks(input, group, body_size)
+}
+
 /// 1 つの数式の字形と Rule から TeX を組み立てる。
 ///
 /// - 入力：検査済みの `input`、数式 `span`、別行数式か `display`、本文のフォントサイズ `body_size`。
