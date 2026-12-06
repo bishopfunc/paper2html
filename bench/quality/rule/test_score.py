@@ -137,10 +137,11 @@ def test_同じ語の列なら差はない() -> None:
 # ---------------------------------------------------------------- 比の点
 
 
-def test_font_score_は表示の_px_と_PDF_の_pt_の_2_倍の比() -> None:
-    assert score.font_score(20.0, 10.0) == 1.0
-    # r = 22/20、1 − 2·log2(1.1)。
-    assert score.font_score(22.0, 10.0) == pytest.approx(1 - 2 * math.log2(1.1))
+def test_font_score_は表示の_px_と_PDF_の_pt_を_125_パーセントで見た大きさの比() -> None:
+    # 1 pt は 1.25 × 96/72 px で、10 pt は 50/3 px（ADR-0023）。
+    assert score.font_score(50 / 3, 10.0) == pytest.approx(1.0)
+    # r = 1.1、1 − 2·log2(1.1)。
+    assert score.font_score(50 / 3 * 1.1, 10.0) == pytest.approx(1 - 2 * math.log2(1.1))
     assert score.font_score(40.0, 10.0) == 0.0
     assert score.font_score(None, 10.0) is None
 
