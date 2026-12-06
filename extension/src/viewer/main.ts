@@ -17,7 +17,7 @@ import type { Extracted } from '../shared/layout.ts';
 import type { PdfjsResources } from '../shared/messages.ts';
 import { createCopyTex } from '../shared/dom/copy-tex.ts';
 import { setupReferenceCards } from '../shared/dom/reference-card.ts';
-import { linkAuthorMarks } from '../shared/dom/author-notes.ts';
+import { linkAuthorMarks, placeAuthorGrid } from '../shared/dom/author-notes.ts';
 import { buildArticle, buildToc } from './document-view.ts';
 import { errorMessage, type ViewerError } from './errors.ts';
 import { buildReaderDocument } from './export-reader.ts';
@@ -481,7 +481,8 @@ async function convertPdf(src: URL): Promise<void> {
     // 字の大きさは、図と画像にする数式の枠の幅を測る前に決める（設計書 9 章「字と図の大きさ」）。
     applyPaperSizes(ui.layout, paperSizes(output.fontSizes));
     ui.article.replaceChildren(article.fragment);
-    // 題名の見出しの著者名の右肩の記号を、題名の脚注へのリンクにする（上部のバーの著者はリンクにしない）。
+    // 本文の先頭の著者の格子を題名の見出しへ移し、著者名の右肩の記号を、題名の脚注へのリンクにする（上部のバーの著者はリンクにしない）。
+    placeAuthorGrid(ui.docAuthors, ui.article);
     linkAuthorMarks(ui.docAuthors, ui.article);
     // 写す項目の中の画像にする数式は、項目が画面から遠くても、カードを開いたときに描き始める。
     setupReferenceCards(ui.article, { prefix: 'viewer', onOpen: (item) => renderer?.renderWithin(item) });

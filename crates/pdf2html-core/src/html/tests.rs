@@ -13,6 +13,7 @@ fn text(s: &str) -> Inline {
         text: s.as_bytes().to_vec(),
         bold: false,
         italic: false,
+        mono: false,
     }
 }
 
@@ -144,6 +145,7 @@ fn 別行数式と図と表と参考文献を決めた形で書き出す() {
     doc.references.push(Reference {
         id: Id::new(IdKind::Bib, b"1").expect("ID"),
         label: b"[1]".to_vec(),
+        label_generated: false,
         body: vec![text("K.")],
     });
     doc.sections.push(Section {
@@ -267,6 +269,7 @@ fn arb_inline() -> impl Strategy<Value = Inline> {
                 text: s.into_bytes(),
                 bold,
                 italic,
+                mono: false,
             }
         }),
         (0usize..3).prop_map(Inline::Math),
@@ -353,6 +356,7 @@ fn arb_doc() -> impl Strategy<Value = Document> {
                 doc.references.push(Reference {
                     id: Id::numbered(IdKind::Bib, b"", 1),
                     label: label.into_bytes(),
+                    label_generated: false,
                     body: vec![text("x")],
                 });
                 doc.sections.push(Section {
@@ -478,6 +482,88 @@ fn 題名の脚注を先頭に本文の脚注を囲みに書き右肩の記号�
             r##"<section><p data-testid="viewer-paragraph">word<sup class="footnote-ref"><a href="#fn-3">1</a></sup> and<sup class="footnote-ref">†</sup></p>"##,
             r#"<div class="footnotes"><p class="footnote" id="fn-3" data-testid="viewer-footnote"><sup class="footnote-mark">1</sup>Body.</p></div>"#,
             r#"</section>"#,
+        )
+    );
+}
+
+#[test]
+fn 著者の欄の格子を段とセルと行の要素にし太字と等幅と上付きを付けて文字をエスケープする() {
+    use crate::authors::{AuthorCell, AuthorRow, AuthorSpan};
+    let span = |t: &str, bold: bool, mono: bool, sup: bool| AuthorSpan {
+        text: t.as_bytes().to_vec(),
+        bold,
+        italic: false,
+        mono,
+        sup,
+    };
+    let rows = vec![AuthorRow {
+        cells: vec![
+            AuthorCell {
+                lines: vec![
+                    vec![
+                        span("Ann <Lee>", true, false, false),
+                        span("∗", false, false, true),
+                    ],
+                    vec![span("a@b.c", false, true, false)],
+                ],
+            },
+            AuthorCell {
+                lines: vec![vec![span("Bo", true, false, false)]],
+            },
+        ],
+    }];
+    assert_eq!(
+        String::from_utf8(render_authors(&rows)).unwrap_or_default(),
+        concat!(
+            r#"<div class="authors"><div class="author-row">"#,
+            r#"<div class="author"><span class="author-line"><b>Ann &lt;Lee&gt;</b><sup>∗</sup></span> "#,
+            r#"<span class="author-line"><span class="mono">a@b.c</span></span></div> "#,
+            r#"<div class="author"><span class="author-line"><b>Bo</b></span></div>"#,
+            r#"</div></div>"#
+        )
+    );
+    assert!(render_authors(&[]).is_empty());
+}
+
+#[test]
+fn 等幅の文字列を_mono_の_span_にする() {
+    let mut doc = empty_doc();
+    doc.sections.push(Section {
+        heading: None,
+        blocks: vec![Block::Paragraph(vec![
+            text("Mail: "),
+            Inline::Text {
+                text: b"a@b.org".to_vec(),
+                bold: false,
+                italic: false,
+                mono: true,
+            },
+        ])],
+    });
+    assert_eq!(
+        String::from_utf8(render_document(&doc)).unwrap_or_default(),
+        r#"<section><p data-testid="viewer-paragraph">Mail: <span class="mono">a@b.org</span></p></section>"#
+    );
+}
+
+#[test]
+fn コアが作ったラベルの参考文献の項目にはぶら下げの_class_を付ける() {
+    let mut doc = empty_doc();
+    doc.references.push(Reference {
+        id: Id::numbered(IdKind::Bib, b"", 1),
+        label: b"[Kim, 2018]".to_vec(),
+        label_generated: true,
+        body: vec![text("Kim. 2018.")],
+    });
+    doc.sections.push(Section {
+        heading: None,
+        blocks: vec![Block::References(vec![0])],
+    });
+    assert_eq!(
+        String::from_utf8(render_document(&doc)).unwrap_or_default(),
+        concat!(
+            r#"<section><ol class="references"><li id="bib-1" class="reference-hanging" data-testid="viewer-reference">"#,
+            r#"<span class="reference-label">[Kim, 2018]</span> Kim. 2018.</li></ol></section>"#
         )
     );
 }

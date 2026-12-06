@@ -325,25 +325,66 @@ body {
   text-align: center;
 }
 
+/* 論文の題名は、PDF の題名と同じく本文のセリフ体の太字にする（設計書 9 章「表示の状態」の題名の見出し）。大きさはトークンのまま。 */
 .doc-title {
   margin: 0 0 var(--space-3);
-  font-family: var(--font-heading);
+  font-family: var(--font-body);
   font-size: var(--font-size-doc-title);
   font-style: normal;
-  font-weight: var(--font-weight-regular);
+  font-weight: var(--font-weight-heading);
   line-height: var(--line-height-tight);
   overflow-wrap: anywhere;
   text-wrap: balance;
 }
 
+/* 著者の欄の字は本文の字と同じ大きさにする（PDF の著者の欄は本文と同じか少し大きい字で組まれる）。 */
 .doc-authors {
   margin: 0;
+  font-size: var(--paper-font-size, var(--font-size-body));
+  line-height: var(--line-height-tight);
   overflow-wrap: anywhere;
 }
 
+/* 著者の欄の格子（コアの div.authors を shared/dom/author-notes.ts が移したもの）。
+ * 段ごとにセルを中央にそろえて横に並べ、セルの中の行（名前、所属、メール）は縦に積んで中央にそろえる。 */
+.authors {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.author-row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--space-2) var(--space-5);
+}
+
+.author {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  min-width: 0;
+}
+
+.author-line {
+  display: block;
+}
+
+.authors sup {
+  font-size: 0.7em;
+  line-height: 0;
+}
+
+.mono {
+  font-family: var(--font-mono);
+  font-size: 0.9em;
+}
+
 /* 著者名の右肩の記号から題名の脚注へのリンク（shared/dom/author-notes.ts。設計書 9 章「表示の状態」の題名の見出し）。 */
+/* 記号は PDF と同じ文字の色のままにし、ホバーとフォーカスで初めてリンクの色にする。 */
 .doc-authors a {
-  color: var(--color-accent);
+  color: inherit;
   text-decoration: none;
   transition: color var(--duration) var(--ease-out);
 }
@@ -457,11 +498,20 @@ body {
   margin-top: var(--space-1);
 }
 
-/* 題名の脚注は、題名の見出しのすぐ下に、概要と同じ幅で淡い色にして左にそろえる。 */
+/* 題名の脚注は、題名の見出しのすぐ下に、概要と同じ幅で淡い色にして左にそろえる。
+ * PDF の脚注の欄と同じく、最初の脚注の上に短い線を引く。 */
 .title-notes {
   max-width: var(--abstract-max);
   margin: 0 auto var(--space-5);
   color: var(--color-text-muted);
+}
+
+.title-notes > .footnote:first-child::before {
+  display: block;
+  width: var(--footnote-rule-width);
+  margin-bottom: var(--space-1);
+  border-top: var(--border-width) solid var(--color-border-strong);
+  content: '';
 }
 
 /* 本文の脚注は、淡い面の角の丸い囲みにして本文と分ける。 */
@@ -654,19 +704,70 @@ figure:has(> table) figcaption {
 
 /* ---- 参考文献 ---- */
 
+/* 参考文献の字は、キャプションと同じく PDF のキャプションの字の本文に対する比にする（PDF の参考文献は本文より少し小さい字で組まれる）。
+ * 項目は PDF と同じくぶら下げで組む（設計書 9 章「表示の状態」の参考文献の一覧）。 */
 .references {
   padding-left: 0;
   list-style: none;
-  font-size: var(--font-size-caption);
+  font-size: calc(var(--paper-caption-ratio, 0.9375) * 1em);
 }
 
+/* 刷られたラベル（[12]）の項目は、ラベルを左に出し、2 行目からをラベルの幅だけ下げる。 */
 .references li {
   margin-bottom: var(--space-2);
+  padding-left: var(--reference-label-width);
+  text-indent: calc(-1 * var(--reference-label-width));
 }
 
 .reference-label {
-  margin-right: var(--space-2);
+  display: inline-block;
+  min-width: var(--reference-label-width);
+  text-indent: 0;
   font-variant-numeric: tabular-nums;
+}
+
+/* 項目の番号から項目自身へのリンク（shared/dom/reference-card.ts）は、PDF の番号と同じ文字の色のままにし、ホバーで初めてリンクの見た目にする。 */
+.article .reference-label a {
+  color: inherit;
+  text-decoration: none;
+}
+
+.article .reference-label a:hover,
+.article .reference-label a:focus-visible {
+  color: var(--color-accent-strong);
+  text-decoration: underline;
+}
+
+/* ラベルの刷られていない項目は、1 行目を左端から始めて 2 行目からを下げる。
+ * コアが作ったラベルは、項目にマウスを載せるかフォーカスしたときだけ、項目の左の余白に小さく出す。
+ * 広い画面では左の余白に目次が並ぶので、いつも出すと目次の文字に重なるため。 */
+.references li.reference-hanging {
+  position: relative;
+  padding-left: var(--reference-hang);
+  text-indent: calc(-1 * var(--reference-hang));
+}
+
+.reference-hanging > .reference-label {
+  position: absolute;
+  top: 0;
+  right: 100%;
+  z-index: 1;
+  min-width: 0;
+  margin-right: var(--space-2);
+  padding: 0 var(--space-1);
+  border-radius: var(--radius);
+  background: var(--color-surface);
+  color: var(--color-text-muted);
+  font-size: var(--font-size-xs);
+  line-height: var(--line-height-body);
+  white-space: nowrap;
+  opacity: 0;
+  transition: opacity var(--duration) var(--ease-out);
+}
+
+.reference-hanging:hover > .reference-label,
+.reference-hanging:focus-within > .reference-label {
+  opacity: 1;
 }
 
 /* ---- 動きを減らす設定 ---- */
@@ -680,7 +781,8 @@ figure:has(> table) figcaption {
   .button,
   .copy-tex,
   .toc-link,
-  .article a {
+  .article a,
+  .reference-hanging > .reference-label {
     transition: none;
   }
 }
@@ -705,5 +807,13 @@ figure:has(> table) figcaption {
 
   .equation {
     flex-wrap: wrap;
+  }
+
+  /* 狭い画面では左の余白がないので、作ったラベルも項目の先頭にいつも置く。 */
+  .reference-hanging > .reference-label {
+    position: static;
+    margin-right: var(--space-2);
+    padding: 0;
+    opacity: 1;
   }
 }

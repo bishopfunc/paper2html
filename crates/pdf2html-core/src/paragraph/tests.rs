@@ -266,10 +266,16 @@ fn 段のないページが続くときも図はページの順に置く() {
 fn inline_texts(out: &[Inline]) -> Vec<String> {
     out.iter()
         .map(|i| match i {
-            Inline::Text { text, bold, italic } => format!(
-                "{}{}{}",
+            Inline::Text {
+                text,
+                bold,
+                italic,
+                mono,
+            } => format!(
+                "{}{}{}{}",
                 if *bold { "b:" } else { "" },
                 if *italic { "i:" } else { "" },
+                if *mono { "m:" } else { "" },
                 String::from_utf8_lossy(text)
             ),
             Inline::Math(k) => format!("[math {k}]"),
@@ -332,6 +338,22 @@ fn ハイフンの前が_1_文字か次の行が大文字ならハイフンを�
 }
 
 #[test]
+fn 次の行が大文字でもつないだ語が語の途中に大文字のある語としてほかに現れるならハイフンを除く() {
+    let input = one_column(&[
+        (15, "Sam McCandlish and Sam Mc-"),
+        (0, "Candlish and the Euler-"),
+        (0, "Lagrange form."),
+    ]);
+    let g = single_group(&input);
+    let order = test_flow::reading_order(&input);
+    let words = hyphenated_words(&input, &order);
+    assert_eq!(
+        inline_texts(&inlines(&input, &g, &[], &[], &words)),
+        vec!["Sam McCandlish and Sam McCandlish and the Euler- Lagrange form."]
+    );
+}
+
+#[test]
 fn 合字を構成する文字に分ける() {
     let input = one_column(&[(0, "\u{FB01}nd e\u{FB00}ect \u{FB04}ow")]);
     let g = single_group(&input);
@@ -353,6 +375,26 @@ fn 太字と斜体の組が変わるところで文字列を分ける() {
     assert_eq!(
         inline_texts(&inlines(&input, &g, &[], &[], &HyphenWords::default())),
         vec!["b:Bold ", "plain ", "i:it"]
+    );
+}
+
+#[test]
+fn 等幅のフォントの字形の続きを等幅の文字列に分ける() {
+    let mut d = Doc::new();
+    d.page(400, 600);
+    d.styled("Mail:", 50 * PT, 100 * PT, 10 * PT, REGULAR);
+    // 4 番目の Font を等幅（CMTT10）にする。
+    d.styled("a@b.org", 80 * PT, 100 * PT, 10 * PT, 3);
+    d.styled("now", 120 * PT, 100 * PT, 10 * PT, REGULAR);
+    let mut input = d.build();
+    input.fonts.push(crate::types::Font {
+        name: b"CMTT10".to_vec(),
+        ..crate::types::Font::default()
+    });
+    let g = single_group(&input);
+    assert_eq!(
+        inline_texts(&inlines(&input, &g, &[], &[], &HyphenWords::default())),
+        vec!["Mail: ", "m:a@b.org ", "now"]
     );
 }
 

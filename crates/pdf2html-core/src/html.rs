@@ -17,13 +17,15 @@
 //! | 別行数式 | `<div class="equation" id="eq-…">` `<div class="math-display" data-math="番号" data-testid="viewer-math"></div>` `<span class="equation-number">(3)</span>` `</div>` |
 //! | 図と画像にする表 | `<figure id="fig-…">` `<div class="figure-frame" data-figure="番号" data-ratio="幅/高さ" data-testid="viewer-figure"></div>` `<figcaption>` `</figure>` |
 //! | HTML の表 | `<figure id="tab-…">` `<figcaption>` `<table data-testid="viewer-table">` `<thead>` `<tbody>` `</figure>` |
-//! | 参考文献 | `<ol class="references">` `<li id="bib-…" data-testid="viewer-reference">` `<span class="reference-label">` |
+//! | 参考文献 | `<ol class="references">` `<li id="bib-…" data-testid="viewer-reference">` `<span class="reference-label">`（ラベルをコアが作った項目は `<li id="bib-…" class="reference-hanging" …>`） |
 //! | 題名の脚注 | 先頭（概要より前）の `<div class="title-notes">` 脚注 `</div>` |
 //! | 本文の脚注 | `<div class="footnotes">` 脚注 `</div>` |
 //! | 脚注 | `<p class="footnote" id="fn-…" data-testid="viewer-footnote">` `<sup class="footnote-mark">記号</sup>` 本文 `</p>` |
 //! | 右肩の記号 | `<sup class="footnote-ref">`（指す脚注があれば中に `<a href="#fn-…">`） |
-//! | 太字、斜体、リンク | `<b>`、`<i>`、`<a href="#…">` |
+//! | 太字、斜体、等幅、リンク | `<b>`、`<i>`、`<span class="mono">`、`<a href="#…">` |
+//! | 著者の欄 | 先頭（題名の脚注より前）の `<div class="authors">` `<div class="author-row">` `<div class="author">` `<span class="author-line">` 行 `</span>` `</div>` `</div>` `</div>`。行の中は `<b>`、`<i>`、`<span class="mono">`、`<sup>` |
 
+use crate::authors::{AuthorRow, AuthorSpan};
 use crate::types::{Block, Document, Footnote, Id, Inline, TableItem};
 
 /// 使ってよいタグ（設計書 5 章の許可リスト）。
@@ -139,6 +141,18 @@ pub enum Class {
     FootnoteMark,
     /// 本文の右肩の記号。
     FootnoteRef,
+    /// 著者の欄の格子（題名の見出しの著者の欄に viewer と reader が移す）。
+    Authors,
+    /// 著者の欄の段。
+    AuthorRow,
+    /// 著者の欄のセル。
+    Author,
+    /// 著者の欄のセルの 1 行。
+    AuthorLine,
+    /// 等幅の字形の続き。
+    Mono,
+    /// ラベルが PDF に刷られていない参考文献の項目（ぶら下げインデントで組み、作ったラベルは左の余白に置く）。
+    ReferenceHanging,
 }
 
 impl Class {
@@ -159,6 +173,12 @@ impl Class {
             Class::Footnote => b"footnote",
             Class::FootnoteMark => b"footnote-mark",
             Class::FootnoteRef => b"footnote-ref",
+            Class::Authors => b"authors",
+            Class::AuthorRow => b"author-row",
+            Class::Author => b"author",
+            Class::AuthorLine => b"author-line",
+            Class::Mono => b"mono",
+            Class::ReferenceHanging => b"reference-hanging",
         }
     }
 }
@@ -424,14 +444,25 @@ fn index_u32(i: usize) -> u32 {
 fn write_inlines(w: &mut HtmlWriter, inlines: &[Inline]) {
     for inline in inlines {
         match inline {
-            Inline::Text { text, bold, italic } => {
+            Inline::Text {
+                text,
+                bold,
+                italic,
+                mono,
+            } => {
                 if *bold {
                     w.open(Tag::B, &[]);
                 }
                 if *italic {
                     w.open(Tag::I, &[]);
                 }
+                if *mono {
+                    w.open(Tag::Span, &[Attr::Class(Class::Mono)]);
+                }
                 w.text(text);
+                if *mono {
+                    w.close();
+                }
                 if *italic {
                     w.close();
                 }
@@ -619,7 +650,18 @@ fn write_block(w: &mut HtmlWriter, doc: &Document, block: &Block) {
                 let Some(r) = doc.references.get(ri) else {
                     continue;
                 };
-                w.open(Tag::Li, &[Attr::Id(&r.id), Attr::TestId(TestId::Reference)]);
+                if r.label_generated {
+                    w.open(
+                        Tag::Li,
+                        &[
+                            Attr::Id(&r.id),
+                            Attr::Class(Class::ReferenceHanging),
+                            Attr::TestId(TestId::Reference),
+                        ],
+                    );
+                } else {
+                    w.open(Tag::Li, &[Attr::Id(&r.id), Attr::TestId(TestId::Reference)]);
+                }
                 if !r.label.is_empty() {
                     w.open(Tag::Span, &[Attr::Class(Class::ReferenceLabel)]);
                     w.text(&r.label);
@@ -632,6 +674,68 @@ fn write_block(w: &mut HtmlWriter, doc: &Document, block: &Block) {
             w.close();
         }
         Block::Footnotes(items) => write_footnotes(w, doc, Class::Footnotes, items),
+    }
+}
+
+/// 著者の欄の格子（[`crate::authors::grid`]）を HTML に書き出す。段がなければ空。
+///
+/// 本文の HTML（[`render_document`]）の先頭に置き、viewer と reader が題名の見出しの著者の欄に移す（設計書 9 章「表示の状態」の題名の見出し）。
+pub fn render_authors(rows: &[AuthorRow]) -> Vec<u8> {
+    let mut w = HtmlWriter::new();
+    if rows.iter().all(|r| r.cells.is_empty()) {
+        return w.finish();
+    }
+    // 段、セル、行の間に空白を 1 つ置く。textContent（上部のバーと同じく文字だけを読む読み上げや検索）で、名前がつながらないようにするため。
+    w.open(Tag::Div, &[Attr::Class(Class::Authors)]);
+    for (ri, row) in rows.iter().filter(|r| !r.cells.is_empty()).enumerate() {
+        if ri > 0 {
+            w.text(b" ");
+        }
+        w.open(Tag::Div, &[Attr::Class(Class::AuthorRow)]);
+        for (ci, cell) in row.cells.iter().enumerate() {
+            if ci > 0 {
+                w.text(b" ");
+            }
+            w.open(Tag::Div, &[Attr::Class(Class::Author)]);
+            for (li, line) in cell.lines.iter().enumerate() {
+                if li > 0 {
+                    w.text(b" ");
+                }
+                w.open(Tag::Span, &[Attr::Class(Class::AuthorLine)]);
+                for span in line {
+                    write_author_span(&mut w, span);
+                }
+                w.close();
+            }
+            w.close();
+        }
+        w.close();
+    }
+    w.close();
+    w.finish()
+}
+
+fn write_author_span(w: &mut HtmlWriter, span: &AuthorSpan) {
+    let mut opened = 0;
+    if span.sup {
+        w.open(Tag::Sup, &[]);
+        opened += 1;
+    }
+    if span.bold {
+        w.open(Tag::B, &[]);
+        opened += 1;
+    }
+    if span.italic {
+        w.open(Tag::I, &[]);
+        opened += 1;
+    }
+    if span.mono {
+        w.open(Tag::Span, &[Attr::Class(Class::Mono)]);
+        opened += 1;
+    }
+    w.text(&span.text);
+    for _ in 0..opened {
+        w.close();
     }
 }
 

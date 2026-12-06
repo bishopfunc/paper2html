@@ -8,6 +8,7 @@ fn text(s: &str) -> Inline {
         text: s.as_bytes().to_vec(),
         bold: false,
         italic: false,
+        mono: false,
     }
 }
 

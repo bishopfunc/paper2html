@@ -546,6 +546,8 @@ pub enum Inline {
         bold: bool,
         /// 斜体か。
         italic: bool,
+        /// 等幅のフォントの字形か（[`crate::authors::mono_font`]）。メール、URL、コードを等幅で出すため。
+        mono: bool,
     },
     /// インライン数式（`Document::math` の中の位置）。
     Math(usize),
@@ -715,6 +717,8 @@ pub struct Reference {
     pub id: Id,
     /// ラベル（`[12]` など。ラベルのない形式では空）。
     pub label: Vec<u8>,
+    /// ラベルが PDF に刷られておらず、コアが作ったものか（[`crate::refs::label_unlabeled`]）。
+    pub label_generated: bool,
     /// 本文。
     pub body: Vec<Inline>,
 }
