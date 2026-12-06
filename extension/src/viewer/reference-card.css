@@ -134,9 +134,3 @@
     transition: none;
   }
 }
-
-/* 一覧の項目は押すとカードを開くので、キーボードのフォーカスの枠を出す（docs/dev/ui.md「操作できる要素の状態」）。 */
-.references li[tabindex]:focus-visible {
-  outline: var(--focus-ring) solid var(--color-focus);
-  outline-offset: var(--focus-offset);
-}

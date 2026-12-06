@@ -118,10 +118,11 @@ export async function expectReferenceCard(page: Page, prefix: 'viewer' | 'reader
 
 /**
  * カードが top layer に出て、本文に z-index の大きな要素（翻訳の拡張の原文の枠の代わり）を重ねても「項目へ移動」を押せることと、
- * 参考文献の一覧の項目を押すと「項目へ移動」のないカードが開き、「引用をコピー」で番号を除いた項目の文がクリップボードに入ることを確かめる。
+ * 参考文献の一覧の項目の番号の外を押してもカードは開かず、番号のリンクに載せると「項目へ移動」のないカードが開き、
+ * 「引用をコピー」で番号を除いた項目の文がクリップボードに入ることを確かめる。
  * @param prefix 本文とカードの data-testid の接頭辞。
  */
-export async function expectReferenceCardOnTopAndFromList(page: Page, prefix: 'viewer' | 'reader'): Promise<void> {
+export async function expectReferenceCardOnTopAndFromLabel(page: Page, prefix: 'viewer' | 'reader'): Promise<void> {
   // origin に chrome-extension:// の URL を渡すと拒まれるので、origin を付けずにコンテキストの全体に与える（paper.spec.ts の「TeX をコピー」と同じ）。
   await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
   const article = page.getByTestId(`${prefix}-article`);
@@ -156,10 +157,17 @@ export async function expectReferenceCardOnTopAndFromList(page: Page, prefix: 'v
   });
   await page.mouse.move(0, 0);
 
-  // 一覧の項目を押すと、その項目のカードが開き、「項目へ移動」は出ない。
+  // 一覧の項目の番号の外を押しても、カードは開かない。
   const item = article.locator('#bib-2');
+  const label = item.getByTestId(`${prefix}-reference-label-link`);
   await item.scrollIntoViewIfNeeded();
   await item.click();
+  await expect(card).toBeHidden();
+
+  // 項目の番号のリンクに載せると、その項目のカードが開き、「項目へ移動」は出ない。
+  await expect(label).toHaveText('[2]');
+  await expect(label).toHaveAttribute('href', '#bib-2');
+  await label.hover();
   await expect(card).toBeVisible();
   await expect(text).toHaveText(ITEM_TEXT);
   await expect(jump).toBeHidden();
@@ -173,11 +181,13 @@ export async function expectReferenceCardOnTopAndFromList(page: Page, prefix: 'v
     /^B\. Example\. Exponential weights for sensor displays\. Notes on Small Devices, 2\(3\):10.12, 2021\.$/,
   );
 
-  // 開いているその項目をもう一度押すと閉じ、キーボードでフォーカスするとすぐ開き、Esc で閉じる。
-  await item.click();
+  // マウスで開いたカードは、マウスがカードから離れると閉じる。
+  await page.mouse.move(0, 0);
   await expect(card).toBeHidden();
-  await item.blur();
-  await item.focus();
+
+  // 番号のリンクにキーボードでフォーカスするとすぐ開き、Esc で閉じる。
+  await label.blur();
+  await label.focus();
   await expect(card).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(card).toBeHidden();
