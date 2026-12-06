@@ -1,39 +1,65 @@
-// BENCHMARK.md のケースの表が benchmarks/attention.json のケースと食い違わないことと、ケースの検査（ADR-0016、BENCHMARK.md「ケース」）。
-// ケースの正本は attention.json なので、ケースを足すか消して文書を直し忘れたら、ここで落とす。
+// ベンチマークの文書のケースの表が benchmarks/<名前>.json のケースと食い違わないことと、ケースの検査（ADR-0016、BENCHMARK.md「ケース」）。
+// ケースの正本は各ベンチマークの JSON なので、ケースを足すか消して文書を直し忘れたら、ここで落とす。
 
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, test } from 'vitest';
 import { parseBenchmark, type Benchmark } from '../shared/case-types.ts';
 
 const dir = import.meta.dirname;
-const benchmark: Benchmark = parseBenchmark(JSON.parse(readFileSync(join(dir, '..', 'benchmarks', 'attention.json'), 'utf8')));
-const doc = readFileSync(join(dir, '..', '..', 'docs', 'BENCHMARK.md'), 'utf8');
+const docsDir = join(dir, '..', '..', 'docs');
+const benchmarksDir = join(dir, '..', 'benchmarks');
+
+/** ベンチマークの名前と、そのケースの表を持つ文書のファイル名。attention は評価の方法とまとめて BENCHMARK.md に書く。 */
+const DOCS: Readonly<Record<string, string>> = {
+  attention: 'BENCHMARK.md',
+  llama: 'BENCHMARK-llama.md',
+  dpo: 'BENCHMARK-dpo.md',
+};
 
 /** 「## ケース」の最初の表（ID、ページ、mode、確かめること）の行を読む。 */
-function caseTableRows(): { id: string; page: string; mode: string }[] {
+function caseTableRows(doc: string, file: string): { id: string; page: string; mode: string }[] {
   const start = doc.indexOf('| ID | ページ | mode | 確かめること |');
-  if (start < 0) throw new Error('BENCHMARK.md にケースの表がない');
+  if (start < 0) throw new Error(`${file} にケースの表がない`);
   const table = doc.slice(start).split('\n\n')[0] ?? '';
   return table
     .split('\n')
     .slice(2)
     .map((line) => {
       const m = /^\| `([a-z0-9-]+)` \| ([0-9〜]+) \| (\w+) \|/.exec(line);
-      if (m === null) throw new Error(`ケースの表の行の形が違う: ${line}`);
+      if (m === null) throw new Error(`${file} のケースの表の行の形が違う: ${line}`);
       return { id: m[1] ?? '', page: m[2] ?? '', mode: m[3] ?? '' };
     });
 }
 
-describe('BENCHMARK.md のケースの表', () => {
-  test('attention.json のケースと同じ ID を同じ順に挙げる', () => {
-    expect(caseTableRows().map((r) => r.id)).toEqual(benchmark.cases.map((c) => c.id));
+test('benchmarks/ のどのベンチマークにもケースの表の文書がある', () => {
+  const names = readdirSync(benchmarksDir)
+    .filter((f) => f.endsWith('.json'))
+    .map((f) => f.slice(0, -'.json'.length))
+    .sort();
+  expect(names).toEqual(Object.keys(DOCS).sort());
+});
+
+describe.each(Object.entries(DOCS))('%s のケースの表（%s）', (name, file) => {
+  const benchmark: Benchmark = parseBenchmark(JSON.parse(readFileSync(join(benchmarksDir, `${name}.json`), 'utf8')));
+  const doc = readFileSync(join(docsDir, file), 'utf8');
+
+  test('ベンチマークの name がファイル名と同じ', () => {
+    expect(benchmark.name).toBe(name);
   });
 
-  test('ページと mode が attention.json と同じ', () => {
-    const rows = caseTableRows();
+  test('JSON のケースと同じ ID を同じ順に挙げる', () => {
+    expect(caseTableRows(doc, file).map((r) => r.id)).toEqual(benchmark.cases.map((c) => c.id));
+  });
+
+  test('ページと mode が JSON と同じ', () => {
+    const rows = caseTableRows(doc, file);
     benchmark.cases.forEach((c, i) => {
-      const page = c.continuation === undefined ? String(c.page) : `${String(c.page)}〜${String(c.continuation.page)}`;
+      // 同じページの次の段へ続くケースは、ページを 1 つだけ書く。
+      const page =
+        c.continuation === undefined || c.continuation.page === c.page
+          ? String(c.page)
+          : `${String(c.page)}〜${String(c.continuation.page)}`;
       expect(rows[i], c.id).toEqual({ id: c.id, page, mode: c.mode });
     });
   });
