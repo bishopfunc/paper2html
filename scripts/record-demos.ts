@@ -65,6 +65,24 @@ function fakeCursor(): void {
     el.innerHTML =
       '<svg viewBox="0 0 20 20" width="20" height="20"><path d="M3 2l13 9-6 1-3 6z" fill="#111" stroke="#fff" stroke-width="1.5" stroke-linejoin="round"/></svg>';
     document.documentElement.append(el);
+    // 参考文献のカードは top layer に出るので、z-index ではカーソルが下に隠れる。
+    // カーソルも popover にし、ほかの popover が開くたびに出し直して、top layer のいちばん上に置く。
+    el.setAttribute('popover', 'manual');
+    el.style.margin = '0';
+    el.style.border = '0';
+    el.style.padding = '0';
+    el.style.background = 'transparent';
+    el.style.overflow = 'visible';
+    el.showPopover();
+    addEventListener(
+      'toggle',
+      (e) => {
+        if (e.target === el || !(e instanceof ToggleEvent) || e.newState !== 'open') return;
+        el.hidePopover();
+        el.showPopover();
+      },
+      { capture: true },
+    );
     addEventListener(
       'mousemove',
       (e) => {
