@@ -274,6 +274,9 @@ fn inline_texts(out: &[Inline]) -> Vec<String> {
             ),
             Inline::Math(k) => format!("[math {k}]"),
             Inline::Link { text, .. } => String::from_utf8_lossy(text).into_owned(),
+            Inline::FootnoteRef { label, .. } => {
+                format!("[mark {}]", String::from_utf8_lossy(label))
+            }
         })
         .collect()
 }
@@ -292,7 +295,7 @@ fn 行末で分けた語のハイフンを除いてつなぐ() {
     let order = test_flow::reading_order(&input);
     let words = hyphenated_words(&input, &order);
     assert_eq!(
-        inline_texts(&inlines(&input, &g, &[], &words)),
+        inline_texts(&inlines(&input, &g, &[], &[], &words)),
         vec!["We use segmentation here."]
     );
 }
@@ -307,7 +310,7 @@ fn 行の途中にハイフンを含んで現れる語は行末でもハイフ�
     let order = test_flow::reading_order(&input);
     let words = hyphenated_words(&input, &order);
     assert_eq!(
-        inline_texts(&inlines(&input, &g, &[], &words)),
+        inline_texts(&inlines(&input, &g, &[], &[], &words)),
         vec!["A self-supervised model and a self-supervised loss."]
     );
 }
@@ -323,7 +326,7 @@ fn ハイフンの前が_1_文字か次の行が大文字ならハイフンを�
     let order = test_flow::reading_order(&input);
     let words = hyphenated_words(&input, &order);
     assert_eq!(
-        inline_texts(&inlines(&input, &g, &[], &words)),
+        inline_texts(&inlines(&input, &g, &[], &[], &words)),
         vec!["the x- axis and the Euler- Lagrange form."]
     );
 }
@@ -333,7 +336,7 @@ fn 合字を構成する文字に分ける() {
     let input = one_column(&[(0, "\u{FB01}nd e\u{FB00}ect \u{FB04}ow")]);
     let g = single_group(&input);
     assert_eq!(
-        inline_texts(&inlines(&input, &g, &[], &HyphenWords::default())),
+        inline_texts(&inlines(&input, &g, &[], &[], &HyphenWords::default())),
         vec!["find effect fflow"]
     );
 }
@@ -348,7 +351,7 @@ fn 太字と斜体の組が変わるところで文字列を分ける() {
     let input = d.build();
     let g = single_group(&input);
     assert_eq!(
-        inline_texts(&inlines(&input, &g, &[], &HyphenWords::default())),
+        inline_texts(&inlines(&input, &g, &[], &[], &HyphenWords::default())),
         vec!["b:Bold ", "plain ", "i:it"]
     );
 }
@@ -363,7 +366,13 @@ fn 数式の字形は最初の字形の位置に一度だけ置き前後の空�
         ..MathSpan::default()
     };
     assert_eq!(
-        inline_texts(&inlines(&input, &g, &[(7, &span)], &HyphenWords::default())),
+        inline_texts(&inlines(
+            &input,
+            &g,
+            &[(7, &span)],
+            &[],
+            &HyphenWords::default()
+        )),
         vec!["let ", "[math 7]", " be"]
     );
 }
@@ -382,7 +391,13 @@ fn 太字の直後の数式のあとの空白は太字にしない() {
         ..MathSpan::default()
     };
     assert_eq!(
-        inline_texts(&inlines(&input, &g, &[(0, &span)], &HyphenWords::default())),
+        inline_texts(&inlines(
+            &input,
+            &g,
+            &[(0, &span)],
+            &[],
+            &HyphenWords::default()
+        )),
         vec!["b:Bold", "[math 0]", " plain"]
     );
 }
@@ -397,7 +412,13 @@ fn 行末のハイフンが数式の字形ならつなぎ直さない() {
         ..MathSpan::default()
     };
     assert_eq!(
-        inline_texts(&inlines(&input, &g, &[(0, &span)], &HyphenWords::default())),
+        inline_texts(&inlines(
+            &input,
+            &g,
+            &[(0, &span)],
+            &[],
+            &HyphenWords::default()
+        )),
         vec!["we have ", "[math 0]", " cd here."]
     );
 }
@@ -412,7 +433,13 @@ fn 行末のハイフンの前の語が数式の字形ならつなぎ直さな�
         ..MathSpan::default()
     };
     assert_eq!(
-        inline_texts(&inlines(&input, &g, &[(0, &span)], &HyphenWords::default())),
+        inline_texts(&inlines(
+            &input,
+            &g,
+            &[(0, &span)],
+            &[],
+            &HyphenWords::default()
+        )),
         vec!["we have ", "[math 0]", "- plane here."]
     );
 }
@@ -427,7 +454,13 @@ fn 行の前のほうの数式はハイフンのつなぎ直しを止めない()
         ..MathSpan::default()
     };
     assert_eq!(
-        inline_texts(&inlines(&input, &g, &[(0, &span)], &HyphenWords::default())),
+        inline_texts(&inlines(
+            &input,
+            &g,
+            &[(0, &span)],
+            &[],
+            &HyphenWords::default()
+        )),
         vec!["let ", "[math 0]", " be the window length."]
     );
 }
@@ -441,7 +474,13 @@ fn 合字を含む語も行末のハイフンを除いてつなぐ() {
         ..MathSpan::default()
     };
     assert_eq!(
-        inline_texts(&inlines(&input, &g, &[(0, &span)], &HyphenWords::default())),
+        inline_texts(&inlines(
+            &input,
+            &g,
+            &[(0, &span)],
+            &[],
+            &HyphenWords::default()
+        )),
         vec!["let ", "[math 0]", " be efficient here."]
     );
 }
@@ -586,6 +625,7 @@ fn 段の下端の脚注をはさんでも段をまたぐ段落をつなぎ脚�
         texts[0].starts_with("left0 ") && texts[0].contains("right5 "),
         "{texts:?}"
     );
+    // 行頭の「1」が上付きでないので、脚注の欄にせず段落のまま残す（番号で始まる 2 段組みの参考文献と同じ形）。
     assert_eq!(texts[1], "1A note at the foot.");
 }
 
@@ -617,4 +657,80 @@ fn 記号で始まらない段の下端の小さい段落は脚注として扱�
         texts[1].starts_with("a small note") && texts[1].contains("right5 "),
         "{texts:?}"
     );
+}
+
+/// 2 段組みのページの左右の段に本文を 6 行ずつ置き、左の段の下端に、`(記号, 記号と本文の間 pt, 本文)` の 8 pt の行を置く。
+/// 記号は 6 pt で、本文のベースラインより 3 pt 高く置く（上付き）。記号が空なら、記号を置かずに本文を記号の位置から置く。
+fn page_with_notes(notes: &[(&str, i32, &str)]) -> Input {
+    let mut d = Doc::new();
+    d.page(595, 842);
+    for r in 0..6 {
+        let indent = if r == 0 { 15 } else { 0 };
+        let width = usize::try_from(46 - indent / 5).unwrap_or(0);
+        d.text(
+            &format!("{:x<width$}", format!("left{r} ")),
+            50 + indent,
+            100 + r * 12,
+        );
+        d.text(&format!("{:x<46}", format!("right{r} ")), 315, 100 + r * 12);
+    }
+    for (k, (mark, gap, text)) in notes.iter().enumerate() {
+        let y = (300 + k as i32 * 10) * PT;
+        if mark.is_empty() {
+            d.styled(text, 50 * PT, y, 8 * PT, REGULAR);
+        } else {
+            d.styled(mark, 50 * PT, y - 3 * PT, 6 * PT, REGULAR);
+            d.styled(text, (53 + gap) * PT, y, 8 * PT, REGULAR);
+        }
+    }
+    d.build()
+}
+
+#[test]
+fn 行頭が上付きの記号の脚注の欄は記号の行ごとに脚注に分け記号を本文から除く() {
+    // 段の幅 230 pt を 8 pt の字（幅 4 pt）で埋める行。
+    let full = format!("{:x<57}", "Long note ");
+    let input = page_with_notes(&[
+        ("∗", 1, "Equal work."),
+        ("†", 1, "Done at the lab."),
+        ("", 0, "Some Conference 2026."),
+        ("1", 1, &full),
+        ("", 0, "and it goes on."),
+    ]);
+    let texts = block_texts(&input, &test_flow::blocks(&input));
+    assert!(
+        texts[0].starts_with("left0 ") && texts[0].contains("right5 "),
+        "{texts:?}"
+    );
+    assert_eq!(
+        texts[1..],
+        [
+            "[note ∗] Equal work.".to_string(),
+            "[note †] Done at the lab.".to_string(),
+            "[note ] Some Conference 2026.".to_string(),
+            format!("[note 1] {full} and it goes on."),
+        ]
+    );
+}
+
+#[test]
+fn 本文との間が広く記号だけの行になった上付きの記号も次の行の行頭の記号にする() {
+    // 記号（幅 3 pt）と本文の間 6 pt は、行の断片に足す隙間の上限（6 pt の 0.8 倍）を超える。
+    let input = page_with_notes(&[("∗", 6, "Equal work."), ("1", 1, "A body note.")]);
+    let texts = block_texts(&input, &test_flow::blocks(&input));
+    assert_eq!(
+        texts[1..],
+        [
+            "[note ∗] Equal work.".to_string(),
+            "[note 1] A body note.".to_string()
+        ]
+    );
+}
+
+#[test]
+fn 脚注が_1_つで記号だけの行が別の段落の候補になっても脚注の欄にする() {
+    // 記号と本文の間 6 pt で、記号だけの行が本文の行と別の段落の候補になる（Codex のレビュー、PR #74）。
+    let input = page_with_notes(&[("∗", 6, "Equal work.")]);
+    let texts = block_texts(&input, &test_flow::blocks(&input));
+    assert_eq!(texts[1..], ["[note ∗] Equal work.".to_string()]);
 }

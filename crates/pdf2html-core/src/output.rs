@@ -251,6 +251,7 @@ mod tests {
         let doc = Document {
             title: Vec::new(),
             authors: Vec::new(),
+            title_notes: Vec::new(),
             abstract_blocks: vec![para()],
             sections: vec![Section {
                 heading: None,
@@ -260,6 +261,7 @@ mod tests {
             figures: Vec::new(),
             tables: Vec::new(),
             references: Vec::new(),
+            footnotes: Vec::new(),
             glyph_count: 0,
             excluded: ExcludedCounts::default(),
         };

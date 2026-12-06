@@ -77,17 +77,61 @@ pdf2html は TeX のソースを使わず、PDF から組み立てるので、ar
 | 目次 | あり | あり | なし |
 | 引用にマウスを載せたとき | 参考文献の項目をカードで出す | 何も出ない | 何も出ない |
 
-同じ節を 3 つで開き、2026-12-06 に撮った画面を並べる。
-pdf2html の字が大きいのは、撮った時点では PDF を 150% で見たときの大きさにしていたためである。
-今は 125% で見たときの大きさにしている（[ADR-0023](docs/adr/0023-sizes-like-pdf-at-125-percent-again.md)）。
+次の画像は、同じ節を元の PDF、pdf2html、arXiv HTML、ar5iv の 4 つで並べたもので、2026-12-07 に撮った。
+元の PDF は、Chrome で PDF を 125% で見たときと同じ縮尺で切り抜いた。
+pdf2html も字と図を同じ縮尺で出すので、字の大きさを元の PDF と見比べられる。
 
 LLaMA の 1 節（本文と著者と年の引用）：
 
-![LLaMA の 1 節を pdf2html、arXiv HTML、ar5iv で開いた画面](docs/media/compare-text.png)
+![LLaMA の 1 節を元の PDF、pdf2html、arXiv HTML、ar5iv で開いた画面](docs/media/compare-text.png)
 
 DPO の 3 節（インライン数式と別行数式）：
 
-![DPO の 3 節を pdf2html、arXiv HTML、ar5iv で開いた画面](docs/media/compare-math.png)
+![DPO の 3 節を元の PDF、pdf2html、arXiv HTML、ar5iv で開いた画面](docs/media/compare-math.png)
+
+## 仕組み
+
+PDF には「段落」や「見出し」の区切りが書かれておらず、1 字ごとに、ページのどこにどのフォントで置くかが書かれているだけである。
+そこで pdf2html は、字の位置から行と段を組み立て直し、人が読む順の HTML にする。
+変換はすべてブラウザの中で行う。
+
+```mermaid
+flowchart LR
+  T["PDF を開いたタブ"] -->|"アイコンを押す"| V["viewer<br>（拡張のページ）"]
+  V -->|"PDF のバイト列"| W["抽出 Worker<br>（pdf.js）"]
+  W -->|"字の位置、フォント、<br>線と画像の位置"| C["コア<br>（Rust を WebAssembly にしたもの）"]
+  C -->|"HTML と数式の TeX"| V
+  V -->|"変換した論文"| R["reader<br>（GitHub Pages）"]
+```
+
+1. **PDF を読む**：ツールバーのアイコンを押すと、拡張は viewer（拡張の中のページ）を開く。
+   viewer は、PDF を開いていたタブの中から PDF を読む。
+   タブがすでに PDF を読み込んでいるので、ダウンロードし直さずに済む。
+2. **字を取り出す**：抽出 Worker（裏で動くスレッド）が、[pdf.js](https://mozilla.github.io/pdf.js/) で PDF を解析し、1 字ごとの位置、フォント、大きさと、線と画像の位置を取り出す。
+   ページの多い論文は、複数の Worker でページを分けて読む。
+3. **組み立てる**：コアが、字の位置から行と段を見つけ、2 段組みを 1 段の読む順に並べ直す。
+   さらに、字の大きさと位置から、題名、著者、見出し、段落、図、表、参考文献を見分ける。
+   数式は、上付きと下付きの位置や、分数の横線、根号の線から TeX を組み立てる。
+   コアは Rust で書き、WebAssembly にして viewer の中で呼ぶ。
+4. **表示する**：viewer は HTML を差し込み、[KaTeX](https://katex.org/) で数式を描く。
+   図と、画像にする表と数式は、画面に近づいてから、その範囲だけを PDF から画像に描く。
+5. **Web ページとして開く**：viewer は、変換した論文を GitHub Pages の表示用のページ（reader）に渡す。
+   reader は通常の https のページなので、拡張のページでは動かない翻訳の拡張なども使える。
+   論文の中身はブラウザの中のメッセージで渡し、GitHub のサーバーには送らない。
+
+## 速さ
+
+アイコンを押してから本文と数式を表示し終えるまでを、PDF の取得を含めて 1 秒以内にすることを目標にしている。
+次の表は、論文をタブで開いた状態からアイコンを押した場面を再現し、5 回測った中央値である（2026-12-07、MacBook Air の Apple M5、メモリー 24 GB、Chromium 159）。
+図を画像に描く時間は、本文の表示の後に続くので、この時間に含めない。
+
+| 論文 | ページ数 | 押してから表示まで | うち PDF の取得 | うち字の取り出し | うち組み立て（コア） |
+|---|---:|---:|---:|---:|---:|
+| [Attention Is All You Need](https://arxiv.org/abs/1706.03762v7) | 15 | 255.5 ms | 56.5 ms | 123.3 ms | 26.3 ms |
+| [StrokeStyles](https://research.gold.ac.uk/id/eprint/31944/1/strokestyles-opt.pdf)（ACM TOG 2022、著者版） | 20 | 690.8 ms | 147.3 ms | 320.2 ms | 146.5 ms |
+
+測り直すには `npm run bench -- --papers` を流す。
+測り方の詳細は [bench/docs/speed.md](bench/docs/speed.md) にある。
 
 ## ビルドと読み込み
 
@@ -109,15 +153,15 @@ npm run build    # dist/ に拡張を作る
 2. ツールバーの pdf2html のアイコンを押す。
    変換した HTML が新しいタブで開く。
 3. 変換を終えると、GitHub Pages の表示用のページが変換した HTML のタブのすぐ右に自動で開き、変換した論文を通常の Web ページとして読める。
-   ほかの拡張（翻訳の拡張など）はこのページで使える（[ADR-0008](docs/adr/0008-reader-page-on-github-pages.md)、[ADR-0009](docs/adr/0009-open-reader-automatically.md)）。
-   表示用のページが論文を表示し終えると、変換した HTML のタブは自動で閉じる（[ADR-0010](docs/adr/0010-close-viewer-after-reader-shows.md)）。
+   ほかの拡張（翻訳の拡張など）はこのページで使える。
+   表示用のページが論文を表示し終えると、変換した HTML のタブは自動で閉じる。
    表示用のページを再読み込みすると論文は消えるので、元の PDF のタブでアイコンを押して変換し直す。
    表示用のページが論文を表示できずに変換した HTML のタブが残ったときは、そのタブの上部の「Web ページとして開く」を押して開き直す。
 
 ## プライバシー
 
-変換はブラウザの中だけで行い、PDF とその内容をどこにも送らない（[ADR-0001](docs/adr/0001-convert-in-browser-only.md)）。
-変換するたびに、GitHub Pages から表示用のページのファイルを自動で読み込むので、GitHub にはその要求（IP アドレスなど）が届く（[ADR-0009](docs/adr/0009-open-reader-automatically.md)）。
+変換はブラウザの中だけで行い、PDF とその内容をどこにも送らない。
+変換するたびに、GitHub Pages から表示用のページのファイルを自動で読み込むので、GitHub にはその要求（IP アドレスなど）が届く。
 論文の中身はブラウザの中でそのタブに渡し、GitHub にも送らない。
 渡した中身は、表示用のページのタブを閉じるか再読み込みするまで、そのタブのメモリーにだけ残る。
 

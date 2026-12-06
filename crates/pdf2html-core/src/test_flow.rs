@@ -208,6 +208,11 @@ pub fn block_texts(input: &Input, blocks: &[DraftBlock]) -> Vec<String> {
             DraftBlock::DisplayMath(_) => "[math]".to_string(),
             DraftBlock::Figure(k) => format!("[figure {k}]"),
             DraftBlock::Table(k) => format!("[table {k}]"),
+            DraftBlock::Footnote(f) => format!(
+                "[note {}] {}",
+                String::from_utf8_lossy(&f.label),
+                String::from_utf8(paragraph::group_text(input, &f.group)).unwrap_or_default()
+            ),
         })
         .collect()
 }

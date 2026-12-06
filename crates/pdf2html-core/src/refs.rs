@@ -369,7 +369,8 @@ fn dedupe_ids(doc: &mut Document) {
             Block::Figure(i) => holders.push(Holder::Figure(*i)),
             Block::Table(i) => holders.push(Holder::Table(*i)),
             Block::References(items) => holders.extend(items.iter().map(|&i| Holder::Reference(i))),
-            Block::Paragraph(_) => {}
+            // 脚注の ID は notes::link が重ならないように付ける。
+            Block::Paragraph(_) | Block::Footnotes(_) => {}
         }
     }
     for h in holders {
@@ -795,7 +796,7 @@ fn inline_text(v: &[Inline]) -> Vec<u8> {
     for i in v {
         match i {
             Inline::Text { text, .. } | Inline::Link { text, .. } => out.extend_from_slice(text),
-            Inline::Math(_) => {}
+            Inline::Math(_) | Inline::FootnoteRef { .. } => {}
         }
     }
     out

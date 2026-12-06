@@ -357,6 +357,8 @@ pub enum IdKind {
     Equation,
     /// 参考文献の項目（`bib-`）。
     Bib,
+    /// 脚注（`fn-`）。
+    Footnote,
 }
 
 impl IdKind {
@@ -368,6 +370,7 @@ impl IdKind {
             IdKind::Table => b"tab-",
             IdKind::Equation => b"eq-",
             IdKind::Bib => b"bib-",
+            IdKind::Footnote => b"fn-",
         }
     }
 }
@@ -479,6 +482,17 @@ pub enum DraftBlock {
     Figure(usize),
     /// 表（`tables` の中の位置）。
     Table(usize),
+    /// 脚注の欄の 1 つの脚注（設計書 7 章「脚注の見分け方と分け方」）。見出しにも、題名、著者、概要にも、参考文献にもしない。
+    Footnote(FootnoteDraft),
+}
+
+/// 段落にまとめる前の脚注（[`DraftBlock::Footnote`]）。
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct FootnoteDraft {
+    /// 行頭の上付きの記号の文字列（生の UTF-8）。記号のない脚注では空。
+    pub label: Vec<u8>,
+    /// 脚注の本文の行（記号の字形を除いたもの）。
+    pub group: LineGroup,
 }
 
 /// 1 つの段落か見出しの候補になる行の列。
@@ -533,6 +547,15 @@ pub enum Inline {
     },
     /// インライン数式（`Document::math` の中の位置）。
     Math(usize),
+    /// 右肩の記号（脚注か所属の記号。設計書 7 章「右肩の記号とリンク」）。上付きで出す。
+    FootnoteRef {
+        /// 記号の文字列（生の UTF-8）。
+        label: Vec<u8>,
+        /// 記号のあるページ。
+        page: usize,
+        /// 指す脚注（[`crate::notes::link`] が決める）。指す脚注がなければ `None`。
+        target: Option<Id>,
+    },
     /// 文書の中の ID へのリンク（引用と、図、表、数式、節への参照）。
     /// 引用の `[3, 7]` は、`[`、`3` へのリンク、`, `、`7` へのリンク、`]` の列で表す。
     Link {
@@ -556,6 +579,8 @@ pub enum Block {
     Table(usize),
     /// 参考文献の一覧（`Document::references` の中の位置の列）。
     References(Vec<usize>),
+    /// 本文の脚注の囲み（`Document::footnotes` の中の位置の列）。
+    Footnotes(Vec<usize>),
 }
 
 /// 見出し（設計書 7 章「目次と見出し」）。
@@ -692,6 +717,19 @@ pub struct Reference {
     pub body: Vec<Inline>,
 }
 
+/// 脚注（設計書 7 章「脚注」）。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Footnote {
+    /// ID（`fn-`）。
+    pub id: Id,
+    /// 記号（生の UTF-8。記号のない脚注では空）。
+    pub label: Vec<u8>,
+    /// 脚注のあるページ。
+    pub page: usize,
+    /// 本文。
+    pub body: Vec<Inline>,
+}
+
 /// 除いた字形の数（設計書 5 章「コアの型」の表の種類ごと）。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ExcludedCounts {
@@ -722,6 +760,8 @@ pub struct Document {
     pub title: Vec<u8>,
     /// 著者（生の UTF-8）。
     pub authors: Vec<u8>,
+    /// 題名の脚注（`footnotes` の中の位置の列）。HTML の先頭に置く。
+    pub title_notes: Vec<usize>,
     /// 概要のブロック。
     pub abstract_blocks: Vec<Block>,
     /// 節の列（深さを持つ平たい列）。
@@ -734,6 +774,8 @@ pub struct Document {
     pub tables: Vec<TableItem>,
     /// 参考文献の項目。
     pub references: Vec<Reference>,
+    /// 脚注（題名の脚注と本文の脚注）。
+    pub footnotes: Vec<Footnote>,
     /// 字形の数（Glyph の数）。
     pub glyph_count: u64,
     /// 除いた字形の数。

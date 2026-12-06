@@ -18,9 +18,13 @@
 //! | 図と画像にする表 | `<figure id="fig-…">` `<div class="figure-frame" data-figure="番号" data-ratio="幅/高さ" data-testid="viewer-figure"></div>` `<figcaption>` `</figure>` |
 //! | HTML の表 | `<figure id="tab-…">` `<figcaption>` `<table data-testid="viewer-table">` `<thead>` `<tbody>` `</figure>` |
 //! | 参考文献 | `<ol class="references">` `<li id="bib-…" data-testid="viewer-reference">` `<span class="reference-label">` |
+//! | 題名の脚注 | 先頭（概要より前）の `<div class="title-notes">` 脚注 `</div>` |
+//! | 本文の脚注 | `<div class="footnotes">` 脚注 `</div>` |
+//! | 脚注 | `<p class="footnote" id="fn-…" data-testid="viewer-footnote">` `<sup class="footnote-mark">記号</sup>` 本文 `</p>` |
+//! | 右肩の記号 | `<sup class="footnote-ref">`（指す脚注があれば中に `<a href="#fn-…">`） |
 //! | 太字、斜体、リンク | `<b>`、`<i>`、`<a href="#…">` |
 
-use crate::types::{Block, Document, Id, Inline, TableItem};
+use crate::types::{Block, Document, Footnote, Id, Inline, TableItem};
 
 /// 使ってよいタグ（設計書 5 章の許可リスト）。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -125,6 +129,16 @@ pub enum Class {
     References,
     /// 参考文献のラベル。
     ReferenceLabel,
+    /// 題名の脚注を囲む要素。
+    TitleNotes,
+    /// 本文の脚注の囲み。
+    Footnotes,
+    /// 脚注。
+    Footnote,
+    /// 脚注の先頭の記号。
+    FootnoteMark,
+    /// 本文の右肩の記号。
+    FootnoteRef,
 }
 
 impl Class {
@@ -140,6 +154,11 @@ impl Class {
             Class::FigureFrame => b"figure-frame",
             Class::References => b"references",
             Class::ReferenceLabel => b"reference-label",
+            Class::TitleNotes => b"title-notes",
+            Class::Footnotes => b"footnotes",
+            Class::Footnote => b"footnote",
+            Class::FootnoteMark => b"footnote-mark",
+            Class::FootnoteRef => b"footnote-ref",
         }
     }
 }
@@ -159,6 +178,8 @@ pub enum TestId {
     Table,
     /// 参考文献の項目。
     Reference,
+    /// 脚注。
+    Footnote,
 }
 
 impl TestId {
@@ -171,6 +192,7 @@ impl TestId {
             TestId::Figure => b"viewer-figure",
             TestId::Table => b"viewer-table",
             TestId::Reference => b"viewer-reference",
+            TestId::Footnote => b"viewer-footnote",
         }
     }
 }
@@ -433,8 +455,47 @@ fn write_inlines(w: &mut HtmlWriter, inlines: &[Inline]) {
                 w.text(text);
                 w.close();
             }
+            Inline::FootnoteRef { label, target, .. } => {
+                w.open(Tag::Sup, &[Attr::Class(Class::FootnoteRef)]);
+                if let Some(id) = target {
+                    w.open(Tag::A, &[Attr::Href(id)]);
+                    w.text(label);
+                    w.close();
+                } else {
+                    w.text(label);
+                }
+                w.close();
+            }
         }
     }
+}
+
+fn write_footnote(w: &mut HtmlWriter, f: &Footnote) {
+    w.open(
+        Tag::P,
+        &[
+            Attr::Class(Class::Footnote),
+            Attr::Id(&f.id),
+            Attr::TestId(TestId::Footnote),
+        ],
+    );
+    if !f.label.is_empty() {
+        w.open(Tag::Sup, &[Attr::Class(Class::FootnoteMark)]);
+        w.text(&f.label);
+        w.close();
+    }
+    write_inlines(w, &f.body);
+    w.close();
+}
+
+fn write_footnotes(w: &mut HtmlWriter, doc: &Document, class: Class, items: &[usize]) {
+    w.open(Tag::Div, &[Attr::Class(class)]);
+    for &k in items {
+        if let Some(f) = doc.footnotes.get(k) {
+            write_footnote(w, f);
+        }
+    }
+    w.close();
 }
 
 fn write_table(w: &mut HtmlWriter, t: &TableItem) {
@@ -570,6 +631,7 @@ fn write_block(w: &mut HtmlWriter, doc: &Document, block: &Block) {
             }
             w.close();
         }
+        Block::Footnotes(items) => write_footnotes(w, doc, Class::Footnotes, items),
     }
 }
 
@@ -578,6 +640,9 @@ fn write_block(w: &mut HtmlWriter, doc: &Document, block: &Block) {
 /// 題名と著者は書かない（viewer が上部のバーに `textContent` で入れる。設計書 9 章）。
 pub fn render_document(doc: &Document) -> Vec<u8> {
     let mut w = HtmlWriter::new();
+    if !doc.title_notes.is_empty() {
+        write_footnotes(&mut w, doc, Class::TitleNotes, &doc.title_notes);
+    }
     if !doc.abstract_blocks.is_empty() {
         w.open(Tag::Section, &[Attr::Class(Class::Abstract)]);
         for b in &doc.abstract_blocks {

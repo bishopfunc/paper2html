@@ -174,7 +174,8 @@ body {
 .button:focus-visible,
 .copy-tex:focus-visible,
 .toc-link:focus-visible,
-.article a:focus-visible {
+.article a:focus-visible,
+.doc-authors a:focus-visible {
   outline: var(--focus-ring) solid var(--color-focus);
   outline-offset: var(--focus-offset);
 }
@@ -340,6 +341,25 @@ body {
   overflow-wrap: anywhere;
 }
 
+/* 著者名の右肩の記号から題名の脚注へのリンク（shared/dom/author-notes.ts。設計書 9 章「表示の状態」の題名の見出し）。 */
+.doc-authors a {
+  color: var(--color-accent);
+  text-decoration: none;
+  transition: color var(--duration) var(--ease-out);
+}
+
+.doc-authors a:hover {
+  color: var(--color-accent-strong);
+  text-decoration: underline;
+  text-decoration-thickness: var(--border-width);
+  text-underline-offset: var(--underline-offset);
+}
+
+/* 題名の脚注は題名の見出しのすぐ下に置くので、見出しの下の余白を詰める。 */
+.doc-header:has(+ .article > .title-notes:first-child) {
+  margin-bottom: var(--space-3);
+}
+
 /* ---- 本文 ---- */
 
 /* 本文の字は、PDF の本文を 125% で見たときの大きさにする（設計書 9 章「字と図の大きさ」、ADR-0013、ADR-0023）。
@@ -417,6 +437,51 @@ body {
 
 .abstract p:last-child {
   margin-bottom: 0;
+}
+
+/* ---- 脚注 ---- */
+
+/* 脚注の字は、キャプションと同じく PDF のキャプションの字の本文に対する比にする（設計書 9 章「表示の状態」の題名の脚注、本文の脚注）。 */
+.title-notes,
+.footnotes {
+  font-size: calc(var(--paper-caption-ratio, 0.9375) * 1em);
+  line-height: var(--line-height-tight);
+}
+
+.article .footnote {
+  margin: 0;
+  text-align: left;
+}
+
+.article .footnote + .footnote {
+  margin-top: var(--space-1);
+}
+
+/* 題名の脚注は、題名の見出しのすぐ下に、概要と同じ幅で淡い色にして左にそろえる。 */
+.title-notes {
+  max-width: var(--abstract-max);
+  margin: 0 auto var(--space-5);
+  color: var(--color-text-muted);
+}
+
+/* 本文の脚注は、淡い面の角の丸い囲みにして本文と分ける。 */
+.footnotes {
+  margin: 0 0 var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius);
+  background: var(--color-surface-raised);
+}
+
+/* 脚注の先頭の記号と本文の右肩の記号は、行の高さを変えない上付きにする。 */
+.footnote-mark,
+.footnote-ref {
+  font-size: 0.75em;
+  line-height: 0;
+  vertical-align: super;
+}
+
+.footnote-mark {
+  margin-right: 0.15em;
 }
 
 /* ---- 数式 ---- */

@@ -7,6 +7,8 @@ import {
   CARD_MARGIN_PX,
   CLOSE_DELAY_MS,
   COPY_CITATION_LABEL,
+  FOOTNOTE_CARD_JUMP,
+  FOOTNOTE_CARD_LABEL,
   citationLink,
   citationText,
   copyReferenceItem,
@@ -15,6 +17,7 @@ import {
   linkReferenceLabels,
   REFERENCE_CARD_JUMP,
   REFERENCE_CARD_LABEL,
+  referenceItem,
   referenceLabelText,
   SCHOLAR_QUERY_MAX,
   SCHOLAR_SEARCH_LABEL,
@@ -715,5 +718,65 @@ describe('setupReferenceCards', () => {
     expect(document.querySelector('.reference-card')).toBeNull();
     link('cite-1').focus();
     expect(document.querySelector('.reference-card')).toBeNull();
+  });
+
+  it('本文の右肩の記号のリンクにマウスを載せると、脚注の札と脚注の文と「脚注へ移動」だけのカードを開き、参考文献のカードに戻すと元の札と操作に戻す', () => {
+    document.body.innerHTML = `<article id="article">${ARTICLE}${NOTES}</article>`;
+    const article = document.getElementById('article') as HTMLElement;
+    dispose = setupReferenceCards(article, { prefix: 'viewer' });
+    const card = document.querySelector('[data-testid="viewer-reference-card"]') as HTMLElement;
+    pointer(document.getElementById('note-ref') as Element, 'pointerover', 'mouse');
+    vi.advanceTimersByTime(OPEN_DELAY_MS);
+    expect(card.hidden).toBe(false);
+    expect(card.querySelector('.reference-card-label')?.textContent).toBe(FOOTNOTE_CARD_LABEL);
+    expect(squash(card.querySelector('.reference-card-text')?.textContent ?? null)).toBe('1A note at the foot.');
+    expect(card.querySelector('.reference-card-text [id]')).toBeNull();
+    const jump = card.querySelector<HTMLAnchorElement>('.reference-card-jump');
+    expect(jump?.getAttribute('href')).toBe('#fn-3');
+    expect(squash(jump?.textContent ?? null)).toBe(`↳ ${FOOTNOTE_CARD_JUMP}`);
+    expect(card.querySelector<HTMLElement>('.reference-card-search')?.hidden).toBe(true);
+    expect(card.querySelector<HTMLElement>('.reference-card-copy')?.hidden).toBe(true);
+
+    pointer(document.getElementById('cite-1') as Element, 'pointerover', 'mouse');
+    vi.advanceTimersByTime(OPEN_DELAY_MS);
+    expect(card.querySelector('.reference-card-label')?.textContent).toBe(REFERENCE_CARD_LABEL);
+    expect(squash(card.querySelector('.reference-card-jump')?.textContent ?? null)).toBe(`↳ ${REFERENCE_CARD_JUMP}`);
+    expect(card.querySelector<HTMLElement>('.reference-card-search')?.hidden).toBe(false);
+    expect(card.querySelector<HTMLElement>('.reference-card-copy')?.hidden).toBe(false);
+  });
+
+  it('右肩の記号のリンクでも、フォーカスで開き、タッチでは移らずに開く', () => {
+    document.body.innerHTML = `<article id="article">${NOTES}</article>`;
+    const article = document.getElementById('article') as HTMLElement;
+    dispose = setupReferenceCards(article, { prefix: 'viewer' });
+    const card = document.querySelector('[data-testid="viewer-reference-card"]') as HTMLElement;
+    const ref = document.getElementById('note-ref') as HTMLAnchorElement;
+    ref.focus();
+    expect(card.hidden).toBe(false);
+    ref.blur();
+    expect(card.hidden).toBe(true);
+    expect(tap(ref, 'touch')).toBe(true);
+    expect(card.hidden).toBe(false);
+  });
+});
+
+const NOTES = `
+<p>A word<sup class="footnote-ref"><a href="#fn-3" id="note-ref">1</a></sup> and a title mark <a href="#fn-1" id="title-ref">∗</a>.</p>
+<div class="footnotes"><p class="footnote" id="fn-3" data-testid="viewer-footnote"><sup class="footnote-mark">1</sup>A note at the foot.</p></div>
+<div class="title-notes"><p class="footnote" id="fn-1"><sup class="footnote-mark">∗</sup>Equal.</p></div>
+<p id="fn-9">Not a footnote.</p>`;
+
+describe('citationLink と referenceItem の脚注', () => {
+  afterEach(() => {
+    document.body.innerHTML = '';
+  });
+
+  it('本文の中の #fn- へのリンクを右肩の記号のリンクとみなし、指す要素が脚注のときだけ項目にする', () => {
+    document.body.innerHTML = `<article id="a">${NOTES}<a id="bad" href="#fn-9">9</a></article>`;
+    const article = document.getElementById('a') as HTMLElement;
+    const ref = document.getElementById('note-ref') as HTMLAnchorElement;
+    expect(citationLink(ref, article)).toBe(ref);
+    expect(referenceItem(ref, article)).toBe(document.getElementById('fn-3'));
+    expect(referenceItem(document.getElementById('bad') as HTMLAnchorElement, article)).toBeNull();
   });
 });

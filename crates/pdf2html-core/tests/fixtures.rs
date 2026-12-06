@@ -1029,4 +1029,98 @@ mod tests {
             .count();
         assert_eq!(n, 1, "CCS Concepts で始まる段落の数");
     }
+
+    // footnotes.tex は 1 段組みの論文で、1 ページ目の下端に著者名の \thanks の脚注（∗ と †）、記号のない学会名の行、
+    // 序論から番号で指す本文の脚注 1 を刷り、2 ページ目に本文の脚注 2、3、4（4 は語の後ろに空白を置いて付ける）を刷る。
+    // 期待値はソースから書いた（設計書 7 章「脚注」）。
+    const FOOTNOTES: &str = include_str!("../../../fixtures/extracted/footnotes.json");
+
+    /// `<div class="…">` から対応する `</div>` までの中の、脚注の（ID、文字列）の列。
+    fn notes_in(html: &str, class: &str) -> Vec<Vec<(String, String)>> {
+        let open = format!("<div class=\"{class}\">");
+        let mut out = Vec::new();
+        let mut rest = html;
+        while let Some(p) = rest.find(&open) {
+            rest = &rest[p + open.len()..];
+            let end = rest.find("</div>").unwrap_or(rest.len());
+            let inner = &rest[..end];
+            let mut notes = Vec::new();
+            let mut r = inner;
+            while let Some(q) = r.find("<p class=\"footnote\" id=\"") {
+                r = &r[q + "<p class=\"footnote\" id=\"".len()..];
+                let id: String = r.chars().take_while(|&c| c != '"').collect();
+                let body_start = r.find('>').map_or(0, |k| k + 1);
+                let body_end = r.find("</p>").unwrap_or(r.len());
+                notes.push((id, strip_tags(&r[body_start..body_end])));
+                r = &r[body_end..];
+            }
+            out.push(notes);
+            rest = &rest[end..];
+        }
+        out
+    }
+
+    fn n(id: &str, text: &str) -> (String, String) {
+        (id.to_string(), text.to_string())
+    }
+
+    #[test]
+    fn 一ページ目の題名の脚注は記号ごとに分けて本文の前に置き本文の節に入れない() {
+        let out = run("footnotes", FOOTNOTES);
+        let html = String::from_utf8(out.html.clone()).unwrap_or_default();
+        assert!(html.starts_with("<div class=\"title-notes\">"), "{html}");
+        assert_eq!(
+            notes_in(&html, "title-notes"),
+            vec![vec![
+                n(
+                    "fn-1",
+                    "∗Equal contribution. The order of the names was decided by a coin."
+                ),
+                n("fn-2", "†Work done while visiting the Example Lab."),
+                n(
+                    "fn-3",
+                    "Fixture Conference on Page Layout (FCPL 2026), Nowhere."
+                ),
+            ]]
+        );
+        let after = &html[html.find("</div>").unwrap_or(0)..];
+        for s in ["Equal contribution", "Example Lab", "Fixture Conference"] {
+            assert!(!after.contains(s), "{s} が本文に残った：{after}");
+        }
+    }
+
+    #[test]
+    fn 本文の脚注は記号ごとに分けて囲みに入れ右肩の番号から同じ番号の脚注へリンクする() {
+        let out = run("footnotes", FOOTNOTES);
+        let html = String::from_utf8(out.html.clone()).unwrap_or_default();
+        assert_eq!(
+            notes_in(&html, "footnotes"),
+            vec![
+                vec![n(
+                    "fn-4",
+                    "1The first body note sits on the first page and is pointed to from this sentence."
+                )],
+                vec![
+                    n("fn-5", "2A short note."),
+                    n("fn-6", "3Another short note."),
+                    n(
+                        "fn-7",
+                        "4This note is pointed to by a mark that follows a space."
+                    ),
+                ],
+            ]
+        );
+        for (text, href, label) in [
+            ("on the first page", "fn-4", "1"),
+            ("one here", "fn-5", "2"),
+            ("one there", "fn-6", "3"),
+            ("after a space ", "fn-7", "4"),
+        ] {
+            let link =
+                format!("{text}<sup class=\"footnote-ref\"><a href=\"#{href}\">{label}</a></sup>");
+            assert!(html.contains(&link), "{link} がない：{html}");
+        }
+        // 語の後ろに空白を置いた番号も数式にしない。
+        assert!(out.math.is_empty(), "{:?}", out.math.len());
+    }
 }

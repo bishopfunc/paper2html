@@ -17,6 +17,17 @@ describe('checkHtml（セキュリティ）', () => {
     expect(fragment?.querySelector('p')?.textContent).toBe('a < b[1]');
   });
 
+  it('題名の脚注、本文の脚注の囲み、右肩の記号のリンクの html を通す', () => {
+    const html =
+      '<div class="title-notes"><p class="footnote" id="fn-1" data-testid="viewer-footnote"><sup class="footnote-mark">∗</sup>Equal.</p></div>' +
+      '<section><p data-testid="viewer-paragraph">word<sup class="footnote-ref"><a href="#fn-2">1</a></sup></p>' +
+      '<div class="footnotes"><p class="footnote" id="fn-2" data-testid="viewer-footnote"><sup class="footnote-mark">1</sup>Note.</p></div></section>';
+    const fragment = checkHtml(html, document);
+    expect(fragment?.querySelectorAll('.footnote')).toHaveLength(2);
+    expect(checkHtml('<p id="fn-X">a</p>', document)).toBeNull();
+    expect(checkHtml('<a href="#fn-">a</a>', document)).toBeNull();
+  });
+
   it('許可リストにないタグを含む html を拒む', () => {
     expect(checkHtml('<p>a</p><script>alert(1)</script>', document)).toBeNull();
     expect(checkHtml('<img src="x">', document)).toBeNull();

@@ -10,6 +10,7 @@ import './reader.css';
 import { createCopyTex } from '../../extension/src/shared/dom/copy-tex.ts';
 import { setupTocToggle } from '../../extension/src/shared/dom/toc-toggle.ts';
 import { setupReferenceCards } from '../../extension/src/shared/dom/reference-card.ts';
+import { linkAuthorMarks } from '../../extension/src/shared/dom/author-notes.ts';
 import { applyPaperSizes } from '../../extension/src/shared/dom/paper-sizes.ts';
 import { parseReaderFragment, type ReaderDocument } from '../../extension/src/shared/reader-messages.ts';
 import { attachImages, buildReaderView } from './render.ts';
@@ -59,6 +60,8 @@ function showDocument(readerDoc: ReaderDocument): boolean {
   applyPaperSizes(els.layout, readerDoc.sizes);
   els.article.replaceChildren(view.article);
   attachImages(els.article, readerDoc.images, (blob) => URL.createObjectURL(blob));
+  // 題名の見出しの著者名の右肩の記号を、題名の脚注へのリンクにする（上部のバーの著者はリンクにしない）。
+  linkAuthorMarks(els.docAuthors, els.article);
   setupReferenceCards(els.article, { prefix: 'reader' });
   if (view.toc !== null) {
     els.toc.replaceChildren(view.toc);
