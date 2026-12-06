@@ -3,8 +3,8 @@
 
 import type { FontSizesOutput } from './convert.ts';
 
-/** Chrome で PDF を見るときの倍率（利用者の決定、ADR-0013、値は ADR-0014）。 */
-export const PDF_ZOOM = 1.5;
+/** Chrome で PDF を見るときの倍率（利用者の決定、ADR-0013、値は ADR-0023）。 */
+export const PDF_ZOOM = 1.25;
 /** 1 pt を CSS px に直す係数。CSS の 1 in = 96 px = 72 pt に倍率を掛ける。 */
 export const CSS_PX_PER_PT = (PDF_ZOOM * 96) / 72;
 /** 1/64 pt を CSS px に直す係数。 */

@@ -6,10 +6,10 @@ import { figureDisplayWidth, renderSize, unitsToCssPx } from '../src/viewer/rend
 const base = { devicePixelRatio: 1, pixelCap: null };
 
 describe('figureDisplayWidth', () => {
-  it('範囲の幅を PDF を 150% で見たときの 1 pt = 1.5 × 96/72 px で直し、本文の列の幅より広ければ列の幅にする', () => {
-    // 72 pt = 96 px の 150% で 144 px（設計書 9 章「字と図の大きさ」、ADR-0014）
-    expect(unitsToCssPx(72 * 64)).toBe(144);
-    expect(figureDisplayWidth(72 * 64, 600)).toBe(144);
+  it('範囲の幅を PDF を 125% で見たときの 1 pt = 1.25 × 96/72 px で直し、本文の列の幅より広ければ列の幅にする', () => {
+    // 72 pt = 96 px の 125% で 120 px（設計書 9 章「字と図の大きさ」、ADR-0023）
+    expect(unitsToCssPx(72 * 64)).toBe(120);
+    expect(figureDisplayWidth(72 * 64, 600)).toBe(120);
     expect(figureDisplayWidth(720 * 64, 600)).toBe(600);
   });
 });

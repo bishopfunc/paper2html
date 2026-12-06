@@ -90,7 +90,7 @@ outputs/<YYYYMMDD_HHMMSS>_<benchmark>/
   results.csv                      report.ts：ケースごとの点と指標
   report.html                      report.ts：PDF と表示を並べた報告
   summary.md                       report.ts：全体の点とカテゴリごとの点の表（CI のジョブの要約に出す）
-  cases/<id>/pdf.png               score.py prepare：PDF の切り抜き（144 dpi）
+  cases/<id>/pdf.png               score.py prepare：PDF の切り抜き（120 dpi）
   cases/<id>/pdf-visual.png        score.py prepare：図の部分だけの切り抜き（visualClip があるときだけ）
   cases/<id>/pdf.json              score.py prepare：文字、語の矩形、字の大きさ（pt）、キャプション
   cases/<id>/render.png            capture.spec.ts：表示の要素のスクリーンショット（見つからなければ作らない）

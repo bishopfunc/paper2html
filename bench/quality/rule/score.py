@@ -37,8 +37,8 @@ Bgr = NDArray[np.uint8]
 Mask = NDArray[np.uint8]
 Box = tuple[float, float, float, float]
 
-# PDF を描く拡大率。viewer は 1 pt を 2 CSS px で表示するので、表示と同じ大きさになる（RUBRIC.md「画像の大きさをそろえる」）。
-ZOOM = 2.0
+# PDF を描く拡大率。viewer は 1 pt を 1.25 × 96/72 CSS px で表示するので、表示と同じ大きさになる（RUBRIC.md「画像の大きさをそろえる」、ADR-0023）。
+ZOOM = 1.25 * 96 / 72
 # インクとみなすグレースケールの上限。
 INK_THRESHOLD = 200
 # 位置合わせした画素の差を差とみなす、明るさの差の下限。

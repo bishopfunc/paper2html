@@ -4,7 +4,7 @@
 import { MAX_RENDER_PX } from '../shared/limits.ts';
 import { CSS_PX_PER_UNIT } from '../shared/paper-sizes.ts';
 
-/** 1/64 pt を CSS px に直す係数（PDF を 150% で見たときの大きさ。設計書 9 章「字と図の大きさ」、ADR-0014）。 */
+/** 1/64 pt を CSS px に直す係数（PDF を 125% で見たときの大きさ。設計書 9 章「字と図の大きさ」、ADR-0023）。 */
 const PX_PER_UNIT = CSS_PX_PER_UNIT;
 /** devicePixelRatio の頭打ち。 */
 const MAX_DEVICE_PIXEL_RATIO = 2;
