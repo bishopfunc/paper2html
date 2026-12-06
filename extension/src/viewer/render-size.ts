@@ -8,6 +8,11 @@ import { CSS_PX_PER_UNIT } from '../shared/paper-sizes.ts';
 const PX_PER_UNIT = CSS_PX_PER_UNIT;
 /** devicePixelRatio の頭打ち。 */
 const MAX_DEVICE_PIXEL_RATIO = 2;
+/**
+ * 描く倍率の下限（ADR-0027）。devicePixelRatio が 1 の画面でも 2 倍で描き、ブラウザーに縮めて表示させる。
+ * 等倍で描くと、グラフの 4〜5 pt の目盛りと凡例の文字の細い字画が pdf.js の描画で消えるため。
+ */
+const MIN_RENDER_SCALE = 2;
 
 /** 図の範囲の幅（1/64 pt）を CSS px に直す。 */
 export function unitsToCssPx(units: number): number {
@@ -42,7 +47,7 @@ export function renderSize(input: RenderSizeInput): { width: number; height: num
     Number.isFinite(input.devicePixelRatio) && input.devicePixelRatio > 0
       ? Math.min(input.devicePixelRatio, MAX_DEVICE_PIXEL_RATIO)
       : 1;
-  let width = displayWidth * dpr;
+  let width = displayWidth * Math.max(dpr, MIN_RENDER_SCALE);
   let height = (width * rectHeight) / rectWidth;
   const limits: [number, number][] = [[MAX_RENDER_PX, MAX_RENDER_PX]];
   // 元の画素数が正の有限の値でなければ、頭打ちにしない。

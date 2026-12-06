@@ -15,10 +15,15 @@ describe('figureDisplayWidth', () => {
 });
 
 describe('renderSize', () => {
-  it('表示の幅に devicePixelRatio を掛け、高さは範囲の縦横の比から求める', () => {
+  it('表示の幅に devicePixelRatio と 2 の大きいほうを掛け、高さは範囲の縦横の比から求める', () => {
+    // ADR-0027：devicePixelRatio が 2 より小さい画面でも 2 倍で描く。
     expect(renderSize({ ...base, displayWidth: 300, rectWidth: 200, rectHeight: 100, devicePixelRatio: 1.5 })).toEqual({
-      width: 450,
-      height: 225,
+      width: 600,
+      height: 300,
+    });
+    expect(renderSize({ ...base, displayWidth: 300, rectWidth: 200, rectHeight: 100, devicePixelRatio: 1 })).toEqual({
+      width: 600,
+      height: 300,
     });
   });
 
@@ -29,11 +34,11 @@ describe('renderSize', () => {
     });
   });
 
-  it('devicePixelRatio が 0 以下か有限でなければ 1 とみなす', () => {
+  it('devicePixelRatio が 0 以下か有限でなければ 1 とみなし、2 倍で描く', () => {
     for (const dpr of [0, -1, Number.NaN, Number.POSITIVE_INFINITY]) {
       expect(renderSize({ ...base, displayWidth: 100, rectWidth: 1, rectHeight: 1, devicePixelRatio: dpr })).toEqual({
-        width: 100,
-        height: 100,
+        width: 200,
+        height: 200,
       });
     }
   });
@@ -61,12 +66,12 @@ describe('renderSize', () => {
   it('元の画素数のほうが大きければ、表示の幅で決めた画素数のままにする', () => {
     expect(
       renderSize({ ...base, displayWidth: 100, rectWidth: 2, rectHeight: 1, pixelCap: { width: 2082, height: 1041 } }),
-    ).toEqual({ width: 100, height: 50 });
+    ).toEqual({ width: 200, height: 100 });
   });
 
   it('細い図でも幅と高さを 1 px 以上にする', () => {
     expect(renderSize({ ...base, displayWidth: 600, rectWidth: 100_000, rectHeight: 1 })).toEqual({
-      width: 600,
+      width: 1200,
       height: 1,
     });
   });
@@ -88,7 +93,7 @@ describe('renderSize', () => {
         rectHeight: 1,
         pixelCap: { width: Number.NaN, height: 0 },
       }),
-    ).toEqual({ width: 100, height: 100 });
+    ).toEqual({ width: 200, height: 200 });
   });
 
   it('範囲の幅か高さか表示の幅が 0 以下なら、描かずに null を返す', () => {

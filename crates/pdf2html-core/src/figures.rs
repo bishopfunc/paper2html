@@ -527,7 +527,7 @@ impl<'a> PageCtx<'a> {
             i = j.max(i + 1);
         }
         for (k, line) in col.iter().enumerate() {
-            let heading = heading_like(input, line, self.body_size);
+            let heading = heading_like(input, line, self.body_size, left);
             self.lines.push(LineInfo {
                 line,
                 barrier: body.get(k).copied().unwrap_or(false) || heading,
@@ -846,7 +846,12 @@ const HEADING_NAMES: [&[u8]; 8] = [
 
 /// 見出しの判定より前に使う、見出しらしい行か（設計書 7 章「図の範囲」）。
 /// 太字か本文より 1 pt 以上大きい行で、番号の形か名前の一覧に合うもの。
-fn heading_like(input: &Input, line: &Line, body_size: Coord) -> bool {
+/// または、すべて太字で本文より 1 pt 以上大きく、段の左端 `left` から字下げせずに始まる行。
+///
+/// 後者は、付録の `Attention Visualizations` のような番号のない見出しのすぐ下の図で、
+/// 見出しを図の範囲に取り込まないため（Transformer の論文の 13 ページ、2026-12-07）。
+/// 段の左端から始まる条件を置くのは、グラフの上の中央に寄せた太字の題を仕切りの行にしないためである。
+fn heading_like(input: &Input, line: &Line, body_size: Coord, left: Coord) -> bool {
     // 空白だけの字形は太字の判定から外す（[`bold_head_then_regular`] と同じ）。
     let mut visible = line
         .glyphs
@@ -857,6 +862,13 @@ fn heading_like(input: &Input, line: &Line, body_size: Coord) -> bool {
         && visible.all(|&gi| input.glyph_font(gi).is_some_and(|f| f.bold()));
     let bigger = mode_size(input, line)
         .is_some_and(|s| s.saturating_sub(body_size) >= thresholds::HEADING_SIZE_DIFF);
+    let flush_left = !thresholds::PARAGRAPH_INDENT.ge(
+        i64::from(line.bbox.x) - i64::from(left),
+        i64::from(line.size),
+    );
+    if all_bold && bigger && flush_left {
+        return true;
+    }
     if !(all_bold || bigger) {
         return false;
     }

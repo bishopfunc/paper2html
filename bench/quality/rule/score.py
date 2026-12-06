@@ -598,6 +598,29 @@ def resize_to(g: Gray, w: int, h: int) -> Gray:
     return cast(Gray, cv2.resize(g, (w, h), interpolation=interp))
 
 
+# 等倍のまま比べる候補を試す、外接矩形の大きさの差の上限（比）。画像の表の比べ方と同じ 15%。
+RASTER_SAME_SCALE = 0.15
+
+
+def align_raster(pdf: Gray, ren: Gray) -> tuple[Gray, float, float, float, float]:
+    """インクの外接矩形で切り出した図の表示 ren を、PDF の pdf に合わせる（RUBRIC.md「`raster` の `ssim` と `diff_area`」）。
+
+    倍率は、外接矩形の大きさの比で伸ばす場合と、等倍のまま白で埋める場合の 2 つを試し、`ssim` の大きいほうをとる。
+    表示は PDF の切り抜きと同じ倍率で描かれ、外接矩形の 1〜2 px の差は縁の字形の濃さの違いで生じるので、
+    大きさの比で伸ばすと全体を 0.3% ほど再標本化して細い線と小さな文字がぼけ、図が同じでも `ssim` が大きく下がるため（ADR-0026）。
+    返すのは、位置合わせした画像、移した量（dx、dy）、表示から PDF への倍率（sx、sy）。
+    """
+    ch, cw = pdf.shape
+    stretched, dx, dy = align_translation(pdf, resize_to(ren, cw, ch))
+    best = (stretched, dx, dy, ren.shape[1] / cw, ren.shape[0] / ch)
+    if abs(ren.shape[1] / cw - 1) <= RASTER_SAME_SCALE and abs(ren.shape[0] / ch - 1) <= RASTER_SAME_SCALE:
+        same, sdx, sdy = align_translation(pdf, fit_canvas(ren, cw, ch))
+        if ssim(pdf, same) > ssim(pdf, stretched):
+            best = (same, sdx, sdy, 1.0, 1.0)
+    return best
+
+
+
 def fit_canvas(g: Gray, w: int, h: int) -> Gray:
     """g を左上に置き、w × h に白で埋めるか切る（倍率は変えない）。"""
     out = np.full((h, w), 255, np.uint8)
@@ -1272,8 +1295,7 @@ def score_case(case: Case, out: Path) -> dict[str, Any]:
         rk = (0, 0, rv.shape[1], rv.shape[0]) if pbb is None or rbb is None else tuple(int(v) for v in rbb)
         pvc = cast(Gray, pv[pk[1] : pk[3], pk[0] : pk[2]])
         rvc = cast(Gray, rv[rk[1] : rk[3], rk[0] : rk[2]])
-        ch, cw = pvc.shape
-        al, dx, dy = align_translation(pvc, resize_to(rvc, cw, ch))
+        al, dx, dy, rsx, rsy = align_raster(pvc, rvc)
         metrics["ssim"] = ssim(pvc, al)
         pd = pixel_diff(pvc, al)
         metrics["diff_area"] = pd.diff_area
@@ -1297,7 +1319,7 @@ def score_case(case: Case, out: Path) -> dict[str, Any]:
             if pos is not None:
                 rx, ry = float(pos[0]), float(pos[1])
             ren_region = (rx, ry, rx + rv.shape[1], ry + rv.shape[0])
-        tr = Transform(sx=rvc.shape[1] / cw, sy=rvc.shape[0] / ch, tx=dx, ty=dy, ox=rx + rk[0], oy=ry + rk[1])
+        tr = Transform(sx=rsx, sy=rsy, tx=dx, ty=dy, ox=rx + rk[0], oy=ry + rk[1])
         diffs += pixel_diffs(pd, tp, tr)
         # キャプションなど、図の外の語だけを文字で比べる（図の中の語は画素で比べている）。
         # PDF の側は、visualClip がキャプションにかかっていても落とさないよう、prepare の求めたキャプションの語を優先する。

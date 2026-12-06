@@ -94,6 +94,10 @@ pub const PARAGRAPH_SKIP: Ratio = Ratio::new(5, 4);
 pub const PARAGRAPH_SKIP_BLANK: Ratio = Ratio::new(1, 5);
 /// 字下げとみなす左端のずれ：フォントサイズの 0.5 倍以上（手順 8）。
 pub const PARAGRAPH_INDENT: Ratio = Ratio::new(1, 2);
+/// 回り込みの範囲にする、要素の横の本文の側の幅：帯の幅の 4 分の 1 以上（7 章「段組みと読み順の復元」の 4、初期値）。
+pub const WRAP_TEXT_MIN_WIDTH: Ratio = Ratio::new(1, 4);
+/// 回り込みの範囲を、要素の側の断片（キャプション、表のセル）へ広げるときの縦の空き：本文のフォントサイズの 2 倍以内（同上、初期値）。
+pub const WRAP_CAPTION_GAP: Ratio = Ratio::new(2, 1);
 /// 本文の段落とみなす行の幅：段の幅の 90% 以上（7 章「図の範囲」「表の範囲」、提案）。
 pub const BODY_LINE_WIDTH: Ratio = Ratio::new(90, 100);
 /// 本文の段落とみなす、幅の広い行の続く数：2 行以上（同上、提案）。

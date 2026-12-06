@@ -347,6 +347,35 @@ def test_平行移動した画像は位置合わせで元に戻る() -> None:
     assert score.ssim(img, aligned) > 0.95
 
 
+def _thin_lines(w: int, h: int) -> np.ndarray:
+    img = np.full((h, w), 255, np.uint8)
+    for x in range(2, w - 2, 5):
+        img[2 : h - 2, x] = 0  # 1 px の縦線
+    return img
+
+
+def test_外接矩形が_1_px_違うだけの等倍の図は伸ばさずに比べる() -> None:
+    # ADR-0026：表示は PDF と同じ倍率で描かれ、縁の淡い画素で外接矩形が 1 px 広がることがある。
+    pdf = _thin_lines(300, 80)
+    ren = np.full((80, 301), 255, np.uint8)
+    ren[:, :300] = pdf
+    ren[40, 300] = 150  # 右の縁の淡い画素
+    stretched, _, _ = score.align_translation(pdf, score.resize_to(ren, 300, 80))
+    al, _, _, sx, sy = score.align_raster(pdf, ren)
+    assert score.ssim(pdf, al) > 0.95
+    assert score.ssim(pdf, al) > score.ssim(pdf, stretched)
+    assert (sx, sy) == (1.0, 1.0)
+
+
+def test_大きさの違う図は外接矩形の比で伸ばして比べる() -> None:
+    pdf = np.full((100, 200), 255, np.uint8)
+    pdf[20:80, 20:180] = 0
+    ren = score.resize_to(pdf, 400, 200)
+    al, _, _, sx, sy = score.align_raster(pdf, ren)
+    assert score.ssim(pdf, al) > 0.95
+    assert (sx, sy) == (2.0, 2.0)
+
+
 def test_片方だけにある塊は差の枠になる() -> None:
     a = np.full((100, 100), 255, np.uint8)
     b = a.copy()
