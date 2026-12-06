@@ -246,11 +246,22 @@ fn same_paragraph(
     spacing: Option<i64>,
 ) -> bool {
     let delta = i64::from(next.baseline) - i64::from(prev.baseline);
+    let size = lines::size_mode(input, next);
+    // 行間が中央値の 4/3 倍を超えても 1.5 倍以下で、上の行の下端と下の行の上端の隙間がフォントサイズの 0.5 倍より狭ければ、同じ段落にする。
+    // 背の高いインライン数式（大きな括弧、分数）のある行は、TeX が行の箱の間を `\lineskip`（1 pt）だけ空けて組むので、
+    // 行間は広がっても字形の隙間は狭いままで、段落の間の空き（`\parskip`）とは見分けられるため
+    // （DPO の論文 arXiv 2305.18290v3 の付録で、`\Bigl(` のある行の次の行が分かれた、2026-12-07）。
     let spaced = match spacing {
-        Some(s) => thresholds::PARAGRAPH_LINE_SPACING.le(delta, s),
+        Some(s) => {
+            thresholds::PARAGRAPH_BREAK_SPACING.le(delta, s)
+                || (thresholds::PARAGRAPH_LINE_SPACING.le(delta, s)
+                    && !thresholds::PARAGRAPH_BOX_GAP.ge(
+                        i64::from(next.bbox.y) - i64::from(prev.bbox.bottom()),
+                        i64::from(size),
+                    ))
+        }
         None => true,
     };
-    let size = lines::size_mode(input, next);
     // 箇条書きの項目の 2 行目は、行頭の記号の後ろの文字の左端にそろえて組まれる（ぶら下げの字下げ）。
     // 前の行の左端と比べると字下げに見えるので、行頭の記号の後ろの最初の字形の左端と比べる。
     let left = match bullet_text_left(input, prev) {
