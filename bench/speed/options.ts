@@ -27,6 +27,11 @@ export interface LocalPdf {
   name: string;
   label: string;
   path: string;
+  /**
+   * 本物の URL（--papers の論文だけ）。あれば viewer はこの URL から取得し、bench が本物の回線で取りに行く（ADR-0020）。
+   * なければ、ローカルの HTTP サーバーから配る。
+   */
+  url?: string;
 }
 
 export interface BenchOptions {
@@ -43,6 +48,11 @@ export interface SpeedResult {
   title: string;
   chromium: string;
   runs: number;
+  /**
+   * viewer の読み込みの開始から本文と数式を表示し終えるまで（pdf2html:convert、取得を含む）の ms。1 秒の目標と比べる（ADR-0020）。
+   * Playwright ではアイコンを押せないので、押してから viewer の読み込みまでは含まない。
+   */
+  total: { median: number; min: number; max: number; first: number };
   /** 取得を終えてから本文と数式を表示し終えるまで（pdf2html:after-fetch）の ms。 */
   afterFetch: { median: number; min: number; max: number; first: number };
   /** reader に渡す文書ができるまで（pdf2html:reader-document）の中央値の ms。記録がなければ null。 */
@@ -179,7 +189,10 @@ export function readEnv(env: NodeJS.ProcessEnv): BenchOptions {
       throw new Error(`${ENV_PDFS} の label か path が違います`);
     }
     checkPdfFile(path);
-    return { name, label: printable(label), path };
+    const url = (item as Record<string, unknown>)['url'];
+    if (url === undefined) return { name, label: printable(label), path };
+    if (typeof url !== 'string' || !url.startsWith('https://')) throw new Error(`${ENV_PDFS} の url が https の URL ではありません`);
+    return { name, label: printable(label), path, url };
   });
   return { runs, pdfs, out, papers };
 }
@@ -213,19 +226,22 @@ function cell(text: string): string {
 }
 
 /**
- * 論文ごとの表に出す段階（viewer の measure）と見出し。総合（pdf2html:after-fetch）は別の列に出す。
- * measure ごとに起点が違うので、足しても総合にならない（extension/src/viewer/main.ts）。
- * - pdf2html:convert は viewer を開いてから表示し終えるまで（取得 + 総合）。
- * - pdf2html:fetch は viewer を開いてから取得し終えるまで。
- * - pdf2html:extract と pdf2html:reader-document は、取得し終えてから。
- * - pdf2html:render-all は、図と画像にする数式を描き始めてから描き終えるまで。
+ * 論文ごとの表に出す段階（viewer の measure）と見出し（設計書 7 章「ワンクリック変換」の 9）。
+ * どれも前の段階の終わりから測るので、足すと総合（pdf2html:convert）になる。
  */
 export const PAPER_STAGES: readonly (readonly [string, string])[] = [
-  ['pdf2html:convert', '開いてから表示まで'],
-  ['pdf2html:fetch', '取得'],
+  ['pdf2html:boot', '起動'],
+  ['pdf2html:download', '取得'],
   ['pdf2html:extract', '抽出'],
-  ['pdf2html:render-all', '図の描画'],
-  ['pdf2html:reader-document', 'reader に渡す文書まで'],
+  ['pdf2html:wasm-wait', 'WASM の待ち'],
+  ['pdf2html:core', '変換'],
+  ['pdf2html:build', '組み立て'],
+  ['pdf2html:paint', '描画'],
+];
+
+/** 表の後ろに参考として出す、1 秒の目標の外の段階。 */
+export const OUTSIDE_STAGES: readonly (readonly [string, string])[] = [
+  ['pdf2html:render-all', '図の描画（目標の外）'],
 ];
 
 /** 論文の結果の名前から、配るパスの添え字（「（local-1.pdf）」）を除く。 */
@@ -235,7 +251,7 @@ export function paperTitle(title: string): string {
 
 /**
  * speed.md の中身。PR のコメントと CI のジョブの要約にそのまま入れる。
- * 1 秒の目標と比べるのは pdf2html:after-fetch（取得のあと表示まで）の中央値だけで、ほかは参考に出す（設計書 14 章「速さ」）。
+ * 1 秒の目標と比べるのは pdf2html:convert（viewer の読み込みの開始から表示まで、取得を含む）の中央値だけで、ほかは参考に出す（ADR-0020）。
  * kind が papers なら論文ごとの総合と段階ごとの内訳を、cases なら fixtures の PDF ごとの中央値、最小、最大、1 回目を表にする。
  */
 export function buildSpeedMarkdown(meta: SpeedMeta, results: readonly SpeedResult[]): string {
@@ -247,7 +263,7 @@ export function buildSpeedMarkdown(meta: SpeedMeta, results: readonly SpeedResul
     meta.kind === 'papers' ? '### 変換の速さ（論文ごとの総合）' : '### 変換の速さ（個別ケース：fixtures/pdf/）',
     '',
     `${cell(meta.date)}、${cell(meta.machine)}、Node ${cell(meta.node)}${chromium === '' ? '' : `、${cell(chromium)}`}`,
-    `各${what}を ${String(meta.runs)} 回開いた中央値。総合は、取得を終えてから本文と数式を表示し終えるまで（pdf2html:after-fetch）で、${String(TARGET_MS)} ms と比べる。`,
+    `各${what}を ${String(meta.runs)} 回開いた中央値。総合は、viewer の読み込みの開始から本文と数式を表示し終えるまで（pdf2html:convert、取得を含む）で、${String(TARGET_MS)} ms と比べる。`,
     results.length === 0
       ? '結果がない（bench が途中で止まった）。'
       : over === 0
@@ -257,13 +273,13 @@ export function buildSpeedMarkdown(meta: SpeedMeta, results: readonly SpeedResul
   ];
   if (meta.kind === 'papers') {
     lines.push(
-      '段階ごとの値は起点が違い、足しても総合にならない。開いてから表示までと取得は viewer を開いたときから、抽出と reader に渡す文書までは取得し終えたときから、図の描画は描き始めたときから測る。',
+      '論文は本物の URL から取得する。段階は順に続くので、足すと総合になる（中央値どうしなので少しずれる）。アイコンを押してから viewer の読み込みまでは含まない。',
       '',
-      `| 論文 | 総合 (ms) | ${PAPER_STAGES.map(([, label]) => label).join(' | ')} | 目標 |`,
-      `|---|---:|${PAPER_STAGES.map(() => '---:').join('|')}|:---:|`,
+      `| 論文 | 総合 (ms) | ${PAPER_STAGES.map(([, label]) => label).join(' | ')} | 目標 | ${OUTSIDE_STAGES.map(([, label]) => label).join(' | ')} |`,
+      `|---|---:|${PAPER_STAGES.map(() => '---:').join('|')}|:---:|${OUTSIDE_STAGES.map(() => '---:').join('|')}|`,
       ...results.map(
         (r) =>
-          `| ${cell(paperTitle(r.title))} | **${f(r.afterFetch.median)}** | ${PAPER_STAGES.map(([key]) => f(r.stages[key])).join(' | ')} | ${r.ok ? '以内' : '**超過**'} |`,
+          `| ${cell(paperTitle(r.title))} | **${f(r.total.median)}** | ${PAPER_STAGES.map(([key]) => f(r.stages[key])).join(' | ')} | ${r.ok ? '以内' : '**超過**'} | ${OUTSIDE_STAGES.map(([key]) => f(r.stages[key])).join(' | ')} |`,
       ),
     );
   } else {
@@ -272,7 +288,7 @@ export function buildSpeedMarkdown(meta: SpeedMeta, results: readonly SpeedResul
       '|---|---:|---:|---:|---:|---:|:---:|',
       ...results.map(
         (r) =>
-          `| ${cell(r.title)} | ${f(r.afterFetch.median)} | ${f(r.afterFetch.min)} | ${f(r.afterFetch.max)} | ${f(r.afterFetch.first)} | ${f(r.readerDocument)} | ${r.ok ? '以内' : '**超過**'} |`,
+          `| ${cell(r.title)} | ${f(r.total.median)} | ${f(r.total.min)} | ${f(r.total.max)} | ${f(r.total.first)} | ${f(r.readerDocument)} | ${r.ok ? '以内' : '**超過**'} |`,
       ),
     );
   }
@@ -309,12 +325,19 @@ export function parseSpeedData(value: unknown): SpeedData {
   const results = (root['results'] as unknown[]).map((item, i): SpeedResult => {
     const r = obj(item, `results[${String(i)}]`);
     const a = obj(r['afterFetch'], `results[${String(i)}].afterFetch`);
+    const t = obj(r['total'], `results[${String(i)}].total`);
     const rd = r['readerDocument'];
     if (typeof r['ok'] !== 'boolean') fail(`results[${String(i)}].ok`);
     return {
       title: str(r['title'], `results[${String(i)}].title`),
       chromium: str(r['chromium'], `results[${String(i)}].chromium`),
       runs: num(r['runs'], `results[${String(i)}].runs`),
+      total: {
+        median: num(t['median'], 'total.median'),
+        min: num(t['min'], 'total.min'),
+        max: num(t['max'], 'total.max'),
+        first: num(t['first'], 'total.first'),
+      },
       afterFetch: {
         median: num(a['median'], 'afterFetch.median'),
         min: num(a['min'], 'afterFetch.min'),

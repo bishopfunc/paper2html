@@ -16,16 +16,18 @@ import { TARGET_MS, benchTitle, median, readEnv, resultFileName, type SpeedResul
 const { runs: RUNS, pdfs: localPdfs, out: OUT, papers: ONLY_PAPERS } = readEnv(process.env);
 // --papers のときは、固定した論文（bench/speed/papers.json）だけを測り、fixtures/pdf/ の PDF は測らない。
 const fixtures = ONLY_PAPERS ? [] : fixturePdfNames().map((name) => ({ name, label: name }));
-const targets = [...fixtures, ...localPdfs].map((t) => ({
-  name: t.name,
-  title: benchTitle(t),
-}));
+const targets: { name: string; title: string; url: string | undefined }[] = [
+  ...fixtures.map((t) => ({ name: t.name, title: benchTitle(t), url: undefined })),
+  ...localPdfs.map((t) => ({ name: t.name, title: benchTitle(t), url: t.url })),
+];
 if (targets.length === 0) throw new Error('fixtures/pdf/ に PDF がありません。npm run fixtures で作ってください。');
 
 test.use({ extraPdfs: Object.fromEntries(localPdfs.map((p) => [p.name, p.path])) });
 
 /** 1 回の変換で読んだ時間（ms）。 */
 interface Run {
+  /** viewer の読み込みの開始から表示し終えるまで（pdf2html:convert、取得を含む）。1 秒の目標と比べる。 */
+  total: number;
   afterFetch: number;
   fetch: number | null;
   measures: Record<string, number>;
@@ -59,8 +61,9 @@ async function readRun(page: Page): Promise<Run> {
     fetched: performance.getEntriesByName('pdf2html:fetched', 'mark')[0]?.startTime ?? null,
   }));
   const afterFetch = measures['pdf2html:after-fetch'];
-  if (afterFetch === undefined) throw new Error('pdf2html:after-fetch の measure がない');
-  return { afterFetch, fetch: fetched, measures };
+  const total = measures['pdf2html:convert'];
+  if (afterFetch === undefined || total === undefined) throw new Error('pdf2html:after-fetch か pdf2html:convert の measure がない');
+  return { total, afterFetch, fetch: fetched, measures };
 }
 
 async function chromiumVersion(cdp: CDPSession): Promise<string> {
@@ -71,9 +74,10 @@ async function chromiumVersion(cdp: CDPSession): Promise<string> {
 const ms = (v: number): string => `${v.toFixed(1)} ms`;
 
 for (const target of targets) {
-  test(`${target.title} の変換が、取得を終えてから 1 秒以内に終わる（${String(RUNS)} 回の中央値）`, async ({
+  test(`${target.title} の変換が、viewer を開いてから取得を含めて 1 秒以内に終わる（${String(RUNS)} 回の中央値）`, async ({
     page,
     viewerUrl,
+    extensionId,
   }, testInfo) => {
     // 1 回の変換は 60 秒まで待つ。開く回数に合わせてテストの制限時間を延ばす。
     test.setTimeout(30_000 + RUNS * 60_000);
@@ -90,21 +94,34 @@ for (const target of targets) {
     // viewer は変換を終えると reader のタブを自動で開き（ADR-0009）、reader が表示し終えると viewer のタブを閉じる（ADR-0010）。
     // e2e/fixtures.ts が拡張のページの reader 宛ての chrome.tabs.create を記録するだけにするので、reader は開かない。
     // そのため、同じ viewer のタブで RUNS 回開き直せ、開いた reader が次の回の変換と CPU を取り合うこともない。
+    // 本物の URL の論文は、viewer の要求を本物の回線で取りに行き、CORS の許可を足して返す（ADR-0020）。
+    // 本番ではアイコンを押したときの activeTab がこの許可にあたるが、Playwright ではアイコンを押せないため。
+    // ブラウザのキャッシュは通らないので、毎回、回線から取得し直す時間を測る。
+    const url = target.url;
+    if (url !== undefined) {
+      await page.route(url, async (route) => {
+        const response = await route.fetch();
+        await route.fulfill({ response, headers: { ...response.headers(), 'access-control-allow-origin': '*' } });
+      });
+    }
+    const openUrl =
+      url === undefined ? viewerUrl(target.name) : `chrome-extension://${extensionId}/viewer.html?src=${encodeURIComponent(url)}`;
     const results: Run[] = [];
     for (let i = 0; i < RUNS; i += 1) {
-      await page.goto(viewerUrl(target.name));
+      await page.goto(openUrl);
       await waitForConversion(page);
       const run = await readRun(page);
       results.push(run);
       log(
-        `  ${String(i + 1)} 回目：取得のあと ${ms(run.afterFetch)}、読み込みから取得の終わりまで ${run.fetch === null ? '不明' : ms(run.fetch)}`,
+        `  ${String(i + 1)} 回目：総合 ${ms(run.total)}、取得のあと ${ms(run.afterFetch)}、読み込みから取得の終わりまで ${run.fetch === null ? '不明' : ms(run.fetch)}`,
       );
     }
 
+    const totals = results.map((r) => r.total);
+    const center = median(totals);
     const afterFetch = results.map((r) => r.afterFetch);
-    const center = median(afterFetch);
     log(
-      `  取得のあと：中央値 ${ms(center)}、最小 ${ms(Math.min(...afterFetch))}、最大 ${ms(Math.max(...afterFetch))}、1 回目 ${ms(afterFetch[0] ?? Number.NaN)}`,
+      `  総合：中央値 ${ms(center)}、最小 ${ms(Math.min(...totals))}、最大 ${ms(Math.max(...totals))}、1 回目 ${ms(totals[0] ?? Number.NaN)}`,
     );
     const names = [...new Set(results.flatMap((r) => Object.keys(r.measures)))].sort();
     for (const name of names) {
@@ -123,7 +140,8 @@ for (const target of targets) {
         title: target.title,
         chromium,
         runs: RUNS,
-        afterFetch: { median: center, min: Math.min(...afterFetch), max: Math.max(...afterFetch), first: afterFetch[0] ?? Number.NaN },
+        total: { median: center, min: Math.min(...totals), max: Math.max(...totals), first: totals[0] ?? Number.NaN },
+        afterFetch: { median: median(afterFetch), min: Math.min(...afterFetch), max: Math.max(...afterFetch), first: afterFetch[0] ?? Number.NaN },
         readerDocument: readerDocument.length === 0 ? null : median(readerDocument),
         stages: Object.fromEntries(
           names.map((name) => [name, median(results.flatMap((r) => (r.measures[name] === undefined ? [] : [r.measures[name]])))]),
@@ -135,8 +153,14 @@ for (const target of targets) {
       writeFileSync(join(dir, resultFileName(target.title)), `${JSON.stringify(result, null, 2)}\n`);
     }
 
-    expect(center, `${target.title} の取得のあとの時間の中央値が ${String(TARGET_MS)} ms を超えた`).toBeLessThanOrEqual(
-      TARGET_MS,
-    );
+    // 本物の URL の論文は、取得の時間が回線しだいで大きく揺れる（Goldsmiths の 6.8 MB が、同じ日に 1.3〜5.2 秒）ので、
+    // 目標を超えても失敗させず、表に「超過」と出す（ADR-0020）。ローカルから配る PDF だけを目標と比べて失敗させる。
+    if (url === undefined) {
+      expect(center, `${target.title} の viewer を開いてから表示までの時間の中央値が ${String(TARGET_MS)} ms を超えた`).toBeLessThanOrEqual(
+        TARGET_MS,
+      );
+    } else if (center > TARGET_MS) {
+      testInfo.annotations.push({ type: 'bench', description: `${target.title} は目標の ${String(TARGET_MS)} ms を超えた（失敗にはしない）` });
+    }
   });
 }

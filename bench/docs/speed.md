@@ -14,7 +14,8 @@ npm run bench -- --papers --out outputs/speed/papers  # bench/speed/papers.json 
 
 - 最初に、日付、機種、Node の版、測り方を出す。
   各 PDF の行には Chromium の版、1 回ごとの時間、中央値、最小、最大、1 回目、viewer が記録したほかの measure の中央値を出す。
-- 取得を終えてから本文と数式を表示し終えるまで（`pdf2html:after-fetch`）の中央値が 1000 ms を超えた PDF があれば失敗する。
+- viewer の読み込みの開始から、取得を含めて本文と数式を表示し終えるまで（`pdf2html:convert`）の中央値が 1000 ms を超えた PDF があれば失敗する（ADR-0020）。
+  1 秒の目標はアイコンを押した時点から数えるが、Playwright ではアイコンを押せないので、押してから viewer の読み込みまでは本物の Chrome で手で確かめる（`pdf2html:click-to-viewer`、`pdf2html:since-click`）。
 - reader に渡す前に図と画像にする数式をすべて描く時間（`pdf2html:render-all`）と、取得を終えてから reader に渡す文書ができるまで（`pdf2html:reader-document`）も出す（ADR-0011）。
   取得を終えてから抽出を終えるまで（`pdf2html:extract`。ADR-0011 のページごとの抽出の並列）も出す。
   この 3 つは 1 秒の目標と比べない。
@@ -41,13 +42,25 @@ npm run bench -- --papers --out outputs/speed/papers  # bench/speed/papers.json 
 どちらの PDF も公開元が再配布を認めていない（Goldsmiths は「Not for redistribution」、arXiv は配布の権利を arXiv にだけ与える）ので、このリポジトリにはコミットしない。
 URL に届かないときは、手元の PDF をキャッシュに置く。
 PDF の sha256 が papers.json の値と合わなければ止まる。
-表には、論文ごとに総合（`pdf2html:after-fetch`、1 秒の目標と比べる）と、段階ごとの中央値を出す。
-段階ごとの値は起点が違い、足しても総合にならない。
-開いてから表示まで（`pdf2html:convert`）と取得（`pdf2html:fetch`）は viewer を開いたときから、抽出（`pdf2html:extract`）と reader に渡す文書まで（`pdf2html:reader-document`）は取得し終えたときから、図の描画（`pdf2html:render-all`）は描き始めたときから測る。
+`--papers` は、論文を本物の URL から取得する（ADR-0020）。
+bench は viewer の要求を Playwright の `page.route` で受け、`route.fetch` で本物の回線から取りに行き、`Access-Control-Allow-Origin: *` を足して返す。
+本番では、アイコンを押したときの `activeTab` がこの許可にあたる（Goldsmiths は CORS の許可を返さない）。
+ブラウザのキャッシュは通らないので、毎回、回線から取得し直す時間を測る。
+取得の時間は回線しだいで大きく揺れる（Goldsmiths の 6.8 MB を curl で取ると、2026-12-06 の同じ日に 1.3〜5.2 秒）ので、`--papers` は目標を超えても失敗させず、表に「超過」と出す。
+表には、論文ごとに総合（`pdf2html:convert`、1 秒の目標と比べる）と、段階ごとの中央値を出す。
+段階は起動（`pdf2html:boot`）、取得（`pdf2html:download`）、抽出（`pdf2html:extract`）、WASM の待ち（`pdf2html:wasm-wait`）、変換（`pdf2html:core`）、組み立て（`pdf2html:build`）、描画（`pdf2html:paint`）の順に続くので、足すと総合になる。
+図の描画（`pdf2html:render-all`）は 1 秒の目標の外なので、表の後ろに参考として出す。
 
-2026-12-06 に MacBook Air（Apple M5、24 GB）で 5 回ずつ測ると、総合の中央値は StrokeStyles（著者版）が 645.2 ms、Attention が 205.6 ms で、どちらも目標以内だった。
-StrokeStyles は抽出（457.4 ms）と図の描画（1775.4 ms）が長い。
-ACM の出版版で測ったときの総合（366〜403 ms）とは別の PDF なので比べない（ADR-0019）。
+2026-12-06 に MacBook Air（Apple M5、24 GB）で、本物の URL から 3 回ずつ取得して測った中央値は次のとおりだった（家庭の回線）。
+
+| 論文 | 総合 | 起動 | 取得 | 抽出 | WASM の待ち | 変換 | 組み立て | 描画 | 図の描画（目標の外） |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| Attention Is All You Need | 950.2 ms | 43.9 | 738.2 | 148.7 | 0.1 | 26.8 | 10.4 | 16.6 | 231.8 |
+| StrokeStyles（著者版） | 3994.9 ms | 59.8 | 3332.5 | 415.0 | 0.0 | 139.4 | 21.7 | 26.5 | 1717.7 |
+
+どちらも取得がいちばん長く、StrokeStyles は取得だけで 1 秒を超える。
+Chrome がタブで取得した PDF を拡張のページは使い回せない（設計書 15 章 U20）ので、取得の時間を縮めるには、アイコンを押したタブの中で取得する必要がある。
+ACM の出版版で測ったときの点とは別の PDF なので比べない（ADR-0019）。
 
 CI の作者の Mac のランナーは、論文ごとの総合を `outputs/speed/papers/` に、fixtures の個別ケースを `outputs/speed/cases/` に分けて書く（[quality.md](quality.md)「CI」）。
 

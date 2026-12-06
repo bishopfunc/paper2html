@@ -27,6 +27,7 @@ import { figureDisplayWidth } from './render-size.ts';
 import { paperSizes } from '../shared/paper-sizes.ts';
 import { applyPaperSizes } from '../shared/dom/paper-sizes.ts';
 import { withDisplayName } from './display-name.ts';
+import { clickToViewerMs } from './click-time.ts';
 import { ReaderBridge } from './reader-bridge.ts';
 import { buildReaderUrl } from '../shared/reader-messages.ts';
 import { parseSrc } from './src.ts';
@@ -370,6 +371,22 @@ function setupOpenReader(output: ConvertOutput, renderer: RegionRenderer): void 
  * PDF を取得し、抽出し、変換して差し込む（設計書 7 章「ワンクリック変換」の 5〜9）。
  * file:// の PDF で権限を求めたときは、許可されたあとにここから始める（ADR-0007）。
  */
+/**
+ * アイコンを押してから viewer の読み込みの開始までの ms（URL の clicked から求める。ADR-0020）。
+ * service worker を通らずに開いたときと、値を使えないときは null。
+ */
+let clickToViewer: number | null = null;
+
+/**
+ * 段階ごとの時間を performance.measure で記録する（設計書 7 章「ワンクリック変換」の 9、14 章「速さ」の bench が読む）。
+ * start から今までを name として記録し、今の時刻を返す（次の段階の start にする）。
+ */
+function measureSince(name: string, start: number): number {
+  const now = performance.now();
+  performance.measure(name, { start, end: now });
+  return now;
+}
+
 async function convertPdf(src: URL): Promise<void> {
   // PDF の取得と並行して、抽出 Worker の起動とコアの WASM の初期化を始める（設計書 7 章の 8）。
   let renderer: RegionRenderer | null = null;
@@ -396,6 +413,8 @@ async function convertPdf(src: URL): Promise<void> {
   try {
     setStatus('PDF を取得しています');
     setProgress('fetch');
+    // viewer の読み込みの開始から取得を始めるまで（スクリプトの読み込みと Worker、WASM の起動の開始）。
+    const fetchStart = measureSince('pdf2html:boot', 0);
     const bytes = await fetchPdf(src, {
       fetch: globalThis.fetch.bind(globalThis),
       onProgress: (received, total) => {
@@ -404,6 +423,8 @@ async function convertPdf(src: URL): Promise<void> {
     });
     performance.mark('pdf2html:fetched');
     performance.measure('pdf2html:fetch', { start: 0, end: 'pdf2html:fetched' });
+    // 取得を始めてから本体を読み終えるまで（本物の URL では回線の時間がほとんどを占める）。
+    performance.measure('pdf2html:download', { start: fetchStart, end: 'pdf2html:fetched' });
 
     setStatus('文字を取り出しています');
     setProgress('extract');
@@ -411,12 +432,16 @@ async function convertPdf(src: URL): Promise<void> {
       setProgress('extract', done / total);
     });
     // 取得を終えてから抽出を終えるまで。bench が出す段階ごとの時間の 1 つ（設計書 14 章「速さ」）。
-    performance.measure('pdf2html:extract', { start: 'pdf2html:fetched', end: performance.now() });
+    const extractEnd = performance.now();
+    performance.measure('pdf2html:extract', { start: 'pdf2html:fetched', end: extractEnd });
 
     setStatus('HTML を組み立てています');
     setProgress('convert');
     await wasmReady;
+    // 抽出を終えてから WASM の初期化を待ち終えるまで（取得と並行して始めた初期化が、抽出より遅れたときだけ 0 より長くなる）。
+    const wasmEnd = measureSince('pdf2html:wasm-wait', extractEnd);
     const output = runConvert(data);
+    const coreEnd = measureSince('pdf2html:core', wasmEnd);
 
     setStatus('数式を描画しています');
     setProgress('math');
@@ -424,6 +449,8 @@ async function convertPdf(src: URL): Promise<void> {
       void copyTex(tex, button);
     });
     if (article === null) throw new ViewerFailure({ kind: 'wasm' });
+    // 本文の HTML の組み立てと KaTeX での数式の描画（差し込む前まで）。
+    const buildEnd = measureSince('pdf2html:build', coreEnd);
 
     // 題名、著者、目次は PDF から来た生の文字列なので、textContent と DOM のプロパティで入れる（設計書 5 章）。
     ui.title.textContent = output.title;
@@ -449,8 +476,13 @@ async function convertPdf(src: URL): Promise<void> {
     setProgress('done');
     hideProgress();
     await afterFirstPaint();
-    performance.measure('pdf2html:convert', { start: 0, end: performance.now() });
-    performance.measure('pdf2html:after-fetch', { start: 'pdf2html:fetched', end: performance.now() });
+    // 題名、目次、本文を差し込み、最初に描き終えるまで。
+    const done = measureSince('pdf2html:paint', buildEnd);
+    performance.measure('pdf2html:convert', { start: 0, end: done });
+    performance.measure('pdf2html:after-fetch', { start: 'pdf2html:fetched', end: done });
+    // アイコンを押してから表示し終えるまで。1 秒の目標と比べる値（設計書 2 章「速さの基準」、ADR-0020）。
+    // 押した時点は viewer の読み込みより前なので、start 0 からの長さとして記録する（duration だけを読む）。
+    if (clickToViewer !== null) performance.measure('pdf2html:since-click', { start: 0, duration: clickToViewer + done });
     // 図と画像にする数式の描画は、変換の 1 秒に含めない（設計書 7 章「描き方」、U4）。
     renderer = startRegions(article.targets, client);
     setupOpenReader(output, renderer);
@@ -519,8 +551,16 @@ async function run(): Promise<void> {
     showError({ kind: 'invalid-src' }, null);
     return;
   }
+  clickToViewer = clickToViewerMs(params.get('clicked'), performance.timeOrigin);
+  if (clickToViewer !== null) {
+    // アイコンを押してから viewer の読み込みの開始まで。start 0 からの長さとして記録する（duration だけを読む）。
+    performance.measure('pdf2html:click-to-viewer', { start: 0, duration: clickToViewer });
+  }
   // タブの URL が .pdf で終わって見えないよう、末尾に name=<名前>.html を付ける（設計書 6 章「service worker から viewer へ」）。
-  history.replaceState(history.state, '', withDisplayName(new URL(location.href), src).href);
+  // 押した時刻は再読み込みで使わないよう、タブの URL から消す。
+  const shown = new URL(location.href);
+  shown.searchParams.delete('clicked');
+  history.replaceState(history.state, '', withDisplayName(shown, src).href);
   ui.openOriginal.hidden = false;
   ui.openOriginal.addEventListener('click', () => {
     openInNewTab(src);
@@ -540,8 +580,8 @@ async function run(): Promise<void> {
     }
     if (!readable) return;
   }
-  // 権限を求めてから変換したときも、pdf2html:fetch と pdf2html:convert は viewer を開いた時刻から測る。
-  // 1 秒の目標は、ボタンを押すまでの待ちを含まない pdf2html:after-fetch で見る（設計書 15 章 U16）。
+  // 権限を求めてから変換したときも、pdf2html:fetch と pdf2html:convert と pdf2html:since-click は viewer を開いた時刻（押した時刻）から測るので、
+  // ボタンを押すまでの待ちを含む。ローカルのファイルを初めて開くときだけのことなので、そのまま記録する。
   await convertPdf(src);
 }
 

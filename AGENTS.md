@@ -55,7 +55,7 @@ npx vitest run <file>        # TypeScript のテストを 1 ファイルだけ�
 cargo test -p pdf2html-core <name>  # Rust のテストを名前で絞って流す
 npm run e2e                  # E2E（npm run build と npm run build:site の後に Playwright）
 npm run e2e:real -- <PDF のパス>  # 手元の実在の論文の PDF で表示の崩れを確かめる（npm run build と npm run build:site の後に Playwright。CI では流さない）
-npm run bench                # fixtures/pdf/ の各 PDF の変換時間を測り、PDF の取得を終えてから 1 秒を超えたら失敗する（設計書 15 章 U16。--out で結果の表も書く）
+npm run bench                # fixtures/pdf/ の各 PDF で viewer を開いてから表示までを測り、1 秒を超えたら失敗する（ADR-0020。--papers で実在の論文を本物の URL から段階ごとに、--out で結果の表も書く）
 npm run bench:quality         # 実在の論文の切り抜きと viewer の表示をケースごとに採点し、outputs/ に報告を書く（uv と login 済みの agy が要る。--judge claude なら claude を使う。--no-vlm でルールの点だけ）
 npm run fixtures             # fixtures/tex/ から fixtures/pdf/ を作り直す（pdflatex）
 npm run icons                # extension/public/icons/icon.svg から拡張のアイコンの PNG（16、32、48、128 px）を作り直す（@resvg/resvg-js）
