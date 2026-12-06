@@ -5,11 +5,10 @@ import { join } from 'node:path';
 import { inflateSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
 import {
-  ICON_LAYOUT,
+  ICON_ART,
   ICON_SIZES,
   type IconSize,
   iconPngPath,
-  iconSmallSvgPath,
   iconSvgPath,
   renderIcon,
 } from '../../scripts/icons.ts';
@@ -188,20 +187,22 @@ describe('アイコンの PNG と元の SVG', () => {
     expect(opaqueInPadding(128, 16)).toEqual([]);
   });
 
-  it('48 px の PNG は、32 の格子の図を 32 px で描き、外周の 8 px を透明の余白にする（1.5 倍にしてにじませないため）', () => {
-    expect(ICON_LAYOUT[48]).toEqual({ source: 'large', art: 32 });
-    expect(opaqueInPadding(48, 8)).toEqual([]);
-  });
-
-  it('16 px は icon-small.svg を描き、32 px 以上は icon.svg を描く（10 字は 16 px に収まらないため）', () => {
-    expect(ICON_SIZES.map((size) => ICON_LAYOUT[size].source)).toEqual(['small', 'large', 'large', 'large']);
-  });
-
-  it.each([iconSvgPath, iconSmallSvgPath])(
-    '元の SVG（%s）は、フォントの文字、グラデーション、外の画像を使わない（文字は rect で描く）',
-    (path) => {
-      const svg = readFileSync(path, 'utf8');
-      expect(svg).not.toMatch(/<text|<linearGradient|<radialGradient|<image|href=/i);
+  it.each([16, 32, 48] as const)(
+    '%i px の PNG は、余白を置かずに四角を端まで描く（ツールバーの枠の中で文字を大きく描くため）',
+    (size) => {
+      const { pixels } = decodeRgbaPng(readFileSync(iconPngPath(size)));
+      const alpha = (x: number, y: number): number => pixels[(y * size + x) * 4 + 3] ?? 0;
+      const mid = size / 2;
+      expect([alpha(0, mid), alpha(size - 1, mid), alpha(mid, 0), alpha(mid, size - 1)]).toEqual([255, 255, 255, 255]);
     },
   );
+
+  it('どの大きさも、16 の格子の図を整数倍で描く（文字の線をにじませないため）', () => {
+    expect(ICON_SIZES.map((size) => ICON_ART[size] % 16)).toEqual([0, 0, 0, 0]);
+  });
+
+  it('元の SVG は、フォントの文字、グラデーション、外の画像を使わない（文字は rect で描く）', () => {
+    const svg = readFileSync(iconSvgPath, 'utf8');
+    expect(svg).not.toMatch(/<text|<linearGradient|<radialGradient|<image|href=/i);
+  });
 });
