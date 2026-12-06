@@ -3,7 +3,7 @@
 // 格子（shared/dom/author-grid.ts）では記号の部分の要素ごとに、格子のない前の版の中身では著者の文字列全体に付ける。
 // viewer と GitHub Pages の reader が同じ動きにするため、shared/dom に置く（ADR-0008）。
 
-import { AUTHOR_MARK_CLASS } from './author-grid.ts';
+import { AUTHOR_MARK_CLASS, AUTHOR_ROW_CLASS } from './author-grid.ts';
 
 /** リンクの class。 */
 export const AUTHOR_NOTE_LINK_CLASS = 'author-note-link';
@@ -97,8 +97,10 @@ function linkWithin(el: HTMLElement, marks: { label: string; id: string }[], inM
  */
 export function linkAuthorMarks(authors: HTMLElement, article: Element): () => void {
   const marks = titleNoteMarks(article).sort((a, b) => b.label.length - a.label.length);
+  // 格子かどうかは段の有無で見分ける。記号の部分のない格子を文字列とみなすと、名前の数字（`Ann1`）に当てて
+  // 要素の中身を置き換え、段、セル、行と書体を消すため。
+  if (authors.querySelector(`.${AUTHOR_ROW_CLASS}`) === null) return linkWithin(authors, marks, false);
   const sups = Array.from(authors.querySelectorAll<HTMLElement>(`sup.${AUTHOR_MARK_CLASS}`));
-  if (sups.length === 0) return linkWithin(authors, marks, false);
   const undo = sups.map((sup) => linkWithin(sup, marks, true));
   return () => {
     for (const u of undo) u();

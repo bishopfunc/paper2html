@@ -4,6 +4,8 @@
 
 import type { AuthorRowOutput } from '../convert.ts';
 
+/** 段の class。shared/dom/author-notes.ts が、格子か、前の版の著者の文字列かをこれで見分ける。 */
+export const AUTHOR_ROW_CLASS = 'author-row';
 /** 右肩の記号の部分の class。shared/dom/author-notes.ts が、この要素の中の記号を題名の脚注へのリンクにする。 */
 export const AUTHOR_MARK_CLASS = 'author-mark';
 
@@ -28,7 +30,7 @@ export function renderAuthorGrid(
   const nodes: Node[] = [];
   for (const row of rows) {
     const r = doc.createElement('div');
-    r.className = 'author-row';
+    r.className = AUTHOR_ROW_CLASS;
     r.setAttribute('data-testid', `${prefix}-author-row`);
     for (const cell of row.cells) {
       if (r.childNodes.length > 0) r.append(nl());

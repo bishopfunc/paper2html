@@ -89,6 +89,15 @@ describe('linkAuthorMarks', () => {
     expect(el.querySelectorAll('a')).toHaveLength(3);
   });
 
+  it('記号の部分のない格子では、名前の数字に当てず、格子を崩さない', () => {
+    const { el, article } = setup('');
+    const plain = (text: string) => ({ lines: [{ bold: true, italic: false, mono: false, parts: [{ text, mark: false }] }] });
+    renderAuthorGrid(el, [{ cells: [plain('Ann1'), plain('Bob')] }], '', 'viewer');
+    linkAuthorMarks(el, article);
+    expect(el.querySelector('a')).toBeNull();
+    expect(el.querySelectorAll('[data-testid="viewer-author-cell"]')).toHaveLength(2);
+  });
+
   it('題名の脚注がなければ何もせず、返した関数でリンクを外して元に戻す', () => {
     const { el, article } = setup('Alice Example∗');
     const undo = linkAuthorMarks(el, article);
