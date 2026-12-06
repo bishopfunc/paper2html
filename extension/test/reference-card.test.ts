@@ -12,9 +12,10 @@ import {
   copyReferenceItem,
   OPEN_DELAY_MS,
   placeCard,
-  referenceListItem,
+  linkReferenceLabels,
   REFERENCE_CARD_JUMP,
   REFERENCE_CARD_LABEL,
+  referenceLabelText,
   SCHOLAR_QUERY_MAX,
   SCHOLAR_SEARCH_LABEL,
   scholarQuery,
@@ -110,23 +111,69 @@ describe('citationLink と copyReferenceItem', () => {
     expect(box.querySelector('.reference-label')?.textContent).toBe('[2]');
     expect(box.querySelector('.math-inline')).not.toBeNull();
   });
+
+  it('項目を写すとき、一覧の番号のリンクを文字に戻す', () => {
+    document.body.innerHTML = `<article id="a">${ARTICLE}</article>`;
+    linkReferenceLabels(document.getElementById('a') as Element, 'viewer');
+    const box = document.createElement('div');
+    box.append(copyReferenceItem(document.getElementById('bib-2') as Element, document));
+    expect(box.querySelector('a')).toBeNull();
+    expect(box.querySelector('.reference-label')?.textContent).toBe('[2]');
+  });
 });
 
-describe('referenceListItem と citationText', () => {
+const AUTHOR_YEAR = `
+<p>As in <a href="#bib-kim" id="cite-kim">Kim et al. (2018)</a> and <a href="#bib-kim">Kim et al. 2018</a>.</p>
+<ol class="references">
+  <li id="bib-kim">Kim, B., Azevedo, V. Deep fluids. 2018.</li>
+  <li id="bib-lee">Lee, C. Cited only from another item, see <a href="#bib-ng">Ng 2020</a>.</li>
+  <li id="bib-ng">Ng, D. Not cited. 2020.</li>
+</ol>`;
+
+describe('referenceLabelText と linkReferenceLabels と citationText', () => {
   afterEach(() => {
     document.body.innerHTML = '';
   });
 
-  it('本文の中の #bib- の ID を持つ li の中だけを一覧の項目とみなし、中のリンクとボタンは除く', () => {
-    document.body.innerHTML = `<article id="a">${ARTICLE}<ol><li id="other">x</li></ol></article><ol><li id="bib-1x">y</li></ol>`;
-    const article = document.getElementById('a') as HTMLElement;
-    const item = document.getElementById('bib-1') as HTMLLIElement;
-    expect(referenceListItem(item, article)).toBe(item);
-    expect(referenceListItem(item.querySelector('.reference-label'), article)).toBe(item);
-    expect(referenceListItem(document.querySelector('#bib-2 button'), article)).toBeNull();
-    expect(referenceListItem(document.getElementById('other'), article)).toBeNull();
-    expect(referenceListItem(document.getElementById('bib-1x'), article)).toBeNull();
-    expect(referenceListItem(article, article)).toBeNull();
+  it('番号のない項目の番号は、本文の引用の文字列から丸括弧を除いて空白をまとめ、角括弧で囲み、引用がなければ順番にする', () => {
+    expect(referenceLabelText('Kim et al. (2018)', 3)).toBe('[Kim et al. 2018]');
+    expect(referenceLabelText(' Kim  and\nThuerey, 2018 ', 1)).toBe('[Kim and Thuerey, 2018]');
+    expect(referenceLabelText(null, 3)).toBe('[3]');
+    expect(referenceLabelText(' () ', 2)).toBe('[2]');
+  });
+
+  it('番号のある項目では、番号を項目へのリンクにして番号の span の中に入れる', () => {
+    document.body.innerHTML = `<article id="a">${ARTICLE}</article>`;
+    linkReferenceLabels(document.getElementById('a') as Element, 'reader');
+    const link = document.querySelector('#bib-1 > .reference-label > a') as HTMLAnchorElement;
+    expect(link.getAttribute('href')).toBe('#bib-1');
+    expect(link.textContent).toBe('[1]');
+    expect(link.getAttribute('data-testid')).toBe('reader-reference-label-link');
+    expect(document.querySelectorAll('#bib-2 .reference-label')).toHaveLength(1);
+  });
+
+  it('番号のない項目では、本文で最初にその項目を指す引用の文字列か順番を、番号の span に入れて先頭に置く', () => {
+    document.body.innerHTML = `<article id="a">${AUTHOR_YEAR}</article>`;
+    linkReferenceLabels(document.getElementById('a') as Element, 'viewer');
+    const label = (id: string) => document.querySelector(`#${id} > .reference-label:first-child > a`);
+    expect(label('bib-kim')?.textContent).toBe('[Kim et al. 2018]');
+    expect(label('bib-kim')?.getAttribute('href')).toBe('#bib-kim');
+    // ほかの項目の中の引用は、本文の引用に数えない。
+    expect(label('bib-ng')?.textContent).toBe('[3]');
+    expect(label('bib-lee')?.textContent).toBe('[2]');
+    expect(squash(document.getElementById('bib-kim')?.textContent ?? null)).toBe('[Kim et al. 2018] Kim, B., Azevedo, V. Deep fluids. 2018.');
+    // 置いた番号は、検索語と「引用をコピー」の文から除く。
+    const kim = document.getElementById('bib-kim') as Element;
+    expect(scholarQuery(kim)).toBe('Kim, B., Azevedo, V. Deep fluids. 2018.');
+    expect(citationText(kim)).toBe('Kim, B., Azevedo, V. Deep fluids. 2018.');
+  });
+
+  it('返した関数を呼ぶと、リンクを外して元の番号に戻し、置いた番号を除く', () => {
+    document.body.innerHTML = `<article id="a">${ARTICLE}${AUTHOR_YEAR}</article>`;
+    const article = document.getElementById('a') as Element;
+    const before = article.innerHTML;
+    linkReferenceLabels(article, 'viewer')();
+    expect(article.innerHTML).toBe(before);
   });
 
   it('書く文は、番号とボタンを除き、KaTeX の annotation の TeX を $ で囲み、TeX のない数式は除く', () => {
@@ -582,11 +629,11 @@ describe('setupReferenceCards', () => {
     expect((card.querySelector('.reference-card-copy') as HTMLButtonElement).hidden).toBe(true);
   });
 
-  it('一覧の項目にフォーカスできるようにし、押すと「項目へ移動」のないその項目のカードを開き、もう一度押すと閉じる', () => {
+  it('一覧の項目の番号のリンクにマウスを載せて 200 ms で、「項目へ移動」のないその項目のカードを開き、離れると閉じる', () => {
     const { card } = setup();
-    const item = document.getElementById('bib-1') as HTMLLIElement;
-    expect(item.tabIndex).toBe(0);
-    expect(tap(item, 'mouse')).toBe(false);
+    const label = document.querySelector('#bib-1 .reference-label-link') as HTMLAnchorElement;
+    pointer(label, 'pointerover', 'mouse');
+    vi.advanceTimersByTime(OPEN_DELAY_MS);
     expect(card.hidden).toBe(false);
     expect(squash(card.querySelector('.reference-card-text')?.textContent ?? null)).toBe(
       '[1]A. Example. Averaging readings over a fixed window. 2020.',
@@ -595,95 +642,70 @@ describe('setupReferenceCards', () => {
     expect(jump.hidden).toBe(true);
     expect(jump.hasAttribute('href')).toBe(false);
     expect((card.querySelector('.reference-card-search') as HTMLAnchorElement).hidden).toBe(false);
-    expect(item.getAttribute('aria-describedby')).toBe(card.id);
+    expect(label.getAttribute('aria-describedby')).toBe(card.id);
 
-    // マウスがカードから離れても閉じない（載せて開いたカードと違い、押して開いたため）。
-    pointer(card, 'pointerleave', 'mouse', document.getElementById('outside'));
-    vi.advanceTimersByTime(CLOSE_DELAY_MS * 2);
-    expect(card.hidden).toBe(false);
+    pointer(label, 'pointerout', 'mouse', document.getElementById('outside'));
+    vi.advanceTimersByTime(CLOSE_DELAY_MS);
+    expect(card.hidden).toBe(true);
+  });
 
+  it('一覧の項目は、番号の外を押しても、載せても、カードを開かず、フォーカスできるようにもしない', () => {
+    const { card } = setup();
+    const item = document.getElementById('bib-2') as HTMLLIElement;
+    expect(item.hasAttribute('tabindex')).toBe(false);
     expect(tap(item, 'mouse')).toBe(false);
     expect(card.hidden).toBe(true);
-  });
-
-  it('一覧の項目は、タッチで押しても開き、カードの外を押すか Esc で閉じる', () => {
-    const { card } = setup();
-    const item = document.getElementById('bib-2') as HTMLLIElement;
-    tap(item, 'touch');
-    expect(card.hidden).toBe(false);
-    pointer(document.getElementById('outside') as Element, 'pointerdown', 'touch');
+    expect(tap(item, 'touch')).toBe(false);
     expect(card.hidden).toBe(true);
-    tap(item, 'touch');
-    expect(card.hidden).toBe(false);
-    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
-    expect(card.hidden).toBe(true);
-  });
-
-  it('一覧の項目は、マウスを載せるだけでは開かず、中のボタンを押したときと文字を選んだときも開かない', () => {
-    const { card } = setup();
-    const item = document.getElementById('bib-2') as HTMLLIElement;
     pointer(item, 'pointerover', 'mouse');
     vi.advanceTimersByTime(OPEN_DELAY_MS * 2);
     expect(card.hidden).toBe(true);
-    tap(item.querySelector('button') as HTMLButtonElement, 'mouse');
-    expect(card.hidden).toBe(true);
-
-    const range = document.createRange();
-    range.selectNodeContents(item);
-    // 前のテストの選択が残っていると addRange は何もしないので、先に空にする。
-    document.getSelection()?.removeAllRanges();
-    document.getSelection()?.addRange(range);
-    tap(item, 'mouse');
-    expect(card.hidden).toBe(true);
-    document.getSelection()?.removeAllRanges();
   });
 
-  it('キーボードで一覧の項目にフォーカスするとすぐ開き、Tab でカードに入り、フォーカスが出ると閉じる', () => {
+  it('番号のリンクをマウスで押すと、項目へ移る既定の動作を止めずにカードを閉じ、タッチで押すと移らずに開く', () => {
     const { card } = setup();
-    const item = document.getElementById('bib-1') as HTMLLIElement;
-    item.focus();
+    const label = document.querySelector('#bib-2 .reference-label-link') as HTMLAnchorElement;
+    pointer(label, 'pointerover', 'mouse');
+    vi.advanceTimersByTime(OPEN_DELAY_MS);
+    expect(tap(label, 'mouse')).toBe(false);
+    expect(card.hidden).toBe(true);
+
+    expect(tap(label, 'touch')).toBe(true);
+    expect(card.hidden).toBe(false);
+    expect((card.querySelector('.reference-card-jump') as HTMLAnchorElement).hidden).toBe(true);
+  });
+
+  it('キーボードで番号のリンクにフォーカスするとすぐ開き、Tab でカードに入り、フォーカスが出ると閉じる', () => {
+    const { card, link } = setup();
+    const label = document.querySelector('#bib-1 .reference-label-link') as HTMLAnchorElement;
+    label.focus();
     expect(card.hidden).toBe(false);
     const tab = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true });
-    item.dispatchEvent(tab);
+    label.dispatchEvent(tab);
     expect(tab.defaultPrevented).toBe(true);
     expect(document.activeElement).toBe(card.querySelector('.reference-card-search'));
-    (document.getElementById('cite-1') as HTMLAnchorElement).focus();
-    // 引用にフォーカスが移ると、その引用のカードに替わる（項目へ移動を出す）。
+    link('cite-1').focus();
+    // 本文の引用にフォーカスが移ると、その引用のカードに替わる（項目へ移動を出す）。
     expect(card.hidden).toBe(false);
     expect((card.querySelector('.reference-card-jump') as HTMLAnchorElement).hidden).toBe(false);
-    item.focus();
     (document.getElementById('outside') as HTMLElement).tabIndex = 0;
     (document.getElementById('outside') as HTMLElement).focus();
     expect(card.hidden).toBe(true);
   });
 
-  it('引用か「項目へ移動」で項目へ移ったときの、ブラウザが項目に移すフォーカスでは、項目のカードを開かない', () => {
+  it('本文の引用から開いたカードの項目の文には、番号のリンクを写さない', () => {
     const { card, link } = setup();
-    const item = document.getElementById('bib-1') as HTMLLIElement;
-    tap(link('cite-1'), 'mouse');
-    item.focus();
-    expect(card.hidden).toBe(true);
-    item.blur();
-    vi.advanceTimersByTime(0);
-
     link('cite-1').focus();
-    const jump = card.querySelector('.reference-card-jump') as HTMLAnchorElement;
-    jump.click();
-    item.focus();
-    expect(card.hidden).toBe(true);
-    item.blur();
-
-    // そのクリックの処理が終わった後のキーボードのフォーカスでは開く。
-    vi.advanceTimersByTime(0);
-    item.focus();
-    expect(card.hidden).toBe(false);
+    expect(card.querySelector('.reference-card-text a')).toBeNull();
+    expect(card.querySelector('.reference-card-text .reference-label')?.textContent).toBe('[1]');
   });
 
-  it('返した関数を呼ぶと、一覧の項目に付けた tabindex を外す', () => {
+  it('返した関数を呼ぶと、一覧の番号のリンクを外す', () => {
     setup();
     dispose?.();
     dispose = null;
-    expect(document.getElementById('bib-1')?.hasAttribute('tabindex')).toBe(false);
+    expect(document.querySelector('.reference-label-link')).toBeNull();
+    expect(document.querySelector('#bib-1 .reference-label')?.textContent).toBe('[1]');
   });
 
   it('返した関数を呼ぶと、カードを消し、以後は開かない', () => {
