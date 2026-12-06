@@ -16,7 +16,7 @@ viewer と変換も利用者に見える言葉なので、設計書の 10 章に
 | コア | Rust のクレート `crates/pdf2html-core/`。字形の列から HTML と TeX を組み立てる（ADR-0002、ADR-0006）。クレート名を出すときは pdf2html-core と書く | 核、エンジン |
 | 受け渡しの型 | TypeScript と WASM の間で受け渡す値の型（Glyph、Font、Rule、PathBox、ImageRef、PageInfo）。TypeScript 側の定義は `extension/src/shared/` に、コアの型への詰め替えは `crates/pdf2html-wasm/` に置く（ADR-0002、設計書 5 章） | 境界の型 |
 | 抽出 Worker | viewer が作る Web Worker。pdf.js で字形、フォント、線、path の範囲、画像を取り出して受け渡しの型にし、図と、画像にする数式と表を描く（設計書 3 章、4 章） | 取り出しの Worker、抽出ワーカー、pdf.js の Worker |
-| 描画の補助の Worker | 抽出のあとの図と画像にする数式の描画を、Worker 0 と分けて受け持つ、2 つ目の抽出 Worker。長い PDF では、ページごとの抽出にも使う。抽出をする Worker は Worker 0 と呼ぶ（ADR-0011、設計書 6 章「描画の補助の Worker」） | 2 つ目の Worker、サブ Worker |
+| 描画の補助の Worker | 抽出のあとの図と画像にする数式の描画を、Worker 0 と分けて受け持つ、2 つ目の抽出 Worker。長い PDF では、ページごとの抽出にも使う。抽出をする Worker は Worker 0 と呼ぶ（ADR-0011、設計書 6 章「描画の補助の Worker」）。ページごとの抽出に使った抽出だけの Worker も、抽出のあとは描画に使う（ADR-0024） | 2 つ目の Worker、サブ Worker |
 | 抽出だけの Worker | 長い PDF のページごとの抽出にだけ使い、抽出を終えたら止める抽出 Worker（ADR-0011、設計書 6 章「ページごとの抽出の並列」） | 追加の Worker、extra の Worker |
 | 引き取り | ページごとの抽出で、手の空いた抽出 Worker が、処理中の Worker のまだ始めていないページを、終わりを縮めてもらって受け持つこと（ADR-0022、設計書 6 章「ページごとの抽出の並列」） | work stealing、横取り |
 | かたまり | ページごとの抽出で、1 回の `extractPages` で頼む、続いたページの範囲と、その範囲だけで閉じた受け渡しの型（設計書 6 章「ページごとの抽出の並列」） | チャンク、ブロック |
@@ -50,6 +50,7 @@ viewer と変換も利用者に見える言葉なので、設計書の 10 章に
 | VLM の点 | 見た目のベンチマークで、`agy -p` か `claude -p` に PDF と表示を並べた画像を渡して観点ごとに採点させた結果から求める 0〜100 点。同じ入力でも実行のたびに変わりうる（`bench/docs/RUBRIC.md`） | AI の点、LLM スコア |
 | VLM as a Judge | 画像を読めるモデル（VLM）に採点をさせるやり方。見た目のベンチマークでは、VLM の点を求めるのに使う | LLM as a Judge（画像を渡すとき）、AI 採点 |
 | 総合の点 | 見た目のベンチマークで、ルールの点と VLM の点を合わせた点。式と、VLM を使わないときの扱いは `bench/docs/RUBRIC.md`「総合の点と評価」に書く | 最終スコア、合計点 |
-| 論文ごとの総合 | 変換の速さのベンチマークで、`bench/speed/papers.json` に固定した実在の論文 1 本ごとの、論文をタブで開いた状態からアイコンを押したときと同じく viewer を開き、表示し終えるまでの時間（`pdf2html:since-click`）の中央値（`npm run bench -- --papers`、ADR-0017、ADR-0020、ADR-0021。2026-12-06 の ADR-0021 より前は、viewer の読み込みの開始から実 URL からの取得を含めた時間（`pdf2html:convert`）で、その前は取得を終えてからの時間だった） | 合計時間 |
-| アイコンを押してから表示まで | 利用者が PDF のタブでツールバーのアイコンを押した時点から、viewer に本文と数式を表示し終えた時点までの時間（`pdf2html:since-click`）。PDF の実 URL からの取得を含み、1 秒の目標と比べる（ADR-0020、設計書 2 章「速さの基準」） | クリックからの時間、起動時間 |
+| 論文ごとの総合 | 変換の速さのベンチマークで、`bench/speed/papers.json` に固定した実在の論文 1 本ごとの、論文をタブで開いた状態からアイコンを押したときと同じく viewer を開き、本文と数式を表示し終え、図と画像にする表と数式をすべて描き終えるまでの時間（`pdf2html:complete-since-click`）の中央値（`npm run bench -- --papers`、ADR-0017、ADR-0020、ADR-0021、ADR-0024。2026-12-07 の ADR-0024 より前は本文と数式の表示までの時間（`pdf2html:since-click`）で、2026-12-06 の ADR-0021 より前は、viewer の読み込みの開始から実 URL からの取得を含めた時間（`pdf2html:convert`）で、その前は取得を終えてからの時間だった） | 合計時間 |
+| アイコンを押してから表示まで | 利用者が PDF のタブでツールバーのアイコンを押した時点から、viewer に本文と数式を表示し終えた時点までの時間（`pdf2html:since-click`）。PDF の実 URL からの取得を含む（ADR-0020、設計書 2 章「速さの基準」）。1 秒の目標は、これと図の描画の終わりの遅いほうと比べる（ADR-0024） | クリックからの時間、起動時間 |
+| 図を描き終えるまで | アイコンを押した時点から、本文と数式を表示し終え、図と画像にする表と数式の結果をすべて受け取った時点までの時間（`pdf2html:complete-since-click`。押した時刻がないときは viewer の読み込みの開始からの `pdf2html:complete`）。1 秒の目標と比べる（ADR-0024、設計書 2 章「速さの基準」） | 全体の時間、完了までの時間 |
 | 個別ケース（速さ） | 変換の速さのベンチマークで、fixtures/pdf/ の PDF ごとの時間。CI では論文ごとの総合と分けて `outputs/speed/cases/` に書く（ADR-0017） | テストケース |

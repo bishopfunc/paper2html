@@ -118,7 +118,11 @@ export interface RegionObserver {
 }
 
 export interface RegionRendererDeps {
-  render: (request: RegionRequest) => Promise<Blob>;
+  /**
+   * 対象をいくつか描き、対象ごとの結果を渡した順に返す。
+   * 同時に描き始める対象をまとめて渡す。抽出 Worker が同じページの対象をまとめて 1 回で描くため（ADR-0024）。
+   */
+  render: (requests: readonly RegionRequest[]) => Promise<Blob>[];
   /** 入ったかどうかを知らせる観測者を作る。本物は IntersectionObserver で、1 画面ぶん手前から知らせる。 */
   createObserver: (onEnter: (targets: Element[]) => void) => RegionObserver;
   createObjectURL: (blob: Blob) => string;
@@ -263,30 +267,38 @@ export class RegionRenderer {
     if (targets.length === 0) return;
     const widths = this.deps.displayWidths(targets);
     const dpr = this.deps.devicePixelRatio();
+    const started: RegionTarget[] = [];
+    const requests: RegionRequest[] = [];
     targets.forEach((target, i) => {
-      this.begin(target, widths[i] ?? Number.NaN, dpr);
+      const displayWidth = widths[i] ?? Number.NaN;
+      const size = renderSize({
+        displayWidth,
+        rectWidth: target.rect.w,
+        rectHeight: target.rect.h,
+        devicePixelRatio: dpr,
+        pixelCap: target.pixelCap,
+      });
+      if (size === null) {
+        markFailed(target.frame, target.label);
+        this.results.set(target, Promise.resolve(null));
+        this.settle();
+        return;
+      }
+      this.displayWidths.set(target, displayWidth);
+      target.frame.setAttribute('aria-busy', 'true');
+      target.frame.classList.add('is-loading');
+      started.push(target);
+      requests.push({ kind: target.kind, index: target.index, page: target.page, rect: target.rect, ...size });
+    });
+    if (requests.length === 0) return;
+    const results = this.deps.render(requests);
+    started.forEach((target, i) => {
+      this.begin(target, results[i] ?? Promise.reject(new Error('描画の結果がない')));
     });
   }
 
-  private begin(target: RegionTarget, displayWidth: number, devicePixelRatio: number): void {
-    const size = renderSize({
-      displayWidth,
-      rectWidth: target.rect.w,
-      rectHeight: target.rect.h,
-      devicePixelRatio,
-      pixelCap: target.pixelCap,
-    });
-    if (size === null) {
-      markFailed(target.frame, target.label);
-      this.results.set(target, Promise.resolve(null));
-      this.settle();
-      return;
-    }
-    this.displayWidths.set(target, displayWidth);
-    target.frame.setAttribute('aria-busy', 'true');
-    target.frame.classList.add('is-loading');
-    const result = this.deps
-      .render({ kind: target.kind, index: target.index, page: target.page, rect: target.rect, ...size })
+  private begin(target: RegionTarget, rendered: Promise<Blob>): void {
+    const result = rendered
       .then(
         (blob): Blob | null => {
           if (this.disposed) return null;

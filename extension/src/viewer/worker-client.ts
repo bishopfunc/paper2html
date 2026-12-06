@@ -1,7 +1,9 @@
 // viewer から抽出 Worker を呼ぶ（設計書 6 章「viewer と抽出 Worker」、7 章「描き方」）。
 // Worker からの応答は shared/messages.ts で確かめ、形の違うものと、送った要求に合わないものは捨てる。
-// renderRegion は Worker ごとに 1 つずつ送り、時間切れか Worker の error では、その Worker を作り直して open で開き直す。
+// renderRegions は Worker ごとに 1 つずつ送り、時間切れか Worker の error では、その Worker を作り直して open で開き直す。
+// 待っている描画の要求のうち同じページのものは、1 つの renderRegions にまとめて送る（ADR-0024）。
 // 描画の補助の Worker を 1 つ足し、抽出のあとは全体で同時に 2 件まで描く（ADR-0011）。
+// ページごとの抽出に使った Worker も、抽出を終えたら止めずに描画に使い、同時に描く数をその分だけ増やす（ADR-0024）。
 // 長い PDF では、ページの抽出を複数の Worker に分け、かたまりをページの順につなぐ（設計書 6 章「ページごとの抽出の並列」、ADR-0011）。
 
 import type { Extracted } from '../shared/layout.ts';
@@ -13,6 +15,7 @@ import {
   MAX_CONCURRENT_RENDERS,
   MAX_EXTRACT_WORKERS,
   MAX_PDF_BYTES_FOR_HELPER,
+  MAX_REGIONS_PER_RENDER,
   MIN_PAGES_PER_WORKER,
   PARALLEL_EXTRACT_MEMORY_BYTES,
   PARALLEL_EXTRACT_THRESHOLD_PAGES,
@@ -59,7 +62,7 @@ export class RenderError extends Error {
   }
 }
 
-/** 描く範囲と画素数（renderRegion の中身から、要求の ID を除いたもの）。 */
+/** 描く対象と、範囲と画素数。kind と index は viewer の中で対象を見分けるためだけに使い、Worker には送らない。 */
 export interface RegionRequest {
   kind: RegionKind;
   index: number;
@@ -118,9 +121,9 @@ export function extractWorkersForPages(numPages: number, available: number): num
 
 export interface ExtractClientOptions {
   createWorker: () => Worker;
-  /** extract と、作り直した Worker への最初の renderRegion の制限時間（ミリ秒）。 */
+  /** extract と、作り直した Worker への最初の renderRegions の制限時間（ミリ秒）。 */
   timeoutMs?: number;
-  /** renderRegion の制限時間（1 回、ミリ秒）。 */
+  /** renderRegions の制限時間（1 回、ミリ秒）。 */
   renderTimeoutMs?: number;
   setTimeout?: (fn: () => void, ms: number) => unknown;
   clearTimeout?: (handle: unknown) => void;
@@ -204,7 +207,8 @@ interface RenderPending {
   type: 'render';
   id: number;
   timer: unknown;
-  job: RenderJob;
+  /** 1 つの renderRegions にまとめた、同じページの要求（送った regions と同じ順）。 */
+  jobs: RenderJob[];
   /** open か load で開いた Worker への最初の要求か。補助の Worker では、この要求の間の error を開く処理の失敗とみなす。 */
   afterOpen: boolean;
 }
@@ -218,23 +222,28 @@ interface Slot {
   role: 'main' | 'helper' | 'extra';
   worker: Worker;
   current: ExtractPending | RenderPending | LoadPending | PagesPending | null;
-  /** open を送ったあと、まだ最初の renderRegion を送っていないか（open の時間を含めて長い制限時間を当てる）。 */
+  /** open を送ったあと、まだ最初の renderRegions を送っていないか（open の時間を含めて長い制限時間を当てる）。 */
   reopened: boolean;
   /**
-   * open か load を送ったあと、まだ最初の renderRegion を送っていないか（設計書 6 章「描画の補助の Worker」）。
+   * open か load を送ったあと、まだ最初の renderRegions を送っていないか（設計書 6 章「描画の補助の Worker」）。
    * 補助では、その要求の間の error を開く処理の失敗とみなして外す。load は loaded を受け取ってから描く要求を送るので、
    * 制限時間は reopened で分け、load では長くしない。
    */
   fresh: boolean;
 }
 
-/** 抽出 Worker を持ち、extract と renderRegion を送る。抽出のあとは、描画の補助の Worker を 1 つ足しうる。 */
+/** 抽出 Worker を持ち、extract と renderRegions を送る。抽出のあとは、描画の補助の Worker を 1 つ足しうる。 */
 export class ExtractClient {
   private readonly options: ExtractClientOptions;
   private readonly main: Slot;
   private helper: Slot | null = null;
-  /** ページごとの抽出にだけ使う Worker（ADR-0011）。抽出を終えたら止めて空にする。 */
+  /** ページごとの抽出にだけ使う Worker（ADR-0011）。抽出を終えたら、抽出を終えて手の空いたものを renderExtras に移し、ほかは止める。 */
   private extras: Slot[] = [];
+  /**
+   * ページごとの抽出に使ったあと、描画に使う Worker（ADR-0024）。文書を開いてフォントも読み込んであるので、すぐ描ける。
+   * 描画の補助と同じく速くするためだけにあるので、失敗したら作り直さずに外す。
+   */
+  private renderExtras: Slot[] = [];
   private parallel: ParallelExtract | null = null;
   /** 作り直しと補助の Worker に備えて持つ PDF の元（設計書 6 章）。release で手放す。 */
   private pdf: Uint8Array | null = null;
@@ -314,16 +323,30 @@ export class ExtractClient {
     });
   }
 
-  /** ページの一部を描く。手の空いた Worker に、全体で同時に 2 件まで送る（設計書 6 章、ADR-0011）。 */
+  /** ページの一部を描く。renderRegions に 1 つだけ渡したときと同じ。 */
   renderRegion(request: RegionRequest): Promise<Blob> {
-    return new Promise<Blob>((resolve, reject) => {
-      if (this.released) {
-        reject(new RenderError('unavailable'));
-        return;
-      }
-      this.queue.push({ request, resolve, reject });
-      this.pump();
-    });
+    const [result] = this.renderRegions([request]);
+    return result ?? Promise.reject(new RenderError('unavailable'));
+  }
+
+  /**
+   * ページの一部をいくつか描き、要求ごとの結果を渡した順に返す。
+   * 手の空いた Worker に、全体で同時に MAX_CONCURRENT_RENDERS 件まで送る（設計書 6 章、ADR-0011、ADR-0024）。
+   * 同じページの要求は 1 つの renderRegions にまとめて送るので、同時に近づいた対象はまとめて渡す（ADR-0024）。
+   */
+  renderRegions(requests: readonly RegionRequest[]): Promise<Blob>[] {
+    const results = requests.map(
+      (request) =>
+        new Promise<Blob>((resolve, reject) => {
+          if (this.released) {
+            reject(new RenderError('unavailable'));
+            return;
+          }
+          this.queue.push({ request, resolve, reject });
+        }),
+    );
+    this.pump();
+    return results;
   }
 
   /** 開き直しに失敗したか、release したあとで、どの図ももう描けないか。 */
@@ -332,11 +355,12 @@ export class ExtractClient {
   }
 
   /**
-   * 描画の補助の Worker を止め、Worker 1 つで描く（描く対象が 1 つ以下で、補助が要らないとき。ADR-0011）。
+   * 描画の補助の Worker と、描画に使う抽出だけの Worker を止め、Worker 1 つで描く（描く対象が 1 つ以下で、補助が要らないとき。ADR-0011）。
    * 補助が描いている途中の要求は、列に戻して Worker 0 で描き直す。
    */
   stopHelper(): void {
     this.dropHelper();
+    for (const slot of [...this.renderExtras]) this.dropRenderExtra(slot);
   }
 
   /** すべての Worker を止め、PDF の元を手放す（描いていない図と画像にする数式がなくなったとき、タブを閉じるとき）。 */
@@ -346,6 +370,7 @@ export class ExtractClient {
     this.pdf = null;
     const slots = this.slots();
     this.helper = null;
+    this.renderExtras = [];
     this.finishParallel(new ExtractError('parse'));
     this.stopExtras();
     for (const slot of slots) {
@@ -357,12 +382,13 @@ export class ExtractClient {
     for (const job of this.queue.splice(0)) job.reject(new RenderError('unavailable'));
   }
 
+  /** 描画に使う Worker。Worker 0 を先に使う。 */
   private slots(): Slot[] {
-    return this.helper === null ? [this.main] : [this.main, this.helper];
+    return [this.main, ...(this.helper === null ? [] : [this.helper]), ...this.renderExtras];
   }
 
   private isLive(slot: Slot): boolean {
-    return slot === this.main || slot === this.helper || this.extras.includes(slot);
+    return slot === this.main || slot === this.helper || this.extras.includes(slot) || this.renderExtras.includes(slot);
   }
 
   private setTimer(fn: () => void, ms: number): unknown {
@@ -405,7 +431,7 @@ export class ExtractClient {
 
   private onMessage(slot: Slot, data: unknown): void {
     const current = slot.current;
-    const pending = new Set<number>(current?.type === 'render' ? [current.id] : []);
+    const pending = new Map<number, number>(current?.type === 'render' ? [[current.id, current.jobs.length]] : []);
     const pagesPending = new Map<number, PageRange>(current?.type === 'pages' ? [[current.id, current.range]] : []);
     const message = parseWorkerResponse(data, pending, pagesPending);
     if (message === null) return;
@@ -426,9 +452,9 @@ export class ExtractClient {
         // 抽出を待っている間だけ伝える。抽出のあと（描画の間など）に届いたものは捨てる。
         if (current?.type === 'extract') current.onProgress?.(message.done, message.total);
         return;
-      case 'regionRendered':
-        // parseWorkerResponse が、要求の ID がこの Worker の待っている要求と合うことを確かめている。
-        if (current?.type === 'render') this.finishRender(slot, current, message.blob);
+      case 'regionsRendered':
+        // parseWorkerResponse が、要求の ID がこの Worker の待っている要求と合い、blobs の数が要求の数と同じことを確かめている。
+        if (current?.type === 'render') this.finishRender(slot, current, message.blobs);
         return;
       case 'failed':
         if (message.requestId !== undefined) {
@@ -452,6 +478,12 @@ export class ExtractClient {
     if (current?.type === 'load') {
       // 抽出を終えたあとも load を処理している描画の補助。open を処理している間と同じく外す。
       this.dropHelper();
+      return;
+    }
+    if (this.renderExtras.includes(slot)) {
+      // 描画に使う抽出だけの Worker の error。その要求の図は Worker 0 と同じく失敗にし、作り直さずに外す（ADR-0024）。
+      if (current?.type === 'render') this.failAndRecreate(slot, current, 'crashed');
+      else this.dropRenderExtra(slot);
       return;
     }
     if (current?.type === 'extract') {
@@ -504,12 +536,12 @@ export class ExtractClient {
     this.pump();
   }
 
-  private finishRender(slot: Slot, pending: RenderPending, result: Blob | RenderError): void {
+  /** まとめた要求の結果を返す。blobs の null は、その範囲だけを描けなかった（render の失敗）。 */
+  private finishRender(slot: Slot, pending: RenderPending, result: (Blob | null)[] | RenderError): void {
     if (slot.current !== pending) return;
     slot.current = null;
     this.clearTimer(pending.timer);
-    if (result instanceof RenderError) pending.job.reject(result);
-    else pending.job.resolve(result);
+    settleJobs(pending.jobs, result);
     this.pump();
   }
 
@@ -539,10 +571,25 @@ export class ExtractClient {
     }
   }
 
-  /** slot の Worker が開き直せなかった。Worker 0 なら残りの図をすべて失敗にし、補助なら補助を外すだけにする。 */
+  /** slot の Worker が開き直せなかった。Worker 0 なら残りの図をすべて失敗にし、補助と抽出だけの Worker なら外すだけにする。 */
   private failOpenOf(slot: Slot): void {
     if (slot.role === 'helper') this.dropHelper();
+    else if (this.renderExtras.includes(slot)) this.dropRenderExtra(slot);
     else this.failOpen();
+  }
+
+  /** 描画に使う抽出だけの Worker を止めて外す。描いている途中の要求は、図を失敗にせず列の先頭に戻す（ADR-0024）。 */
+  private dropRenderExtra(slot: Slot): void {
+    if (!this.renderExtras.includes(slot)) return;
+    this.renderExtras = this.renderExtras.filter((s) => s !== slot);
+    slot.worker.terminate();
+    const current = slot.current;
+    slot.current = null;
+    if (current?.type === 'render') {
+      this.clearTimer(current.timer);
+      this.queue.unshift(...current.jobs);
+    }
+    this.pump();
   }
 
   /** 補助の Worker を止めて外す。描いている途中の要求は、図を失敗にせず列の先頭に戻す（ADR-0011）。 */
@@ -556,7 +603,7 @@ export class ExtractClient {
     slot.current = null;
     if (current?.type === 'render') {
       this.clearTimer(current.timer);
-      this.queue.unshift(current.job);
+      this.queue.unshift(...current.jobs);
     }
     this.pump();
     this.dispatchPages();
@@ -569,6 +616,7 @@ export class ExtractClient {
     this.pdf = null;
     const slots = this.slots();
     this.helper = null;
+    this.renderExtras = [];
     for (const slot of slots) {
       slot.reopened = false;
       slot.worker.terminate();
@@ -585,6 +633,15 @@ export class ExtractClient {
    * 補助は、先に図を失敗にしてから作り直す。開き直しを送れずに補助を外すとき、時間切れの図を列に戻して描き直さないため。
    */
   private failAndRecreate(slot: Slot, pending: RenderPending, kind: 'timeout' | 'crashed'): void {
+    if (this.renderExtras.includes(slot)) {
+      // 抽出だけの Worker は作り直さずに外す。図は失敗にしてから外し、列に戻して描き直さない。
+      if (slot.current !== pending) return;
+      slot.current = null;
+      this.clearTimer(pending.timer);
+      settleJobs(pending.jobs, new RenderError(kind));
+      this.dropRenderExtra(slot);
+      return;
+    }
     if (slot.role === 'main') {
       this.recreate(slot);
       this.finishRender(slot, pending, new RenderError(kind));
@@ -593,7 +650,7 @@ export class ExtractClient {
     if (slot.current !== pending) return;
     slot.current = null;
     this.clearTimer(pending.timer);
-    pending.job.reject(new RenderError(kind));
+    settleJobs(pending.jobs, new RenderError(kind));
     this.recreate(slot);
     this.pump();
   }
@@ -957,13 +1014,23 @@ export class ExtractClient {
     return first.error;
   }
 
-  /** ページごとの抽出を終える。抽出だけの Worker は止め、描画の補助と Worker 0 は描画に使う。 */
+  /**
+   * ページごとの抽出を終える。描画の補助と Worker 0 は描画に使う。
+   * 抽出だけの Worker は、抽出に成功したときは、文書を開き終えて手の空いたものを描画に使い、ほかは止める（ADR-0024）。
+   * 新しく起動した Worker は、フォントを読み込み直すので最初の描画が遅い（2026-12-07 の実測で、同じページが 62 ms から 216 ms になった）。
+   * 抽出に使った Worker なら、文書とフォントを読み込んであるので、すぐ描ける。
+   */
   private finishParallel(result: Extracted | ExtractError): void {
     const state = this.parallel;
     if (state === null) return;
     this.parallel = null;
     this.clearTimer(state.timer);
-    this.stopExtras();
+    const keep =
+      result instanceof ExtractError || this.released ? [] : this.extras.filter((s) => state.ready.has(s) && s.current === null);
+    for (const slot of this.extras.filter((s) => !keep.includes(s))) this.stopExtra(slot);
+    this.extras = [];
+    for (const slot of keep) slot.fresh = false;
+    this.renderExtras = keep;
     if (this.main.current?.type === 'load' || this.main.current?.type === 'pages') this.main.current = null;
     const helper = this.helper;
     if (helper !== null && helper.current?.type === 'pages') {
@@ -992,12 +1059,29 @@ export class ExtractClient {
       if (slot.current !== null) continue;
       const inFlight = this.slots().filter((s) => s.current?.type === 'render').length;
       if (inFlight >= MAX_CONCURRENT_RENDERS) return;
-      const job = this.queue.shift();
-      if (job !== undefined) this.dispatch(slot, job);
+      const jobs = this.takeSamePage();
+      if (jobs.length > 0) this.dispatch(slot, jobs);
     }
   }
 
-  private dispatch(slot: Slot, job: RenderJob): void {
+  /**
+   * 列の先頭の要求と、列の中の同じページの要求を、MAX_REGIONS_PER_RENDER 件まで取り出す（ADR-0024）。
+   * 同じページをまとめて 1 回描けば、ページの描画の命令の読み込みと実行が 1 回で済むためである。
+   */
+  private takeSamePage(): RenderJob[] {
+    const first = this.queue[0];
+    if (first === undefined) return [];
+    const taken: RenderJob[] = [];
+    const rest: RenderJob[] = [];
+    for (const job of this.queue) {
+      if (job.request.page === first.request.page && taken.length < MAX_REGIONS_PER_RENDER) taken.push(job);
+      else rest.push(job);
+    }
+    this.queue.splice(0, this.queue.length, ...rest);
+    return taken;
+  }
+
+  private dispatch(slot: Slot, jobs: RenderJob[]): void {
     const id = this.nextId;
     this.nextId += 1;
     const afterOpen = slot.fresh;
@@ -1006,15 +1090,30 @@ export class ExtractClient {
       : (this.options.renderTimeoutMs ?? RENDER_TIMEOUT_MS);
     slot.reopened = false;
     slot.fresh = false;
-    const pending: RenderPending = { type: 'render', id, timer: undefined, job, afterOpen };
+    const pending: RenderPending = { type: 'render', id, timer: undefined, jobs, afterOpen };
     slot.current = pending;
     pending.timer = this.setTimer(() => {
       if (slot.current !== pending) return;
-      // 1 枚の図の時間切れで、残りの図を描けなくしないよう、その Worker を作り直す（設計書 6 章）。
+      // 1 ページの図の時間切れで、残りの図を描けなくしないよう、その Worker を作り直す（設計書 6 章）。
       this.failAndRecreate(slot, pending, 'timeout');
     }, timeout);
-    if (!this.post(slot, { type: 'renderRegion', requestId: id, ...job.request }, [])) {
+    const page = jobs[0]?.request.page ?? 0;
+    const regions = jobs.map(({ request }) => ({ rect: request.rect, width: request.width, height: request.height }));
+    if (!this.post(slot, { type: 'renderRegions', requestId: id, page, regions }, [])) {
       this.finishRender(slot, pending, new RenderError('render'));
     }
   }
+}
+
+/** まとめた要求に結果を返す。失敗なら全部を、blobs の null はその要求だけを失敗にする。 */
+function settleJobs(jobs: readonly RenderJob[], result: (Blob | null)[] | RenderError): void {
+  jobs.forEach((job, i) => {
+    if (result instanceof RenderError) {
+      job.reject(result);
+      return;
+    }
+    const blob = result[i];
+    if (blob === undefined || blob === null) job.reject(new RenderError('render'));
+    else job.resolve(blob);
+  });
 }

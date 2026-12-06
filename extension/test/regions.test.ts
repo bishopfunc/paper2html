@@ -47,11 +47,18 @@ function setup(targets?: RegionTarget[]) {
   /** displayWidths に渡された対象の番号の列（呼ぶたびに 1 つ）と、そのときに差し込まれていた画像の数。 */
   const widthCalls: { indexes: string[]; images: number }[] = [];
   const frames: (() => void)[] = [];
+  /** render に 1 回で渡された要求の数（呼ぶたびに 1 つ）。 */
+  const batches: number[] = [];
   const renderer = new RegionRenderer(all, {
-    render: (request) =>
-      new Promise<Blob>((resolve, reject) => {
-        requests.push({ request, resolve, reject });
-      }),
+    render: (list) => {
+      batches.push(list.length);
+      return list.map(
+        (request) =>
+          new Promise<Blob>((resolve, reject) => {
+            requests.push({ request, resolve, reject });
+          }),
+      );
+    },
     createObserver: (onEnter) => {
       observer = new FakeObserver(onEnter);
       return observer;
@@ -83,6 +90,7 @@ function setup(targets?: RegionTarget[]) {
     targets: all,
     renderer,
     requests,
+    batches,
     created,
     revoked,
     observer: (): FakeObserver => {
@@ -350,6 +358,15 @@ describe('RegionRenderer', () => {
     for (const r of s.requests.slice(1)) r.resolve(webp());
     await all;
     expect(s.widthCalls).toHaveLength(2);
+  });
+
+  it('同時に描き始める対象は、まとめて 1 回で描く処理に渡す（ADR-0024）', async () => {
+    const s = setup();
+    s.renderer.start();
+    const all = s.renderer.renderAll();
+    expect(s.batches).toEqual([s.targets.length]);
+    for (const r of s.requests) r.resolve(webp());
+    await all;
   });
 
   it('描いた画像は、次の描画の前の 1 回でまとめて差し込む', async () => {

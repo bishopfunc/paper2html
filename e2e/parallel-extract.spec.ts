@@ -92,9 +92,10 @@ test('long.pdf をページごとに複数の抽出 Worker で抽出しても、
   expect(extra?.sent[0]).toBe('load');
   expect(extra?.sent).toContain('extractPages');
   expect(extra?.received).toContain('pagesExtracted');
-  // 描画の補助は load で開き、抽出のあとに図を描いた。
+  // 描画の補助は load で開き、抽出のあとに図を描いた。抽出だけの Worker も、抽出のあとに図を描いた（ADR-0024）。
   expect(helper?.sent[0]).toBe('load');
-  expect(helper?.received).toContain('regionRendered');
+  expect(helper?.received).toContain('regionsRendered');
+  expect(extra?.received).toContain('regionsRendered');
   await expect(page.getByTestId('viewer-article').locator('.is-failed')).toHaveCount(0);
 
   const sequentialPage = await context.newPage();
