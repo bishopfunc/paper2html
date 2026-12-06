@@ -4,7 +4,7 @@
 import type { Page } from '@playwright/test';
 import { expect, test } from './fixtures.ts';
 import { expectPending } from './pending.ts';
-import { expectReferenceCard, expectReferenceCardOnTopAndFromList } from './reference-card-checks.ts';
+import { expectReferenceCard, expectReferenceCardOnTopAndFromLabel } from './reference-card-checks.ts';
 
 const TITLE = 'Smoothing Noisy Sensor Readings with Local Averages';
 
@@ -246,9 +246,11 @@ test.describe('viewer（2 段組みの論文）', () => {
     await expect(references).toHaveCount(3);
     await expect(references.first()).toHaveText(/^\[1\]\s*A\. Example\. Averaging readings over a fixed window\./);
     await expect(references.first()).toHaveAttribute('id', 'bib-1');
+    // 一覧の項目の番号のリンク（参考文献のカードを開く）は除き、本文の引用だけを数える。
     const article = page.getByTestId('viewer-article');
-    await expect(article.locator('a[href="#bib-1"]')).toHaveText([/^\[?1\]?$/]);
-    await expect(article.locator('a[href="#bib-3"]')).toHaveText([/^\[?3\]?$/]);
+    const cites = (id: string) => article.locator(`a[href="#${id}"]:not([data-testid="viewer-reference-label-link"])`);
+    await expect(cites('bib-1')).toHaveText([/^\[?1\]?$/]);
+    await expect(cites('bib-3')).toHaveText([/^\[?3\]?$/]);
   });
 
   test('本文の引用にマウスを載せるか、フォーカスするか、タッチで押すと参考文献のカードが出て、「Google Scholar で検索」で検索のページを開き、「項目へ移動」で項目へ移る', async ({
@@ -261,14 +263,14 @@ test.describe('viewer（2 段組みの論文）', () => {
     await expectReferenceCard(page, 'viewer');
   });
 
-  test('参考文献のカードは本文に重ねた要素より前に出て、一覧の項目を押しても開き、「引用をコピー」で項目の文をコピーする', async ({
+  test('参考文献のカードは本文に重ねた要素より前に出て、一覧の項目の番号のリンクに載せても開き、「引用をコピー」で項目の文をコピーする', async ({
     page,
     viewerUrl,
   }) => {
     expectPending('references');
     await openPaper(page, viewerUrl);
 
-    await expectReferenceCardOnTopAndFromList(page, 'viewer');
+    await expectReferenceCardOnTopAndFromLabel(page, 'viewer');
   });
 
   test('本文の図、表、式、節への参照を、それぞれの箇所へのリンクにする', async ({ page, viewerUrl }) => {
