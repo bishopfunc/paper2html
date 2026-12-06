@@ -15,7 +15,7 @@ use std::collections::{BTreeMap, BTreeSet};
 /// - 入力：検査済みの `input` と、ページの順に並べた [`crate::layout::layout_page`] の出力。
 /// - 出力：段を読む順（ページの順、帯は上から下、帯の中では左の段から右の段）に並べた [`ReadingOrder`]。
 ///   ヘッダー、フッター、ページ番号の行と、版面の左右の外にある数字だけの行は段から外し、その字形を `furniture` に入れる（手順 6）。
-///   ページの上端と下端の行の重なりで除いた行より外側の行と、1 ページ目の題名より上の上端の重なりの行も除く。
+///   ページの上端と下端の行の重なりで除いた行より外側の行と、1 ページ目の題名より上の上端の重なりの本文より小さい行も除く。
 ///   行のなくなった段は消す。
 ///   `columns` の行の字形、`outside`、`furniture` を合わせると、入力の字形の番号 0〜n−1 をちょうど 1 回ずつ含む
 ///   （[`glyph_partition`] と proptest で確かめる）。
@@ -93,8 +93,8 @@ fn page_lines(layout: &PageLayout) -> impl Iterator<Item = &Line> {
 /// ページの中で除く行の番号（[`line_key`]）の集合（手順 6）。
 ///
 /// ヘッダーとフッターの候補で、数字だけの行か、`furniture` の文字列に当たる行と、版面の左右の外にある数字だけの行を除く。
-/// さらに、行の重なりの中で除いた行より外側の重なりの行と、1 ページ目では題名より上にある上端の重なりの候補の行
-/// （`title_top` は題名の行の上端。1 ページ目でなければ `None`）も除く。
+/// さらに、行の重なりの中で除いた行より外側の重なりの行と、1 ページ目では題名より上にある上端の重なりの候補の行のうち
+/// 本文より小さい行（`title_top` は題名の行の上端。1 ページ目でなければ `None`）も除く。
 fn removed_lines(
     input: &Input,
     layout: &PageLayout,
@@ -116,7 +116,10 @@ fn removed_lines(
             continue;
         };
         let zone = zone_key(input, line, outer, same_row, stack);
-        if zone.is_some() && stack.top.contains(&k) {
+        // 題名より上で除くのは、本文より小さい行に限る（重なりの上へ続く行と同じ条件）。
+        // Attention Is All You Need の題名の上の 12 pt の許諾の文の 1 行目は最も上の行なので重なりに入るが、
+        // ランニングヘッダーではなく、題名の脚注にするため（設計書 7 章「段組みと読み順の復元」の 6）。
+        if zone.is_some() && stack.top.contains(&k) && lines::size_mode(input, line) < body {
             top_candidates.push((k, line.baseline));
         }
         // 数字だけの行を繰り返しなしで除くのは、6% の範囲にあるか、版面の左右の外にあるときだけにする。

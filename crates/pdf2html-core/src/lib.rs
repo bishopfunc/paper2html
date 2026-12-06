@@ -259,6 +259,7 @@ pub fn convert(input: &Input) -> Result<ConvertOutput, ConvertError> {
             || front.abstract_heading == Some(i)
             || front.authors.contains(&i)
             || front.abstract_blocks.contains(&i)
+            || front.above_title.contains(&i)
     };
     let body_headings: Vec<(usize, &types::HeadingInfo)> = headings_found
         .iter()
@@ -270,6 +271,28 @@ pub fn convert(input: &Input) -> Result<ConvertOutput, ConvertError> {
     let ids = headings::assign_ids(&refs);
     // 参考文献の節の段落の候補は、行の位置で項目に分けるので、段落にせずに項目にする。
     let references = refs::find_references(input, &drafts, &body_headings);
+
+    // 題名より上のブロックは、行をつないで記号のない 1 つの題名の脚注にする（設計書 7 章「題名、著者、概要」）。
+    // 中央にそろえた複数行の注は、最後の行が字下げの条件で別のブロックに分かれるため、ブロックごとの注にしない。
+    let above_lines: Vec<types::Line> = front
+        .above_title
+        .iter()
+        .filter_map(|&i| match drafts.get(i) {
+            Some(DraftBlock::Lines(g)) => Some(g.lines.iter().cloned()),
+            _ => None,
+        })
+        .flatten()
+        .collect();
+    if !above_lines.is_empty() {
+        let k = b.push_footnote(&types::FootnoteDraft {
+            label: Vec::new(),
+            group: types::LineGroup {
+                page: 0,
+                lines: above_lines,
+            },
+        });
+        b.doc.title_notes.push(k);
+    }
 
     let mut current = Section {
         heading: None,
@@ -294,7 +317,7 @@ pub fn convert(input: &Input) -> Result<ConvertOutput, ConvertError> {
             }
             continue;
         }
-        if front.abstract_heading == Some(i) {
+        if front.abstract_heading == Some(i) || front.above_title.contains(&i) {
             continue;
         }
         let is_abstract = front.abstract_blocks.contains(&i);
@@ -652,6 +675,62 @@ mod tests {
         assert!(list_end < figures[1], "{html}");
         let appendix = html.find("Appendix</h").expect("付録の見出し");
         assert!(figures[1] < appendix, "{html}");
+    }
+
+    #[test]
+    fn 題名より上の注は見出しにも目次にもせず記号のない_1_つの題名の脚注にする() {
+        use crate::test_flow::{BOLD, Doc, REGULAR};
+        let mut d = Doc::new();
+        d.page(595, 842);
+        // Attention Is All You Need の許諾の文のように、本文より大きい 12 pt の 3 行を題名の上に置く。
+        for (r, (x, s)) in [
+            (120, "Permission is hereby granted to reproduce the tables"),
+            (120, "and figures in this paper for use in journalistic or"),
+            (260, "scholarly works."),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            d.styled(s, x * PT, (80 + 14 * r as i32) * PT, 12 * PT, REGULAR);
+        }
+        d.styled(
+            "A Made Up Paper Title",
+            150 * PT,
+            160 * PT,
+            17 * PT,
+            REGULAR,
+        );
+        d.text("Alice Example", 250, 190);
+        d.styled("1 Introduction", 72 * PT, 240 * PT, 12 * PT, BOLD);
+        for k in 0..6 {
+            d.text(
+                "Body words written for this test fill the line here.",
+                72,
+                260 + k * 12,
+            );
+        }
+        let out = convert(&d.build()).expect("変換できる");
+        let html = String::from_utf8(out.html).expect("UTF-8");
+        assert_eq!(
+            out.toc.first().map(|t| t.text.as_slice()),
+            Some(&b"Introduction"[..]),
+            "{html}"
+        );
+        assert_eq!(html.matches("<h").count(), 1, "{html}");
+        let notes_end = html.find("</div>").expect("題名の脚注の欄");
+        assert!(html.starts_with("<div class=\"title-notes\">"), "{html}");
+        assert_eq!(
+            html[..notes_end].matches("<p class=\"footnote\"").count(),
+            1,
+            "{html}"
+        );
+        assert!(
+            html[..notes_end].contains(
+                "Permission is hereby granted to reproduce the tables and figures in this paper for use in journalistic or scholarly works.</p>"
+            ),
+            "{html}"
+        );
+        assert!(!html[..notes_end].contains("footnote-mark"), "{html}");
     }
 
     proptest! {

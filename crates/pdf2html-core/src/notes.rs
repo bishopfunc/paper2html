@@ -10,7 +10,8 @@ use std::collections::BTreeSet;
 /// - 入力：見出しと段落まで組み立て、本文の脚注を [`Block::Footnotes`] にした `doc`（書き換える）、題名が決まったか `has_title`。
 /// - 出力：なし。次のように `doc` を書き換える。
 ///   - 題名が決まった文書で、1 ページ目の脚注のうち、記号が 1 ページ目の本文と概要の段落の右肩の記号のどれとも同じでないものを、
-///     本文の節から外して `doc.title_notes` に出てきた順で入れる（設計書 7 章「題名の脚注と本文の脚注」）。
+///     本文の節から外して `doc.title_notes` の後ろに出てきた順で足す（設計書 7 章「題名の脚注と本文の脚注」）。
+///     `doc.title_notes` には、題名より上のブロックの記号のない脚注が先に入っていることがある。
 ///     空になった [`Block::Footnotes`] は除く。
 ///   - 脚注の ID を、題名の脚注、本文の脚注の順（本文の脚注は概要、節のブロックの順）に `fn-1` から付け直す。
 ///   - 本文と概要の段落の [`Inline::FootnoteRef`] の `target` を、同じ記号の本文の脚注（同じページ、なければ次のページ）にする
@@ -76,7 +77,8 @@ fn split_title_notes(doc: &mut Document) {
     // 題名の脚注だけを持っていた見出しのない節は除く（見出しのある節は、本文が空でも見出しを残す）。
     doc.sections
         .retain(|s| s.heading.is_some() || !s.blocks.is_empty());
-    doc.title_notes = title;
+    // 題名より上のブロックの脚注（lib.rs の convert が先に入れたもの）の後ろに足す。
+    doc.title_notes.extend(title);
 }
 
 fn assign_ids(doc: &mut Document) {
