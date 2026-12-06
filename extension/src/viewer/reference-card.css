@@ -74,7 +74,7 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* 「項目へ移動」、「Google Scholar で検索」、「引用をコピー」を横に並べ、狭いカードでは折り返す。 */
+/* 「項目へ移動」か「本文の引用へ移動」、「Google Scholar で検索」、「引用をコピー」を横に並べ、狭いカードでは折り返す。 */
 .reference-card-actions {
   display: flex;
   flex-wrap: wrap;
@@ -83,6 +83,7 @@
 }
 
 .reference-card-jump,
+.reference-card-backlink,
 .reference-card-search,
 .reference-card-copy {
   color: var(--color-accent);
@@ -97,6 +98,7 @@
 }
 
 .reference-card-jump:hover,
+.reference-card-backlink:hover,
 .reference-card-search:hover,
 .reference-card-copy:hover {
   color: var(--color-accent-strong);
@@ -104,6 +106,7 @@
 }
 
 .reference-card-jump:active,
+.reference-card-backlink:active,
 .reference-card-search:active,
 .reference-card-copy:active {
   color: var(--color-accent-strong);
@@ -121,16 +124,69 @@
 
 /* フォーカスの枠は動かさずにすぐ出す（docs/dev/ui.md「操作できる要素の状態」）。 */
 .reference-card-jump:focus-visible,
+.reference-card-backlink:focus-visible,
 .reference-card-search:focus-visible,
 .reference-card-copy:focus-visible {
   outline: var(--focus-ring) solid var(--color-focus);
   outline-offset: var(--focus-offset);
 }
 
+/* 「本文の引用へ移動」。引用が 2 つ以上のときは、文言の後ろに番号のリンクを並べ、狭いカードでは折り返す。 */
+.reference-card-backlinks {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-1) var(--space-2);
+}
+
+.reference-card-backlinks[hidden] {
+  display: none;
+}
+
+.reference-card-backlinks-label {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-medium);
+}
+
+/* 番号のリンクは数字を縦にそろえ、押しやすいよう左右に少し空ける。 */
+.reference-card-backlinks-label ~ .reference-card-backlink {
+  padding: 0 var(--space-half);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 本文の引用へ移ったときに、その引用の背景をアクセントの淡い色にし、最後の 200 ms で消す（設計書 9 章「表示の状態」）。
+ * 87% は、1.5 秒のうち色を消し始める 1.3 秒の位置。 */
+.citation-highlight {
+  border-radius: var(--radius);
+  animation: citation-highlight var(--citation-highlight-duration) var(--ease-out);
+}
+
+@keyframes citation-highlight {
+  0%,
+  87% {
+    background-color: var(--color-accent-tint-strong);
+    box-shadow: 0 0 0 var(--space-half) var(--color-accent-tint-strong);
+  }
+
+  100% {
+    background-color: transparent;
+    box-shadow: 0 0 0 var(--space-half) transparent;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .reference-card-jump,
+  .reference-card-backlink,
   .reference-card-search,
   .reference-card-copy {
     transition: none;
+  }
+
+  /* 色を消すときに動かさず、強調している間は同じ色のまま出す。 */
+  .citation-highlight {
+    background-color: var(--color-accent-tint-strong);
+    box-shadow: 0 0 0 var(--space-half) var(--color-accent-tint-strong);
+    animation: none;
   }
 }

@@ -5,12 +5,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   CARD_GAP_PX,
   CARD_MARGIN_PX,
+  CITATION_BACKLINK_LABEL,
+  CITATION_HIGHLIGHT_MS,
+  citationBacklinkName,
   CLOSE_DELAY_MS,
   COPY_CITATION_LABEL,
   FOOTNOTE_CARD_JUMP,
   FOOTNOTE_CARD_LABEL,
   citationLink,
   citationText,
+  collectCitations,
   copyReferenceItem,
   OPEN_DELAY_MS,
   placeCard,
@@ -678,7 +682,7 @@ describe('setupReferenceCards', () => {
     expect((card.querySelector('.reference-card-jump') as HTMLAnchorElement).hidden).toBe(true);
   });
 
-  it('キーボードで番号のリンクにフォーカスするとすぐ開き、Tab でカードに入り、フォーカスが出ると閉じる', () => {
+  it('キーボードで番号のリンクにフォーカスするとすぐ開き、Tab でカードの「本文の引用へ移動」に入り、フォーカスが出ると閉じる', () => {
     const { card, link } = setup();
     const label = document.querySelector('#bib-1 .reference-label-link') as HTMLAnchorElement;
     label.focus();
@@ -686,7 +690,7 @@ describe('setupReferenceCards', () => {
     const tab = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true });
     label.dispatchEvent(tab);
     expect(tab.defaultPrevented).toBe(true);
-    expect(document.activeElement).toBe(card.querySelector('.reference-card-search'));
+    expect(document.activeElement).toBe(card.querySelector('.reference-card-backlink'));
     link('cite-1').focus();
     // 本文の引用にフォーカスが移ると、その引用のカードに替わる（項目へ移動を出す）。
     expect(card.hidden).toBe(false);
@@ -778,5 +782,149 @@ describe('citationLink と referenceItem の脚注', () => {
     expect(citationLink(ref, article)).toBe(ref);
     expect(referenceItem(ref, article)).toBe(document.getElementById('fn-3'));
     expect(referenceItem(document.getElementById('bad') as HTMLAnchorElement, article)).toBeNull();
+  });
+});
+
+describe('本文の引用へ移動', () => {
+  // bib-1 は本文で 3 回（節の見出しのない位置で 1 回、2 つの節で 1 回ずつ）、bib-2 は 1 回引き、bib-3 は引かない。
+  const CITED = `
+<section class="abstract"><p>Prior notes <a href="#bib-1">[1]</a>.</p></section>
+<section id="sec-1"><h2 data-testid="viewer-heading"><span class="heading-number">1</span>Introduction</h2>
+<p>Windows <a href="#bib-1">[1]</a> and weights <a href="#bib-2">[2]</a>.</p></section>
+<section id="sec-2"><h2 data-testid="viewer-heading"><span class="heading-number">2</span>Method</h2>
+<p>Again <a href="#bib-1">[1]</a>.</p></section>
+<ol class="references">
+  <li id="bib-1"><span class="reference-label">[1]</span>A. Example. Fixed windows. 2020.</li>
+  <li id="bib-2"><span class="reference-label">[2]</span>B. Example. Weights. 2021.</li>
+  <li id="bib-3"><span class="reference-label">[3]</span>C. Example. Never cited. 2022.</li>
+</ol>`;
+
+  function setupCited() {
+    document.body.innerHTML = `<article id="article">${CITED}</article><p id="outside">outside</p>`;
+    const article = document.getElementById('article') as HTMLElement;
+    dispose = setupReferenceCards(article, { prefix: 'viewer' });
+    const card = document.querySelector('[data-testid="viewer-reference-card"]') as HTMLElement;
+    const label = (n: number) => document.querySelector(`#bib-${String(n)} .reference-label-link`) as HTMLAnchorElement;
+    const citations = Array.from(article.querySelectorAll<HTMLAnchorElement>('p a[href^="#bib-"]'));
+    const backlinks = () => Array.from(card.querySelectorAll<HTMLAnchorElement>('.reference-card-backlink'));
+    const box = card.querySelector('.reference-card-backlinks') as HTMLElement;
+    return { card, label, citations, backlinks, box };
+  }
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    dispose?.();
+    dispose = null;
+    document.body.innerHTML = '';
+    vi.useRealTimers();
+  });
+
+  it('本文の引用を、一覧の項目の中のリンクを除いて、項目ごとに文書の並びの順で集める', () => {
+    document.body.innerHTML = `<article id="a">${CITED}</article>`;
+    const citations = collectCitations(document.getElementById('a') as HTMLElement);
+    expect(citations.get('#bib-1')?.map((a) => a.closest('section')?.id ?? '')).toEqual(['', 'sec-1', 'sec-2']);
+    expect(citations.get('#bib-2')).toHaveLength(1);
+    expect(citations.has('#bib-3')).toBe(false);
+  });
+
+  it('本文の引用に、接頭辞と文書の並びの順の番号の ID を付け、もとからある ID は変えず、返した関数で付けた ID だけを外す', () => {
+    document.body.innerHTML = `<article id="article">${CITED.replace('<a href="#bib-2">', '<a href="#bib-2" id="bib-own">')}</article>`;
+    dispose = setupReferenceCards(document.getElementById('article') as HTMLElement, { prefix: 'reader' });
+    const ids = () => Array.from(document.querySelectorAll('p a[href^="#bib-"]')).map((a) => a.id);
+    expect(ids()).toEqual(['reader-cite-1', 'reader-cite-2', 'bib-own', 'reader-cite-4']);
+    dispose();
+    dispose = null;
+    expect(ids()).toEqual(['', '', 'bib-own', '']);
+  });
+
+  it('引用が 2 つ以上の項目の番号から開くと、文言の後ろに引用ごとの番号のリンクを並べ、節の見出しを読み上げの名前に入れる', () => {
+    const { card, label, citations, backlinks, box } = setupCited();
+    label(1).focus();
+    expect(card.hidden).toBe(false);
+    expect(box.hidden).toBe(false);
+    expect(box.getAttribute('role')).toBe('group');
+    const title = document.getElementById(box.getAttribute('aria-labelledby') ?? '');
+    expect(squash(title?.textContent ?? null)).toBe(`↳ ${CITATION_BACKLINK_LABEL}`);
+    expect(title?.querySelector('[aria-hidden="true"]')?.textContent).toBe('↳ ');
+    const links = backlinks();
+    expect(links.map((a) => a.textContent)).toEqual(['1', '2', '3']);
+    expect(links.map((a) => a.getAttribute('href'))).toEqual([citations[0], citations[1], citations[3]].map((a) => `#${a?.id ?? ''}`));
+    expect(links.map((a) => a.getAttribute('aria-label'))).toEqual(['引用 1', '引用 2（1 Introduction）', '引用 3（2 Method）']);
+    // 項目にいるので「項目へ移動」は出さない。
+    expect((card.querySelector('.reference-card-jump') as HTMLAnchorElement).hidden).toBe(true);
+  });
+
+  it('番号のリンクの読み上げの名前は、見える番号を含み、節の見出しがなければ番号だけにする', () => {
+    expect(citationBacklinkName(2, '3 Method')).toBe('引用 2（3 Method）');
+    expect(citationBacklinkName(1, '')).toBe('引用 1');
+  });
+
+  it('引用が 1 つの項目では「↳ 本文の引用へ移動」を 1 つのリンクにし、引用のない項目と本文の引用から開いたカードでは出さない', () => {
+    const { card, label, citations, backlinks, box } = setupCited();
+    label(2).focus();
+    expect(backlinks()).toHaveLength(1);
+    expect(squash(backlinks()[0]?.textContent ?? null)).toBe(`↳ ${CITATION_BACKLINK_LABEL}`);
+    expect(backlinks()[0]?.getAttribute('href')).toBe(`#${citations[2]?.id ?? ''}`);
+    expect(box.hasAttribute('role')).toBe(false);
+
+    label(3).focus();
+    expect(card.hidden).toBe(false);
+    expect(box.hidden).toBe(true);
+    expect(backlinks()).toHaveLength(0);
+
+    citations[0]?.focus();
+    expect(card.hidden).toBe(false);
+    expect(box.hidden).toBe(true);
+    expect(backlinks()).toHaveLength(0);
+    expect((card.querySelector('.reference-card-jump') as HTMLAnchorElement).hidden).toBe(false);
+  });
+
+  it('Tab で番号のリンクからカードに入ると、最初の引用のリンクに移り、カードの中は引用ごとのリンク、「Google Scholar で検索」の順に並ぶ', () => {
+    const { card, label, backlinks } = setupCited();
+    label(1).focus();
+    const tab = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true });
+    label(1).dispatchEvent(tab);
+    expect(tab.defaultPrevented).toBe(true);
+    expect(document.activeElement).toBe(backlinks()[0]);
+    // カードの中は、ブラウザの既定の Tab で文書の並びのとおりに移る。
+    const order = Array.from(card.querySelectorAll<HTMLElement>('a[href], button')).filter((el) => !el.hidden);
+    expect(order.map((el) => el.className)).toEqual([
+      'reference-card-backlink',
+      'reference-card-backlink',
+      'reference-card-backlink',
+      'reference-card-search',
+      'reference-card-copy',
+    ]);
+  });
+
+  it('押すと、既定の動作（引用へ移る）を止めずにカードを閉じ、引用にフォーカスを移してもカードを開かず、1.5 秒だけ引用を強調する', () => {
+    const { card, label, citations, backlinks } = setupCited();
+    label(1).focus();
+    const target = citations[1] as HTMLAnchorElement;
+    const click = new MouseEvent('click', { bubbles: true, cancelable: true });
+    backlinks()[1]?.dispatchEvent(click);
+    expect(click.defaultPrevented).toBe(false);
+    expect(card.hidden).toBe(true);
+    expect(document.activeElement).toBe(target);
+    expect(target.classList.contains('citation-highlight')).toBe(true);
+    vi.advanceTimersByTime(CITATION_HIGHLIGHT_MS - 1);
+    expect(target.classList.contains('citation-highlight')).toBe(true);
+    vi.advanceTimersByTime(1);
+    expect(target.classList.contains('citation-highlight')).toBe(false);
+  });
+
+  it('別の引用へ移ると前の引用の強調を外し、返した関数を呼ぶと強調も外す', () => {
+    const { label, citations, backlinks } = setupCited();
+    label(1).focus();
+    backlinks()[0]?.click();
+    label(1).focus();
+    backlinks()[2]?.click();
+    expect(citations[0]?.classList.contains('citation-highlight')).toBe(false);
+    expect(citations[3]?.classList.contains('citation-highlight')).toBe(true);
+    dispose?.();
+    dispose = null;
+    expect(citations[3]?.classList.contains('citation-highlight')).toBe(false);
   });
 });

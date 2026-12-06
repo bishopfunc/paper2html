@@ -257,7 +257,7 @@ test.describe('reader（Web ページとして開く）', () => {
     await expectReferenceCard(reader, 'reader');
   });
 
-  test('reader でも、参考文献のカードは本文に重ねた要素より前に出て、一覧の項目の番号のリンクに載せても開き、「引用をコピー」で項目の文をコピーする', async ({
+  test('reader でも、参考文献のカードは本文に重ねた要素より前に出て、一覧の項目の番号のリンクに載せても開き、「引用をコピー」で項目の文をコピーし、「本文の引用へ移動」で本文の引用へ移る', async ({
     context,
     page,
     viewerUrl,

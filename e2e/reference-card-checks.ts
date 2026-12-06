@@ -119,7 +119,7 @@ export async function expectReferenceCard(page: Page, prefix: 'viewer' | 'reader
 /**
  * カードが top layer に出て、本文に z-index の大きな要素（翻訳の拡張の原文の枠の代わり）を重ねても「項目へ移動」を押せることと、
  * 参考文献の一覧の項目の番号の外を押してもカードは開かず、番号のリンクに載せると「項目へ移動」のないカードが開き、
- * 「引用をコピー」で番号を除いた項目の文がクリップボードに入ることを確かめる。
+ * 「引用をコピー」で番号を除いた項目の文がクリップボードに入り、「本文の引用へ移動」で本文の引用へ移ることを確かめる。
  * @param prefix 本文とカードの data-testid の接頭辞。
  */
 export async function expectReferenceCardOnTopAndFromLabel(page: Page, prefix: 'viewer' | 'reader'): Promise<void> {
@@ -191,4 +191,27 @@ export async function expectReferenceCardOnTopAndFromLabel(page: Page, prefix: '
   await expect(card).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(card).toBeHidden();
+
+  // 「本文の引用へ移動」：[2] は本文で 1 回だけ引くので 1 つのリンクにし、Tab で入って Enter で押すと、
+  // 本文の引用へ移ってカードを閉じ、引用にフォーカスを移して強調する（設計書 9 章「表示の状態」の参考文献のカード）。
+  await expect(cite).toHaveAttribute('id', new RegExp(`^${prefix}-cite-\\d+$`));
+  const citeId = (await cite.getAttribute('id')) ?? '';
+  await label.blur();
+  await label.focus();
+  await expect(card).toBeVisible();
+  const backlink = page.getByTestId(`${prefix}-reference-card-backlink`);
+  await expect(backlink).toHaveCount(1);
+  await expect(backlink).toHaveText(/本文の引用へ移動$/);
+  await expect(backlink).toHaveAttribute('href', `#${citeId}`);
+  await page.keyboard.press('Tab');
+  await expect(backlink).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(card).toBeHidden();
+  await expect(page).toHaveURL(new RegExp(`#${citeId}$`));
+  await expect(cite).toBeFocused();
+  await expect(cite).toBeInViewport();
+  await expect(cite).toHaveClass(/\bcitation-highlight\b/);
+  // 引用へ移ってフォーカスしても、引用のカードは開かない。
+  await expect(card).toBeHidden();
+  await expect(cite).not.toHaveClass(/\bcitation-highlight\b/, { timeout: 5000 });
 }
