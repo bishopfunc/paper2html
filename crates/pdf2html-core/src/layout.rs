@@ -65,15 +65,12 @@ pub fn layout_page(
             if lines.is_empty() {
                 Vec::new()
             } else {
-                vec![Band {
-                    full_width: true,
-                    columns: vec![make_column(input, lines, body_size)],
-                }]
+                wrap::full_width_bands(input, page, lines, body_size)
             }
         }
         Some(gap) => {
             let full = full_width_flags(input, page, &lines, gap, body_size);
-            split_bands(input, lines, &full, gap, width, height, body_size)
+            split_bands(input, page, lines, &full, gap, body_size)
         }
     };
     PageLayout {
@@ -906,13 +903,14 @@ fn caption_number_len(s: &[u8]) -> usize {
 /// 手順 4、5：全幅の印から帯を作り、全幅でない帯は段に分ける。
 fn split_bands(
     input: &Input,
+    page: usize,
     lines: Vec<Line>,
     full: &[bool],
     gap: XRange,
-    width: Coord,
-    height: Coord,
     body_size: i32,
 ) -> Vec<Band> {
+    let width = input.pages.get(page).map_or(0, |p| p.width);
+    let height = input.pages.get(page).map_or(0, |p| p.height);
     let order = by_baseline(&lines);
     let mut slots: Vec<Option<Line>> = lines.into_iter().map(Some).collect();
     let mut bands = Vec::new();
@@ -938,10 +936,7 @@ fn split_bands(
             continue;
         }
         if flag {
-            bands.push(Band {
-                full_width: true,
-                columns: vec![make_column(input, members, body_size)],
-            });
+            bands.extend(wrap::full_width_bands(input, page, members, body_size));
         } else {
             bands.push(Band {
                 full_width: false,
@@ -1080,6 +1075,8 @@ pub fn join_fragments(input: &Input, mut fragments: Vec<Line>, body_size: i32) -
     lines::sort_lines(&mut out);
     out
 }
+
+mod wrap;
 
 #[cfg(test)]
 mod tests;
