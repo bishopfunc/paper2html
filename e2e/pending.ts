@@ -15,7 +15,7 @@ export const PENDING: Readonly<Record<Feature, string | false>> = {
   /** 2 段組みの読み順と段落（設計書 7 章「段組みと読み順の復元」）。 */
   readingOrder: false,
   /** 数式の KaTeX での描画と「TeX をコピー」（設計書 7 章「数式の TeX 化」）。 */
-  math: 'コアの数式の TeX のうち、fixtures の paper.pdf の 1 つが KaTeX で描けず画像になる（統合で調べる）',
+  math: false,
   /** 図の範囲とキャプション（設計書 7 章「図と画像の最適化」）。 */
   figures: false,
   /** HTML の表（設計書 7 章「表」）。 */
