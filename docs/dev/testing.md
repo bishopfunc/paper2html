@@ -86,7 +86,7 @@ E2E の表示の崩れの検査は、どの PDF にも当てはまる条件（�
   変更の前後は同じ機械で比べる（CI なら同じワークフローの main と PR の実行、手元なら同じ PC での 2 回）。
 - **`npm run check` との関係**：`npm run check` はこのベンチマークを流さない。
   uv と login 済みの VLM の CLI（既定は agy）が要り、論文の取得も要るので、変更のたびに流す層には入れない。
-  引数の検査と、総合の点、報告、VLM の出力の読み取りの単体テスト（`bench/quality/test/options.test.ts`、`bench/quality/test/report.test.ts`）と、BENCHMARK.md のケースの表と attention.json の突き合わせ（`bench/quality/test/benchmark-doc.test.ts`）は `npm run check` の Vitest が流す。
+  引数の検査と、総合の点、報告、VLM の出力の読み取りの単体テスト（`bench/quality/test/options.test.ts`、`bench/quality/test/report.test.ts`）と、各ベンチマークの文書（BENCHMARK.md など）のケースの表と `benchmarks/*.json` の突き合わせ（`bench/quality/test/benchmark-doc.test.ts`）は `npm run check` の Vitest が流す。
   採点のスクリプトの単体テスト（`bench/quality/rule/test_score.py`）は uv が要るので、`npm run check` に入れず、[bench/docs/quality.md](../../bench/docs/quality.md) の手順で流す。
 
 ## 書き方

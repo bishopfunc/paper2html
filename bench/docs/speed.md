@@ -32,15 +32,17 @@ npm run bench -- --papers --out outputs/speed/papers  # bench/speed/papers.json 
 
 `--papers` を渡すと、fixtures/pdf/ の PDF の代わりに、[bench/speed/papers.json](../speed/papers.json) の論文だけを測る。
 論文は題名、ファイル名、sha256 で固定し、リポジトリの外の `~/.cache/paper2html/papers/` に置く（環境変数 `PDF2HTML_PAPERS_DIR` で変えられる）。
-今は次の 2 本を測る（2026-12-06）。
+今は次の 4 本を測る（2026-12-06 に 2 本、2026-12-07 に LLaMA と DPO を足した）。
 
 | 論文 | リンク（取得の URL） |
 |---|---|
 | StrokeStyles: Stroke-based Segmentation and Stylization of Fonts（ACM TOG 2022、著者版、20 ページ） | https://research.gold.ac.uk/id/eprint/31944/1/strokestyles-opt.pdf |
 | Attention Is All You Need（arXiv 1706.03762v7、見た目のベンチマークと同じ PDF） | https://arxiv.org/abs/1706.03762v7（取得は https://arxiv.org/pdf/1706.03762v7） |
+| LLaMA: Open and Efficient Foundation Language Models（arXiv 2302.13971v1、27 ページ、2 段組み、見た目のベンチマークの llama と同じ PDF） | https://arxiv.org/abs/2302.13971v1（取得は https://arxiv.org/pdf/2302.13971v1） |
+| Direct Preference Optimization: Your Language Model is Secretly a Reward Model（arXiv 2305.18290v3、27 ページ、見た目のベンチマークの dpo と同じ PDF） | https://arxiv.org/abs/2305.18290v3（取得は https://arxiv.org/pdf/2305.18290v3） |
 
 キャッシュにない PDF は、公開の URL から取得する（`bench/shared/pinned-pdf.ts`、ADR-0019）。
-どちらの PDF も公開元が再配布を認めていない（Goldsmiths は「Not for redistribution」、arXiv は配布の権利を arXiv にだけ与える）ので、このリポジトリにはコミットしない。
+どの PDF も公開元が再配布を認めていない（Goldsmiths は「Not for redistribution」、arXiv は配布の権利を arXiv にだけ与える）ので、このリポジトリにはコミットしない。
 URL に届かないときは、手元の PDF をキャッシュに置く。
 PDF の sha256 が papers.json の値と合わなければ止まる。
 `--papers` は、利用者が論文をタブで開いてアイコンを押す場面を再現して測る（ADR-0020、ADR-0021。手順の正本は設計書 14 章「速さ」）。

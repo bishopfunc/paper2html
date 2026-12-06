@@ -15,6 +15,22 @@
       "sha256": "bdfaa68d8984f0dc02beaca527b76f207d99b666d31d1da728ee0728182df697",
       "url": "https://arxiv.org/pdf/1706.03762v7",
       "link": "https://arxiv.org/abs/1706.03762v7"
+    },
+    {
+      "id": "llama",
+      "title": "LLaMA: Open and Efficient Foundation Language Models (arXiv 2302.13971v1)",
+      "fileName": "2302.13971v1.pdf",
+      "sha256": "2e663675ae36ad12adb2f5a05281bac2747ecf8d23d92bedd9f937a89fee7136",
+      "url": "https://arxiv.org/pdf/2302.13971v1",
+      "link": "https://arxiv.org/abs/2302.13971v1"
+    },
+    {
+      "id": "dpo",
+      "title": "Direct Preference Optimization: Your Language Model is Secretly a Reward Model (arXiv 2305.18290v3)",
+      "fileName": "2305.18290v3.pdf",
+      "sha256": "92cb3a2b71362acda98a789b03d88688fd33cf5fcf13f81d2b1de30ee7d3b67a",
+      "url": "https://arxiv.org/pdf/2305.18290v3",
+      "link": "https://arxiv.org/abs/2305.18290v3"
     }
   ]
 }
