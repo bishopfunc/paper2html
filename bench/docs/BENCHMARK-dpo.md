@@ -104,7 +104,7 @@ npm run bench:quality -- --benchmark dpo
 
 ## 基準の点
 
-以下は、2026-12-07 に commit e144b0d（変換は main と同じ）を手元の macOS 環境で計測した基準の点である（RUBRIC.md 版 2、VLM は `--judge claude`（sonnet、同時 16））。
+以下は、2026-12-07 に commit 454ea29（変換は main の e144b0d と同じで、撮影で上部のバーを隠す 8abff72 を含む）を手元の macOS 環境で計測した基準の点である（RUBRIC.md 版 2、VLM は `--judge claude`（sonnet、同時 16））。
 agy は、同じ日に利用枠の上限（Individual quota reached）で失敗したので、claude で採点した。
 
 | | 総合点 | 評価 | ケース数 |

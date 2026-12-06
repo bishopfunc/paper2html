@@ -33,7 +33,7 @@ permissions:
 jobs:
   quality-bench:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
@@ -72,7 +72,16 @@ jobs:
         with:
           path: ~/.cache/paper2html/papers
           key: papers-pdf-${{ hashFiles('bench/quality/benchmarks/*.json') }}
-      - run: npm run bench:quality -- --no-vlm
+      # 3 本のベンチマーク（bench/quality/benchmarks/*.json）を、拡張を 1 度だけ作ってから順に流す。
+      # 1 本が失敗しても残りを流し、最後に失敗を返す。
+      - name: 見た目のベンチマークを流す（ルールの点だけ）
+        run: |
+          npm run build
+          rc=0
+          for b in attention llama dpo; do
+            node bench/quality/run.ts --benchmark "$b" --no-vlm || rc=1
+          done
+          exit "$rc"
         env:
           CI: 'true'
       - name: 全体の点とカテゴリごとの点をジョブの要約に書く
@@ -108,7 +117,7 @@ jobs:
   quality-bench-vlm:
     if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: [self-hosted, macOS, agy, '${{ github.event.pull_request.user.login || github.actor }}']
-    timeout-minutes: 20
+    timeout-minutes: 40
     # 結果を PR にコメントするので、このジョブだけ PR に書ける。
     # ジョブは同じリポジトリのブランチからの PR だけで動き、その作者はもともとリポジトリに書けるので、権限は広がらない。
     permissions:
@@ -133,7 +142,7 @@ jobs:
       - run: npm ci
       - name: Playwright の Chromium を入れる（入っていれば何もしない）
         run: npx playwright install chromium
-      # 速さは、見た目のベンチマーク（53 件の agy を同時に起こす）より先に、機械の空いているうちに測る。
+      # 速さは、見た目のベンチマーク（ケースの数だけ agy を同時に起こす）より先に、機械の空いているうちに測る。
       # 論文ごとの総合（bench/speed/papers.json の論文）を outputs/speed/papers に、fixtures の個別ケースを outputs/speed/cases に分けて書く。
       # キャッシュ（~/.cache/paper2html/papers/）にない論文は、公開の URL から取得する（ADR-0019）。
       - name: 変換の速さのベンチマークを流す（論文ごとの総合）
@@ -154,14 +163,21 @@ jobs:
           for f in outputs/speed/papers/speed.json outputs/speed/cases/speed.json; do
             if [ -f "$f" ]; then args+=(--speed "$f"); fi
           done
-          npm run bench:quality -- "${args[@]}"
+          # 速さの表は attention の報告にだけ載せる。
+          npm run build
+          rc=0
+          node bench/quality/run.ts --benchmark attention "${args[@]}" || rc=1
+          for b in llama dpo; do
+            node bench/quality/run.ts --benchmark "$b" || rc=1
+          done
+          exit "$rc"
         env:
           CI: 'true'
       - name: 全体の点とカテゴリごとの点と変換の速さをジョブの要約に書く
         if: always()
         run: |
           shopt -s nullglob
-          files=(outputs/*_attention/summary.md)
+          files=(outputs/*_attention/summary.md outputs/*_llama/summary.md outputs/*_dpo/summary.md)
           if [ ${#files[@]} -gt 0 ]; then
             cat "${files[@]}" >> "$GITHUB_STEP_SUMMARY"
           elif [ -f outputs/speed/papers/speed.md ]; then
@@ -207,10 +223,14 @@ jobs:
             fi
             echo
             shopt -s nullglob
-            files=(outputs/*_attention/summary.md)
+            files=(outputs/*_attention/summary.md outputs/*_llama/summary.md outputs/*_dpo/summary.md)
             if [ ${#files[@]} -gt 0 ]; then
               # summary.md の見出しを、コメントの見出しより 1 段下げる（速さの表は summary.md に入っている）。
-              sed -e '1s/^## /### /' "${files[@]}"
+              # macOS の sed には -s がないので、ファイルごとに下げる。
+              for f in "${files[@]}"; do
+                sed -e '1s/^## /### /' "$f"
+                echo
+              done
             elif [ -f outputs/speed/papers/speed.md ]; then
               echo '見た目のベンチマークの要約（summary.md）はない。'
               echo

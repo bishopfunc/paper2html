@@ -69,13 +69,13 @@ PDF の切り抜き（`score.py prepare`）と viewer の撮影（`capture.spec.
 
 CI（`.github/workflows/quality-bench.yml`）は 2 つのジョブで流す（流す条件と、CI と手元の点を比べない理由は [docs/dev/testing.md](../../docs/dev/testing.md)「見た目のベンチマーク」）。
 
-- `quality-bench`：GitHub のランナーで `--no-vlm` で流し、`outputs/` を artifact の `quality-bench-report` に残す。
+- `quality-bench`：GitHub のランナーで、3 本のベンチマーク（attention、llama、dpo）を `--no-vlm` で順に流し、`outputs/` を artifact の `quality-bench-report` に残す。
 - `quality-bench-vlm`：PR の作者（手動の実行では実行した人）の Mac のセルフホストのランナー（下の「セルフホストのランナーを用意する」）で agy の VLM まで流し、artifact の `quality-bench-report-vlm` に残す。
   手動の実行と、このリポジトリのブランチからの PR だけで動き、作者の Mac が起きていてランナーが動いている間しか進まない。
   作者がランナーを登録していなければ、ジョブは待ち続け、GitHub が 24 時間で取り消す。
-  手順は、変換の速さのベンチマークの論文ごとの総合（`npm run bench -- --papers --out outputs/speed/papers`）と個別ケース（`npm run bench -- --out outputs/speed/cases`）、見た目のベンチマーク（2 つの `speed.json` を `--speed` で渡す）の順に流す。
+  手順は、変換の速さのベンチマークの論文ごとの総合（`npm run bench -- --papers --out outputs/speed/papers`）と個別ケース（`npm run bench -- --out outputs/speed/cases`）、見た目のベンチマーク（attention に 2 つの `speed.json` を `--speed` で渡し、続けて llama と dpo）の順に流す。
   PR のコメントには論文ごとの総合の表と、個別ケースの件数の 1 行を載せ、個別ケースの表は `report.html` に載せる。
-  速さは、53 件の agy を同時に起こす前の、機械の空いているうちに測る。
+  速さは、ケースの数だけ agy を同時に起こす前の、機械の空いているうちに測る。
   速さが目標を超えてジョブが失敗しても、見た目のベンチマークと報告とコメントは流す。
   PR では、`github-actions` が全体の点とカテゴリごとの点と変換の速さの表（`summary.md`）と、`quality-bench-report-vlm` へのリンクを PR にコメントする。
   コメントは印（`<!-- quality-bench-vlm -->`）で探し、同じ PR では新しく足さずに書き換える。
