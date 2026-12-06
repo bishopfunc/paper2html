@@ -70,7 +70,7 @@ ADR（Architecture Decision Record）には、決めたことと、その理由�
 | [0013](0013-sizes-like-pdf-at-125-percent.md) | 本文、図、表、数式、キャプションを、Chrome で PDF を 125% で見たときの大きさにする | 承認（倍率を ADR-0014 が置き換える） |
 | [0014](0014-sizes-like-pdf-at-150-percent.md) | 本文、図、表、数式、キャプションの基準の倍率を、PDF を 150% で見たときにする | 承認（倍率を ADR-0023 が置き換える） |
 | [0015](0015-search-reference-on-google-scholar.md) | 参考文献のカードから、利用者が押したときだけ、項目の文で Google Scholar を検索する | 承認（ADR-0001 を補う） |
-| [0016](0016-quality-benchmark.md) | 見た目の忠実さを、実在の論文の切り抜きと viewer の表示をケースごとに並べ、ルールの点と VLM の点で採点して測る | 承認（PDF を描く dpi を ADR-0023 が置き換える） |
+| [0016](0016-quality-benchmark.md) | 見た目の忠実さを、実在の論文の切り抜きと viewer の表示をケースごとに並べ、ルールの点と VLM の点で採点して測る | 承認（PDF を描く dpi を ADR-0023 が置き換え、図の比べ方を ADR-0024 が補う） |
 | [0017](0017-speed-per-paper-and-papers-cache.md) | 変換の速さは実在の論文 2 本の 1 本ごとの総合で示し、論文の PDF はリポジトリの外のキャッシュに置く | 承認（ADR-0016 の PDF の置き場を置き換える） |
 | [0018](0018-papers-in-private-repo.md) | ベンチマークの論文の PDF を非公開のリポジトリに置き、キャッシュにないときはそこから取得する | 置き換え（ADR-0019） |
 | [0019](0019-papers-from-public-urls.md) | ベンチマークの論文の PDF は公開の URL からだけ取得し、非公開のリポジトリを使わない | 承認（ADR-0018 を置き換える） |
@@ -78,5 +78,6 @@ ADR（Architecture Decision Record）には、決めたことと、その理由�
 | [0021](0021-fetch-pdf-in-clicked-tab.md) | アイコンを押したタブの中で PDF を取得するため、`scripting` の権限を足す | 承認（ADR-0003 の権限に `scripting` を足す） |
 | [0022](0022-extract-work-stealing.md) | ページごとの抽出で、手の空いた Worker がほかの Worker のまだ始めていないページを引き取る | 承認（ADR-0011 のかたまりの割り振りに足す） |
 | [0023](0023-sizes-like-pdf-at-125-percent-again.md) | 本文、図、表、数式、キャプションの基準の倍率を、PDF を 125% で見たときに戻す | 承認（ADR-0014 の倍率を置き換える） |
+| [0024](0024-raster-ssim-same-scale.md) | 見た目のベンチマークの図の `ssim` は、外接矩形の比で伸ばす場合と等倍の場合の大きいほうをとる | 承認（ADR-0016 の図の比べ方を補う） |
 
 新しい ADR は [0000-template.md](0000-template.md) を写して作る。
