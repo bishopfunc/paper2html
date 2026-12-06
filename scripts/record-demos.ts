@@ -4,7 +4,7 @@
 //   --probe は、各論文の reader の全体のスクリーンショットと HTML を一時ディレクトリに書く（場面を作るときに使う）。
 // - 毎回、使い捨てのプロファイル（履歴、ログイン、ほかの拡張のない、シークレットウィンドウと同じ状態）の Chromium に dist/ だけを読み込む。
 //   Google Chrome は --load-extension を受け付けないので、E2E と同じ Playwright の Chromium を使う（docs/dev/e2e.md「しくみ」）。
-// - 録る論文は CC BY 4.0 の arXiv の論文で、README に出典とライセンスを書く。PDF は ~/.cache/paper2html/papers/ に取得し、sha256 で確かめる。
+// - 録る論文は PAPERS の arXiv の論文で、README に出典とライセンスを書く。PDF は ~/.cache/paper2html/papers/ に取得し、sha256 で確かめる。
 //   PDF はローカルの HTTP サーバーから配り、reader は dist-site/ で応答する。ほかの名前の解決は失敗させ、外に要求を出さない（E2E と同じ）。
 // - 前面のタブの画面を CDP の screencast で受け取って枚にする（Recorder。Playwright の録画を使わない理由もそこに書いた）。
 // - 画面にはマウスのカーソルが映らないので、reader に飾りのカーソルを重ねる（ページの動きには関わらない）。
@@ -34,8 +34,17 @@ interface Paper {
   sha256: string;
 }
 
-/** 録る論文。どちらも arXiv で CC BY 4.0（2026-12-06 に abs のページで確かめた）。 */
+/**
+ * 録る論文。LLaMA と DPO は arXiv で CC BY 4.0（2026-12-06 に abs のページで確かめた）。
+ * Attention は arXiv の非独占の配布許可で、利用者の指定で録画に使う（2026-12-06）。
+ */
 const PAPERS = {
+  // 機能の録画の主な論文（1 段組み、数式、表、図、番号の引用）。bench/speed/papers.json と同じ版。
+  attention: {
+    file: '1706.03762v7.pdf',
+    url: 'https://arxiv.org/pdf/1706.03762v7',
+    sha256: 'bdfaa68d8984f0dc02beaca527b76f207d99b666d31d1da728ee0728182df697',
+  },
   // 2 段組み、表、著者と年の引用。
   llama: {
     file: '2302.13971v1.pdf',
@@ -328,7 +337,7 @@ function readerScene(
 const SCENES: Record<string, Scene> = {
   // PDF のタブ → アイコンを押す → viewer の進捗 → reader。
   'one-click': async (s) => {
-    const c = await convert(s, PAPERS.llama.file, 1500);
+    const c = await convert(s, PAPERS.attention.file, 1500);
     const shownAt = Date.now();
     await c.reader.waitForTimeout(1200);
     await c.reader.mouse.wheel(0, 500);
@@ -339,7 +348,7 @@ const SCENES: Record<string, Scene> = {
       { page: c.reader, from: c.viewerClosedAt, to: shownAt + 2700 },
     ];
   },
-  // 2 段組みの PDF のページ → 同じ節を 1 段に並べ直した reader。
+  // 2 段組みの PDF のページ → 同じ節を 1 段に並べ直した reader。Attention は 1 段組みなので、LLaMA で録る。
   layout: async (s) => {
     const c = await convert(s, PAPERS.llama.file, 2500, '#page=2');
     const heading = c.reader.getByRole('heading', { name: '2 Approach' });
@@ -357,13 +366,13 @@ const SCENES: Record<string, Scene> = {
   },
   // 目次の項目を押すと、その節へ移る。
   toc: readerScene(
-    'llama',
+    'attention',
     async () => undefined,
     async (r) => {
       const toc = r.getByTestId('reader-toc');
       await r.waitForTimeout(600);
-      for (const name of ['3.4 Mathematical reasoning', '5 Bias, Toxicity and Misinformation']) {
-        const link = toc.getByRole('link', { name });
+      for (const name of ['3.5 Positional Encoding', '6 Results']) {
+        const link = toc.getByRole('link', { name, exact: true });
         await glide(r, await centerOf(link));
         await r.waitForTimeout(400);
         await link.click();
@@ -371,14 +380,14 @@ const SCENES: Record<string, Scene> = {
       }
     },
   ),
-  // 別行数式の「TeX をコピー」。DPO の付録の式 22 で録る（本文の式は画像にする数式で、TeX をコピーできないため。2026-12-06）。
+  // 別行数式の「TeX をコピー」。Scaled Dot-Product Attention の式 1 で録る。
   math: readerScene(
-    'dpo',
+    'attention',
     async (r) => {
-      await jumpToEl(r.locator('#eq-22'), 0.78);
+      await jumpToEl(r.locator('#eq-1'), 0.45);
     },
     async (r) => {
-      const eq = r.locator('#eq-22');
+      const eq = r.locator('#eq-1');
       await r.waitForTimeout(600);
       const box = await eq.boundingBox();
       if (box !== null) await glide(r, { x: box.x + box.width * 0.45, y: box.y + box.height / 2 });
@@ -392,9 +401,9 @@ const SCENES: Record<string, Scene> = {
   ),
   // 図と表。
   figures: readerScene(
-    'llama',
+    'attention',
     async (r) => {
-      await jumpToEl(r.locator('#fig-2'), 0.1);
+      await jumpToEl(r.locator('#fig-1'), 0.06);
     },
     async (r) => {
       await r.waitForTimeout(1800);
@@ -404,20 +413,20 @@ const SCENES: Record<string, Scene> = {
   ),
   // 引用にマウスを載せると参考文献のカード。カードから Google Scholar で検索できる。
   references: readerScene(
-    'llama',
+    'attention',
     async (r) => {
       await jumpToEl(r.locator('a[href^="#bib-"]').first(), 0.3);
     },
     async (r) => {
       await r.waitForTimeout(500);
-      const cite = r.locator('a[href="#bib-31"]').first();
+      const cite = r.locator('a[href="#bib-13"]').first();
       await glide(r, await centerOf(cite));
       await r.waitForTimeout(1500);
       const card = r.getByTestId('reader-reference-card');
       await card.waitFor({ state: 'visible' });
       await glide(r, await centerOf(r.getByTestId('reader-reference-card-search')), 600);
       await r.waitForTimeout(1300);
-      const other = r.locator('a[href="#bib-8"]').first();
+      const other = r.locator('a[href="#bib-35"]').first();
       await glide(r, await centerOf(other), 800);
       await r.waitForTimeout(1800);
     },

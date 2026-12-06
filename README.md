@@ -9,8 +9,11 @@ PDF だけで公開されている論文を、arXiv の HTML 版のような HTM
 ## 機能
 
 録画は、履歴、ログイン、ほかの拡張のない使い捨てのプロファイル（シークレットウィンドウと同じ状態）の Chromium に、この拡張だけを入れて撮った。
-録った論文は、arXiv で CC BY 4.0 の次の 2 本で、録画は変換した表示を撮ったものである。
+録画は Attention で撮った。
+段組みの録画は、Attention が 1 段組みなので LLaMA で撮り、arXiv HTML、ar5iv と比べる画像は LLaMA と DPO で撮った。
+録画と画像は、どれも変換した表示を撮ったものである。
 
+- Attention：Ashish Vaswani ほか、[Attention Is All You Need](https://arxiv.org/abs/1706.03762v7)、2017、arXiv の[非独占の配布許可](https://arxiv.org/licenses/nonexclusive-distrib/1.0/license.html)
 - LLaMA：Hugo Touvron ほか、[LLaMA: Open and Efficient Foundation Language Models](https://arxiv.org/abs/2302.13971v1)、2023、[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)
 - DPO：Rafael Rafailov ほか、[Direct Preference Optimization: Your Language Model is Secretly a Reward Model](https://arxiv.org/abs/2305.18290v3)、2023、[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)
 
@@ -40,8 +43,7 @@ PDF を開いたタブでツールバーのアイコンを押すと、進捗バ�
 ### 数式の TeX 化
 
 数式は KaTeX で描き、別行数式の「TeX をコピー」で TeX をコピーできる。
-PDF の字形から TeX を組み立てられなかった数式は、画像で出す。
-DPO では本文の別行数式の多くが画像になったので、録画は付録の式 22 で撮った。
+PDF の字形から TeX を組み立てられなかった数式は、画像で出す（画像の数式は TeX をコピーできない）。
 
 ![別行数式の「TeX をコピー」を押す](docs/media/math.gif)
 
