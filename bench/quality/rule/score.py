@@ -397,6 +397,24 @@ def diff_tokens(pdf: list[Token], render: list[Token]) -> list[DiffJson]:
     return out
 
 
+def table_pdf_text(caption: str, caption_words: list[WordJson], body_rows: list[list[WordJson]]) -> str:
+    """HTML の表と比べる PDF 側の文字列。本体は行ごとに左から読み、キャプションは PDF の位置（本体の上か下）に置く。
+
+    キャプションの語の縦の中心の平均が、本体の語の縦の中心の平均より下なら、キャプションを本体の後ろにつなぐ。
+    表示はキャプションを PDF と同じ側に置くので、いつも前につなぐと、順序の違いだけで文字列の一致の比が下がるため（ADR-0024）。
+    """
+    body = "\n".join(" ".join(w["text"] for w in r) for r in body_rows)
+    if not caption:
+        return body
+    body_words = [w for r in body_rows for w in r]
+
+    def mean_center(ws: list[WordJson]) -> float:
+        return sum((w["y0"] + w["y1"]) / 2 for w in ws) / len(ws)
+
+    below = bool(caption_words and body_words) and mean_center(caption_words) > mean_center(body_words)
+    return f"{body}\n{caption}" if below else f"{caption}\n{body}"
+
+
 def cluster_rows(words: list[WordJson]) -> list[list[WordJson]]:
     """語を y の中心で行に束ねる。中心の差が、語の高さの中央値の半分を超えたら次の行にする。各行は x の順。"""
     if not words:
@@ -419,19 +437,35 @@ def cluster_rows(words: list[WordJson]) -> list[list[WordJson]]:
 
 
 def merge_continuation_rows(rows: list[list[WordJson]]) -> list[list[WordJson]]:
-    """セルの中で折り返した行を、前の行にまとめる（HTML の表の structure の、PDF の表の行の数）。
+    """セルの中で折り返した行と、縦に結合したまとまりの名前の行を、前の行にまとめる（HTML の表の structure の、PDF の表の行の数）。
 
-    左端の列の横の範囲を、語のいちばん多い行の最初の語の範囲とし、その範囲に重なる語のない行を、前の行の続きとみなす。
-    左端の列が本当に空の行も前の行にまとめるので、そうした行の多い表では行の数を少なく数える。
+    左端の列の横の範囲を、語のいちばん多い行の最初の語の範囲とする。
+    その範囲に重なる語がなく、語の数がいちばん多い行の半分以下の行を、前の行の続き（セルの中の折り返し）とみなす。
+    左端の列だけが空でほかの列の埋まった行（multirow のまとまりの 2 行目以降）は、表の行として数える（ADR-0024）。
+    左端の列だけに語があり、すぐ上とすぐ下の行の左端の列が空の行は、縦に結合したまとまりの名前（multirow）とみなし、
+    表の行に数えない（ADR-0024）。
     """
     if not rows:
         return []
     widest = max(rows, key=len)
     c0, c1 = widest[0]["x0"], widest[0]["x1"]
+
+    def in_first_col(r: list[WordJson]) -> bool:
+        return any(w["x0"] < c1 and w["x1"] > c0 for w in r)
+
+    def only_first_col(r: list[WordJson]) -> bool:
+        return all(w["x0"] < c1 and w["x1"] > c0 for w in r)
+
     out: list[list[WordJson]] = []
-    for r in rows:
-        in_first_col = any(w["x0"] < c1 and w["x1"] > c0 for w in r)
-        if out and not in_first_col:
+    for k, r in enumerate(rows):
+        continuation = not in_first_col(r) and 2 * len(r) <= len(widest)
+        label = (
+            only_first_col(r)
+            and 0 < k < len(rows) - 1
+            and not in_first_col(rows[k - 1])
+            and not in_first_col(rows[k + 1])
+        )
+        if out and (continuation or label):
             out[-1] = sorted(out[-1] + r, key=lambda w: w["x0"])
         else:
             out.append(list(r))
@@ -1073,8 +1107,8 @@ def score_case(case: Case, out: Path) -> dict[str, Any]:
             pdf_rows = cluster_rows(body_words)
             # 表は PyMuPDF の読み順が列ごとになることがあるので、行に束ねて左から読んだ文字列で比べる。
             cap = _str(pdf.get("captionText"))
-            body = "\n".join(" ".join(w["text"] for w in r) for r in pdf_rows)
-            metrics["text_sim"] = text_sim(f"{cap}\n{body}" if cap else body, ren_text)
+            cap_words = [w for i, w in enumerate(pdf_words) if i in cap_idx]
+            metrics["text_sim"] = text_sim(table_pdf_text(cap, cap_words, pdf_rows), ren_text)
             # 行の数は、セルの中で折り返した文字の行を前の行にまとめた、表の行で数える。
             table_rows = merge_continuation_rows(pdf_rows)
             metrics["structure"] = row_ratio_score(len(table_rows), len(html_rows))
