@@ -437,6 +437,26 @@ fn 両方の段に段の幅の_4_分の_1_以上入り込み隣に本文のな�
     }
 }
 
+#[test]
+fn 段の境の候補に_1_pt_以内だけ入り込む行は候補を横切らない() {
+    // LLaMA（arXiv 2302.13971v1）の 3 ページ目で、右の段のキャプションの行が候補の右端より 2/64 pt 左から始まり、
+    // 左の段の行と 1 つの全幅の帯に入って交互に並んだ（2026-12-07）。
+    let gap = XRange {
+        start: 291 * PT,
+        end: 305 * PT,
+    };
+    let line = |x: i32, right: i32| Rect {
+        x,
+        y: 0,
+        w: right - x,
+        h: PT,
+    };
+    assert!(!gap.crosses(&line(305 * PT - 2, 526 * PT)));
+    assert!(!gap.crosses(&line(70 * PT, 291 * PT + PT)));
+    assert!(gap.crosses(&line(305 * PT - PT - 1, 526 * PT)));
+    assert!(gap.crosses(&line(70 * PT, 526 * PT)));
+}
+
 proptest! {
     // 設計書 14 章「読み順と段落」：帯と段に分けても、断片の字形を落とさず重ねない。
     #[test]

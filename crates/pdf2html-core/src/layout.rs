@@ -26,9 +26,19 @@ impl XRange {
             .saturating_add(self.end.saturating_sub(self.start) / 2)
     }
 
-    /// 矩形が区間を横切る（区間と重なる）か。
+    /// 矩形が区間と重なるか。
     pub fn crossed_by(&self, r: &Rect) -> bool {
         r.x < self.end && r.right() > self.start
+    }
+
+    /// 矩形が段の境の候補の区間を横切るか（設計書 7 章「段組みと読み順の復元」の 3、4）。
+    /// 区間の端から 1 区間（1 pt）より深く入り込むものだけを横切るとする。
+    /// 候補の端はヒストグラムの区間の境にそろうので、1 区間より細かい位置は決まっていない。
+    /// 段の左端より 1 pt 足らず左から始まる行（LLaMA の 3 ページ目で、右の段の行が候補に 2/64 pt 入っていた、2026-12-07）を、
+    /// 横切る行として全幅にしないため。
+    pub fn crosses(&self, r: &Rect) -> bool {
+        let bin = thresholds::COLUMN_HISTOGRAM_BIN;
+        r.x < self.end.saturating_sub(bin) && r.right() > self.start.saturating_add(bin)
     }
 }
 
@@ -223,7 +233,7 @@ fn left_column_rows(lines: &[&Line], gap: XRange, body_size: i32) -> usize {
     let mut run = 0usize;
     let mut last: Option<Coord> = None;
     for l in order {
-        if gap.crossed_by(&l.bbox) {
+        if gap.crosses(&l.bbox) {
             run = 0;
             last = None;
         } else if l.bbox.right() <= gap.start
@@ -262,7 +272,7 @@ fn full_width_flags(
     gap: XRange,
     body_size: i32,
 ) -> Vec<bool> {
-    let mut full: Vec<bool> = lines.iter().map(|l| gap.crossed_by(&l.bbox)).collect();
+    let mut full: Vec<bool> = lines.iter().map(|l| gap.crosses(&l.bbox)).collect();
     let elements = full_width_elements(input, page, lines, gap, body_size);
     mark_by_ranges(lines, &mut full, &elements);
     mark_straddling_rows(lines, &mut full, gap, body_size);
@@ -404,7 +414,7 @@ fn full_width_elements(
     let mut out = Vec::new();
     let mut wide_rules: Vec<Rect> = Vec::new();
     for r in input.rules.get(info.rules.range()).unwrap_or(&[]) {
-        if r.rect.w > r.rect.h && gap.crossed_by(&r.rect) {
+        if r.rect.w > r.rect.h && gap.crosses(&r.rect) {
             out.push(YRange {
                 top: r.rect.y,
                 bottom: r.rect.bottom(),
@@ -431,7 +441,7 @@ fn full_width_elements(
                 .map(|m| m.rect),
         );
     for r in boxes {
-        if !gap.crossed_by(&r) {
+        if !gap.crosses(&r) {
             continue;
         }
         let into_left = i64::from(gap.start) - i64::from(r.x);
@@ -604,9 +614,9 @@ fn by_baseline(lines: &[Line]) -> Vec<usize> {
 
 /// 段の側（候補より左、右、横切る）。
 fn side(l: &Line, gap: XRange) -> i8 {
-    if gap.crossed_by(&l.bbox) {
+    if gap.crosses(&l.bbox) {
         0
-    } else if l.bbox.right() <= gap.start {
+    } else if center(&l.bbox).0 < gap.center() {
         -1
     } else {
         1
@@ -959,7 +969,7 @@ fn split_columns(
         .filter(|l| !in_furniture_zone(l, height))
         .collect();
     let hist = histogram(counted.iter().map(|l| &l.bbox), range);
-    let gap_clear = !counted.iter().any(|l| gap.crossed_by(&l.bbox));
+    let gap_clear = !counted.iter().any(|l| gap.crosses(&l.bbox));
     let zero_runs = if gap_clear {
         Vec::new()
     } else {
