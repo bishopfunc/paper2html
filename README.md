@@ -3,8 +3,87 @@
 PDF だけで公開されている論文を、arXiv の HTML 版のような HTML に変換して読む Chrome 拡張。
 段組みを 1 段の本文に並べ直し、数式は KaTeX で描いて TeX の文字列をコピーできるようにする。
 
-状態：設計中（実装はまだ main に入っておらず、Chrome Web Store にも出していない）。
+状態：開発中（Chrome Web Store にはまだ出していない）。
 機能ごとの状態は [docs/features.md](docs/features.md) にある。
+
+## 機能
+
+録画は、履歴、ログイン、ほかの拡張のない使い捨てのプロファイル（シークレットウィンドウと同じ状態）の Chromium に、この拡張だけを入れて撮った。
+録った論文は、arXiv で CC BY 4.0 の次の 2 本で、録画は変換した表示を撮ったものである。
+
+- LLaMA：Hugo Touvron ほか、[LLaMA: Open and Efficient Foundation Language Models](https://arxiv.org/abs/2302.13971v1)、2023、[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)
+- DPO：Rafael Rafailov ほか、[Direct Preference Optimization: Your Language Model is Secretly a Reward Model](https://arxiv.org/abs/2305.18290v3)、2023、[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)
+
+録画のない機能（字と図の大きさなど）と、機能ごとの状態は [docs/features.md](docs/features.md) にある。
+撮り直すには `npm run record` を流す（[scripts/record-demos.ts](scripts/record-demos.ts)）。
+
+### ワンクリック変換
+
+PDF を開いたタブでツールバーのアイコンを押すと、進捗バーの後に、変換した論文が GitHub Pages の表示用のページで開く。
+表示用のページは通常の Web ページなので、翻訳の拡張も使える。
+録画では、Playwright がツールバーを押せないので、アイコンを押したときと同じ処理を service worker から呼んでいる。
+
+![PDF のタブからアイコンを押し、変換した論文が開くまで](docs/media/one-click.gif)
+
+### 段組みと読み順の復元
+
+2 段組みのページ（録画の前半）を、人が読む順の 1 段の本文に並べ直す（後半）。
+
+![2 段組みの PDF のページと、1 段に並べ直した同じ節](docs/media/layout.gif)
+
+### 目次と見出し
+
+見出しと節の番号を保ち、目次の項目を押すとその節へ移る。
+
+![目次の項目を押して節へ移る](docs/media/toc.gif)
+
+### 数式の TeX 化
+
+数式は KaTeX で描き、別行数式の「TeX をコピー」で TeX をコピーできる。
+PDF の字形から TeX を組み立てられなかった数式は、画像で出す。
+DPO では本文の別行数式の多くが画像になったので、録画は付録の式 22 で撮った。
+
+![別行数式の「TeX をコピー」を押す](docs/media/math.gif)
+
+### 図と表
+
+図は表示の大きさに合わせた画像で、セルの境界を見分けられる表は HTML の表で出す。
+
+![図と表](docs/media/figures.gif)
+
+### 参考文献のカード
+
+引用にマウスを載せると、参考文献の項目をカードで出す。
+カードの「Google Scholar で検索」で、その項目を検索できる。
+
+![引用にマウスを載せて参考文献のカードを出す](docs/media/references.gif)
+
+## arXiv HTML、ar5iv との違い
+
+[arXiv HTML](https://info.arxiv.org/about/accessible_HTML.html) と [ar5iv](https://ar5iv.labs.arxiv.org/) は、arXiv に投稿された TeX のソースを LaTeXML で HTML にする。
+pdf2html は TeX のソースを使わず、PDF から組み立てるので、arXiv の外の論文も読める。
+その代わり、ソースから作る 2 つのほうが、数式と表は元の論文に忠実になりやすい。
+次の表の、arXiv HTML と ar5iv の目次と引用の欄は、2026-12-06 に LLaMA の HTML で確かめた。
+
+| | pdf2html | arXiv HTML | ar5iv |
+|---|---|---|---|
+| 変換の元 | 論文の PDF | arXiv に投稿された TeX のソース | arXiv に投稿された TeX のソース |
+| 読める論文 | Chrome のタブで開ける PDF（学会のサイトの論文、PC に保存した PDF も） | arXiv の論文のうち、HTML に変換できたもの | arXiv の論文。2026 年 11 月末までのソースで、各論文の 1 つの版だけ |
+| 変換する場所 | 利用者のブラウザの中 | arXiv のサーバー | ar5iv のサーバー |
+| 数式 | PDF の字形から組み立てた TeX を KaTeX で描く。組み立てられない式は画像 | LaTeXML が TeX から作る MathML | LaTeXML が TeX から作る MathML |
+| 目次 | あり | あり | なし |
+| 引用にマウスを載せたとき | 参考文献の項目をカードで出す | 何も出ない | 何も出ない |
+
+同じ節を 3 つで開き、2026-12-06 に撮った画面を並べる。
+pdf2html の字が大きいのは、PDF を 150% で見たときの大きさにしているためである（[ADR-0014](docs/adr/0014-sizes-like-pdf-at-150-percent.md)）。
+
+LLaMA の 1 節（本文と著者と年の引用）：
+
+![LLaMA の 1 節を pdf2html、arXiv HTML、ar5iv で開いた画面](docs/media/compare-text.png)
+
+DPO の 3 節（インライン数式と別行数式）：
+
+![DPO の 3 節を pdf2html、arXiv HTML、ar5iv で開いた画面](docs/media/compare-math.png)
 
 ## ビルドと読み込み
 

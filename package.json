@@ -19,7 +19,8 @@
     "bench:quality": "npm run build && node bench/quality/run.ts",
     "fixtures": "node scripts/fixtures.ts",
     "icons": "node scripts/make-icons.ts",
-    "package": "node scripts/package.ts"
+    "package": "node scripts/package.ts",
+    "record": "npm run build && npm run build:site && node scripts/record-demos.ts"
   },
   "dependencies": {
     "katex": "0.19.1",
