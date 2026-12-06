@@ -38,7 +38,7 @@ const READER_CONTENT_TYPES: Readonly<Record<string, string>> = {
  * reader の URL（READER_URL の下）に当たる dist-site/reader/ のファイルのパスを返す。当たらなければ null。
  * 要求のパスを decode せずに使い、`..` を含むものと、解決した先が dist-site/reader/ の外になるものは通さない。
  */
-function readerFilePath(url: string): string | null {
+export function readerFilePath(url: string): string | null {
   const { pathname } = new URL(url);
   const prefix = new URL(READER_URL).pathname;
   if (!pathname.startsWith(prefix)) return null;

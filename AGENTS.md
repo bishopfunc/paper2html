@@ -22,6 +22,7 @@
 | `store/` | Chrome Web Store 用の説明文、スクリーンショット、プライバシーポリシー（ADR-0003） |
 | `bench/` | ベンチマーク。`speed/` は変換時間（設計書 14 章「速さ」）、`quality/` は見た目（設計書 14 章「見た目」、ADR-0016）で、文書は `docs/` にまとめる（[bench/docs/README.md](bench/docs/README.md)） |
 | `outputs/` | 見た目のベンチマークの報告（`<日時>_<benchmark>/`）。コミットしない。ベンチマークに使う論文の PDF は、リポジトリの外の `~/.cache/paper2html/papers/` に置き、これもコミットしない |
+| `docs/media/` | README の録画（GIF）と、arXiv HTML、ar5iv と並べた画像。`scripts/record-demos.ts`（`npm run record`）が作る |
 | `scripts/` | 開発のスクリプト（ツールチェーンの確かめ、wasm-pack の導入、fixtures の作り直し、zip の作成）。Node で TypeScript のまま動かす |
 | [docs/features.md](docs/features.md) | 機能一覧。今ある機能と一言の説明 |
 | [docs/glossary.md](docs/glossary.md) | 用語集。開発の用語の意味 |
@@ -62,6 +63,7 @@ npm run icons                # extension/public/icons/icon.svg から拡張の�
 npm run build                # dist/ に拡張を作る（wasm-pack build、vite build）
 npm run build:site           # dist-site/ に GitHub Pages の reader を作る（vite build -c vite.site.config.ts。WASM は使わない）
 npm run package              # dist/ を Chrome Web Store に上げる zip にする
+npm run record               # README の録画（docs/media/*.gif）を撮り直す（npm run build と npm run build:site の後に Playwright。uv が要る。-- compare で arXiv HTML、ar5iv と並べた画像を作り直す）
 ```
 
 PATH で Homebrew の `rustc` が rustup の代理（`~/.cargo/bin`）より先に見つかると、`rust-toolchain.toml` が読まれないので、`npm run check` と `npm run build` は始めに止まる（`scripts/check-toolchain.ts`）。
