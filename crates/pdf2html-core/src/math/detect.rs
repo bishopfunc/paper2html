@@ -4,6 +4,7 @@
 //! 証明の対象ではないので、普通の safe Rust で書く（設計書 4 章「コアの書き方」、15 章 U14）。
 
 use crate::math::symbols::{self, FontKind, Sym};
+use crate::math::tex::Delim;
 use crate::thresholds;
 use crate::types::{Coord, DisplayMath, Input, Line, LineGroup, MathSpan, Rect};
 
@@ -54,7 +55,7 @@ impl G<'_> {
     }
 
     fn is_space(&self) -> bool {
-        self.ch.is_some_and(char::is_whitespace)
+        self.ch.is_some_and(symbols::is_space_char)
     }
 }
 
@@ -92,6 +93,27 @@ pub(crate) fn line_glyphs<'a>(input: &'a Input, line: &Line) -> Vec<G<'a>> {
         .collect();
     v.sort_by_key(|g| (g.x, g.id));
     v
+}
+
+/// 行の集まり（段落の候補か段）で、CMR の字形を数式の字形にするか（設計書 7 章「数式の字形の見分け方」）。
+/// 立体の英字のうち、CMR でないフォントの字形が CMR の字形より多ければ、本文は CMR で組まれていないので、
+/// CMR の字形は数式の中の立体（`\mathrm{…}` と、数式のフォントの数字、括弧、`=`）とみなす。
+/// Attention Is All You Need（arXiv 1706.03762v7）では、本文が NimbusRomNo9L で、別行数式の `MultiHead`、`Concat`、`head` が
+/// CMR10 で組まれ、数式の字形が半分に満たず別行数式にならなかった（2026-12-07）。
+pub(crate) fn roman_math<'a, 'g: 'a>(lines: impl IntoIterator<Item = &'a [G<'g>]>) -> bool {
+    let (mut cmr, mut other) = (0usize, 0usize);
+    for g in lines.into_iter().flatten() {
+        if let FontKind::BodyUpright { cmr: c } = g.kind
+            && g.is_letter()
+        {
+            if c {
+                cmr += 1;
+            } else {
+                other += 1;
+            }
+        }
+    }
+    other > cmr
 }
 
 /// 大きな記号のフォント（CMEX）の字形か、大きな演算子（`∑` など）の字形か。
@@ -292,7 +314,7 @@ pub(crate) struct LineMath {
 }
 
 /// 1 本の行の字形から数式の字形を決め、範囲を広げる（設計書 7 章「数式の字形の見分け方」）。
-pub(crate) fn line_math(glyphs: &[G<'_>], body: Coord) -> LineMath {
+pub(crate) fn line_math(glyphs: &[G<'_>], body: Coord, roman_math: bool) -> LineMath {
     let n = glyphs.len();
     let baseline = reference_baseline(glyphs).map_or(0, |(y, _)| y);
     let footnote = footnote_marks(glyphs, baseline, body);
@@ -304,7 +326,10 @@ pub(crate) fn line_math(glyphs: &[G<'_>], body: Coord) -> LineMath {
         }
         let is_script = script_position(g, baseline, body).is_some();
         script[k] = is_script;
-        math[k] = g.kind.is_math() || g.ch.is_some_and(symbols::is_math_unicode) || is_script;
+        math[k] = g.kind.is_math()
+            || g.ch.is_some_and(symbols::is_math_unicode)
+            || is_script
+            || (roman_math && g.kind == FontKind::BodyUpright { cmr: true });
     }
     let near = thresholds::MATH_NEIGHBOR_GAP.of(body);
     // 演算子の名前に合う立体の英字の続き（`\log x` の log）に属する位置。
@@ -663,9 +688,10 @@ pub(crate) fn find_marks(input: &Input, group: &LineGroup, body: Coord) -> Vec<V
 /// 段落の行から、インライン数式の字形の続きを見つける（設計書 7 章「数式の字形の見分け方」「別行数式とインライン数式」）。
 pub(crate) fn find_inline(input: &Input, group: &LineGroup, body: Coord) -> Vec<MathSpan> {
     let mut out = Vec::new();
-    for line in &group.lines {
-        let glyphs = line_glyphs(input, line);
-        let lm = line_math(&glyphs, body);
+    let all: Vec<Vec<G<'_>>> = group.lines.iter().map(|l| line_glyphs(input, l)).collect();
+    let roman = roman_math(all.iter().map(Vec::as_slice));
+    for (line, glyphs) in group.lines.iter().zip(all) {
+        let lm = line_math(&glyphs, body, roman);
         let baseline = reference_baseline(&glyphs).map_or(line.baseline, |(y, _)| y);
         for (s, e) in spans(&glyphs, &lm.math, body) {
             let members: Vec<&G<'_>> = glyphs.iter().take(e).skip(s).collect();
@@ -889,11 +915,12 @@ pub(crate) fn find_display(
     if lines.is_empty() {
         return Vec::new();
     }
-    let mut infos: Vec<LineInfo<'_>> = lines
-        .iter()
-        .map(|line| {
-            let glyphs = line_glyphs(input, line);
-            let math = line_math(&glyphs, body).math;
+    let all: Vec<Vec<G<'_>>> = lines.iter().map(|l| line_glyphs(input, l)).collect();
+    let roman = roman_math(all.iter().map(Vec::as_slice));
+    let mut infos: Vec<LineInfo<'_>> = all
+        .into_iter()
+        .map(|glyphs| {
+            let math = line_math(&glyphs, body, roman).math;
             let number = equation_number(&glyphs, body);
             let body_len = number.as_ref().map_or(glyphs.len(), |(p, _)| *p);
             let members: Vec<&G<'_>> = glyphs.iter().take(body_len).collect();
@@ -1032,8 +1059,10 @@ pub(crate) fn find_display(
         // 対になる右の区切りが同じ行にない左の区切り：(区切りの右端, 区切りの左端, 縦の範囲)
         let mut unpaired: Vec<(Coord, Coord, Rect)> = Vec::new();
         for (k, g) in info.glyphs.iter().enumerate().take(info.body_len()) {
-            if let Sym::Delim(_, true, _) = symbols::lookup(g.kind, g.text) {
-                if g.kind != FontKind::LargeSymbol {
+            if let Sym::Delim(d, true, _) = symbols::lookup(g.kind, g.text) {
+                // 縦線（cmex10 の 0x0C）は左右が同じ字形で、`\left|` では部品が縦に積まれて別々の行の断片に入るので、
+                // 行の中では対を決められない。行列と cases の区切りとしては扱わない。
+                if g.kind != FontKind::LargeSymbol || d == Delim::Vert {
                     continue;
                 }
                 let partner = info.glyphs.iter().skip(k + 1).find(|h| {
@@ -1041,7 +1070,11 @@ pub(crate) fn find_display(
                         && matches!(symbols::lookup(h.kind, h.text), Sym::Delim(_, false, _))
                 });
                 match partner {
-                    Some(h) => paired.push((g.right, h.x)),
+                    // 本文の行の対になる区切り（インライン数式の `\bigl\{ … \bigr\}`）は行列にしない。
+                    // 上の別行数式と下の本文の行が本文の行にまとまり、段落が別行数式に呑まれるため
+                    // （DPO の論文 arXiv 2305.18290v3 の 3 章で起きた、2026-12-07）。
+                    Some(h) if info.mathish() => paired.push((g.right, h.x)),
+                    Some(_) => {}
                     // 本文の行の区切り（行末で分かれたインライン数式の `\bigl\{`）は cases にしない。
                     // 下の別行数式が本文の行にまとまり、数式の字形の割合を満たさなくなるため（レビューの指摘、2026-12-05）。
                     None if info.mathish() => {

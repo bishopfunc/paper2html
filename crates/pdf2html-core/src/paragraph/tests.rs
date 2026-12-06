@@ -35,7 +35,7 @@ fn 字下げした行から新しい段落を始める() {
 }
 
 #[test]
-fn 行間が段の行間の中央値の_1_5_倍を超えたら段落を分ける() {
+fn 行間が段の行間の中央値の_4_3_倍を超えたら段落を分ける() {
     let mut d = Doc::new();
     d.page(400, 600);
     for (k, y) in [100, 112, 124, 150, 162].iter().enumerate() {
@@ -45,6 +45,38 @@ fn 行間が段の行間の中央値の_1_5_倍を超えたら段落を分ける
     assert_eq!(
         block_texts(&input, &test_flow::blocks(&input)),
         vec!["line 0 line 1 line 2", "line 3 line 4"]
+    );
+}
+
+#[test]
+fn 字下げのない段落の間が行間の中央値の_1_5_倍に届かなくても段落を分ける() {
+    // NeurIPS の様式（段落の間を行送りの半分空ける）。Attention Is All You Need では中央値 10.91 pt に対して 16.37 pt だった。
+    let mut d = Doc::new();
+    d.page(400, 600);
+    for (k, y) in [100, 111, 122, 138, 149].iter().enumerate() {
+        d.text(&format!("line {k}"), 50, *y);
+    }
+    let input = d.build();
+    assert_eq!(
+        block_texts(&input, &test_flow::blocks(&input)),
+        vec!["line 0 line 1 line 2", "line 3 line 4"]
+    );
+}
+
+#[test]
+fn 背の高い字形で行間が広がった行は_字形の隙間が狭ければ同じ段落にする() {
+    // 行間は中央値 12 pt の 17/12 倍だが、下の行の背の高い字形（16 pt）と上の行の隙間は 3.8 pt で、本文の 0.5 倍より狭い。
+    let mut d = Doc::new();
+    d.page(400, 600);
+    for (k, y) in [100, 112, 124].iter().enumerate() {
+        d.text(&format!("line {k}"), 50, *y);
+    }
+    d.text("line 3", 50, 141);
+    d.styled("X", 90 * PT, 141 * PT, 16 * PT, REGULAR);
+    let input = d.build();
+    assert_eq!(
+        block_texts(&input, &test_flow::blocks(&input)),
+        vec!["line 0 line 1 line 2 line 3 X"]
     );
 }
 

@@ -86,8 +86,15 @@ pub const MARGIN_DIGITS_GAP: Ratio = Ratio::new(1, 1);
 pub const FURNITURE_STACK_SPACING: Ratio = Ratio::new(3, 2);
 /// 全幅の要素にする ImageRef と PathBox の、左右の段への入り込み：それぞれの段の幅の 1/4 以上（手順 4、提案）。
 pub const FULL_WIDTH_ELEMENT_REACH: Ratio = Ratio::new(1, 4);
-/// 段落にまとめる行間：段の行間の中央値の 1.5 倍以下（手順 8）。
+/// 本文の段落の行の続きとみなす行間：段の行間の中央値の 1.5 倍以下（7 章「図の範囲」）。
 pub const PARAGRAPH_LINE_SPACING: Ratio = Ratio::new(3, 2);
+/// 段落にまとめる行間：段の行間の中央値の 4/3 倍以下（手順 8）。
+/// NeurIPS の様式は字下げをせず、段落の間を行送りの半分（`\parskip` 5.5 pt）空けるので、段落の間の行間は中央値のちょうど 1.5 倍前後になる。
+/// Attention Is All You Need（arXiv 1706.03762v7）の 5 ページ目では、中央値 10.91 pt に対して段落の間が 16.37 pt（1.50 倍）で、
+/// 1.5 倍では段落が分かれなかった（2026-12-07）。
+pub const PARAGRAPH_BREAK_SPACING: Ratio = Ratio::new(4, 3);
+/// 行間が [`PARAGRAPH_BREAK_SPACING`] を超えても段落を分けない、行の字形の上下の隙間：フォントサイズの 0.5 倍未満（手順 8）。
+pub const PARAGRAPH_BOX_GAP: Ratio = Ratio::new(1, 2);
 /// 字下げとみなす左端のずれ：フォントサイズの 0.5 倍以上（手順 8）。
 pub const PARAGRAPH_INDENT: Ratio = Ratio::new(1, 2);
 /// 本文の段落とみなす行の幅：段の幅の 90% 以上（7 章「図の範囲」「表の範囲」、提案）。

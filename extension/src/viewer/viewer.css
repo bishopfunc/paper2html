@@ -612,6 +612,12 @@ figcaption {
   text-align-last: center;
 }
 
+/* 元の PDF で範囲の上にあるキャプション（表が多い）は、枠の前に置かれる（コアの html.rs、設計書 9 章「図」）。
+ * 下の枠との間を空ける。 */
+figure > figcaption:first-child {
+  margin: 0 0 var(--space-2);
+}
+
 /* ---- 表 ---- */
 
 /* 表の figure は、キャプションが表の上に来る（コアの html.rs）。広い表は figure の中で横に流す。 */

@@ -750,3 +750,76 @@ fn 同じ_id_が先に出ていれば後のものに続く番号を付ける() {
         vec!["sec-1", "sec-1--2", "sec-1--3"]
     );
 }
+
+#[test]
+fn 次が図のブロックの番号のない見出しも見出しにする() {
+    // Attention Is All You Need の付録 `Attention Visualizations` は、図から始まる。
+    let input = page_of(&[BODY, (12, BOLD, "Attention Visualizations"), BODY]);
+    let mut blocks = test_flow::blocks(&input);
+    let at = test_flow::block_texts(&input, &blocks)
+        .iter()
+        .position(|t| t == "Attention Visualizations")
+        .expect("見出しのブロック");
+    // 見出しの後ろの段落を図に置き換える。
+    blocks[at + 1] = DraftBlock::Figure(0);
+    let body = crate::lines::body_font_size(&input);
+    let found: Vec<String> = detect(&input, &blocks, body)
+        .into_iter()
+        .flatten()
+        .map(|h| String::from_utf8(h.text).unwrap_or_default())
+        .collect();
+    assert_eq!(found, vec!["Attention Visualizations"]);
+}
+
+#[test]
+fn 最初の番号つきの見出しの直前が札のブロックなら_その手前の段落を概要にする() {
+    // `acm-float-refs.tex`：概要（9 pt）が ACM Reference Format の段落と分かれ、参考文献（7 pt）が多いので
+    // 本文のフォントサイズが 7 pt になり、概要が段落らしいブロックに当たらない。
+    let mut d = Doc::new();
+    d.page(595, 842);
+    d.styled("A Paper Title", 150 * PT, 60 * PT, 17 * PT, REGULAR);
+    d.styled("Alice Example", 230 * PT, 100 * PT, 12 * PT, REGULAR);
+    let mut y = 140 * PT;
+    for row in ABSTRACT_ROWS {
+        d.styled(row, 50 * PT, y, 9 * PT, REGULAR);
+        y += 11 * PT;
+    }
+    y += 20 * PT;
+    d.styled(
+        "ACM Reference Format: Alice Example. 2026.",
+        50 * PT,
+        y,
+        9 * PT,
+        REGULAR,
+    );
+    y += 40 * PT;
+    d.styled("1 Introduction", 50 * PT, y, 14 * PT, BOLD);
+    y += 20 * PT;
+    for _ in 0..4 {
+        d.styled(
+            "Body text of the paper follows here",
+            50 * PT,
+            y,
+            9 * PT,
+            REGULAR,
+        );
+        y += 11 * PT;
+    }
+    d.page(595, 842);
+    for r in 0..40 {
+        d.styled(
+            "A reference item in a small font",
+            50 * PT,
+            (60 + r * 9) * PT,
+            7 * PT,
+            REGULAR,
+        );
+    }
+    let input = d.build();
+    let (fm, texts) = front_of(&input);
+    assert_eq!(texts_at(&texts, &fm.authors), vec!["Alice Example"]);
+    assert_eq!(
+        texts_at(&texts, &fm.abstract_blocks),
+        vec![ABSTRACT_ROWS.join(" ")]
+    );
+}

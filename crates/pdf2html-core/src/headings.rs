@@ -81,11 +81,13 @@ pub fn detect(input: &Input, blocks: &[DraftBlock], body_size: i32) -> Vec<Optio
     let mut last: BTreeMap<NumberKind, Vec<u32>> = BTreeMap::new();
     for (i, block) in blocks.iter().enumerate() {
         // 段の下端の脚注は飛ばして次のブロックを見る。段の最後の行の見出しの後ろに、その段の脚注が来るため。
+        // 次が図か表の見出しも候補にする。付録の節が図から始まると（Attention Is All You Need の
+        // `Attention Visualizations`、2026-12-07）、見出しが参考文献の最後の項目の続きになったため。
         let next_is_lines = matches!(
             blocks
                 .get(i + 1..)
                 .and_then(|rest| rest.iter().find(|b| !matches!(b, DraftBlock::Footnote(_)))),
-            Some(DraftBlock::Lines(_))
+            Some(DraftBlock::Lines(_) | DraftBlock::Figure(_) | DraftBlock::Table(_))
         );
         let cand = match block {
             DraftBlock::Lines(g) if next_is_lines && !title.contains(&i) && !above.contains(&i) => {
@@ -589,8 +591,20 @@ pub fn front_matter(
                 .and_then(Option::as_ref)
                 .is_some_and(|h| h.number.is_some())
         });
+        // 直前がメタ情報の札のブロック（acmart の ACM Reference Format など）なら、その手前のブロックを見る。
+        // 見出しのない概要と札の段落の間の空きで段落が分かれ、札のブロックが概要になって、概要が著者に入ったため
+        // （`acm-float-refs.tex`、2026-12-07）。
+        let before_labels = |f: usize| {
+            let mut p = f.checked_sub(1)?;
+            while p > after_title
+                && matches!(blocks.get(p), Some(DraftBlock::Lines(g)) if starts_with_front_label(input, g))
+            {
+                p -= 1;
+            }
+            Some(p)
+        };
         if let Some(f) = first_numbered
-            && let Some(p) = f.checked_sub(1)
+            && let Some(p) = before_labels(f)
             && p >= after_title
             && !fm.title.is_empty()
             && !is_heading(p)

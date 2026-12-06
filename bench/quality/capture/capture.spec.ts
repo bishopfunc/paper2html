@@ -163,8 +163,11 @@ function writeJson(path: string, value: unknown): void {
 /**
  * 撮影の間だけ viewer の操作のボタン（式の「TeX をコピー」など）を隠す。
  * 論文の中身ではないのに、数式のインクの外接矩形と形の比較に入ってしまうため。場所は残し、組み方は変えない。
+ * 上部のバーは、sticky を static にして文書の先頭に置いたままにする（場所は sticky と同じく流れの中に残る）。
+ * スクロールで画面の上端に来た要素に上部のバーが重なり、段落の先頭の 2 行が隠れて撮れたため
+ * （Attention の `math-inline-key-size`、2026-12-07）。
  */
-const SCREENSHOT_STYLE = 'button { visibility: hidden !important; }';
+const SCREENSHOT_STYLE = 'button { visibility: hidden !important; } .topbar { position: static !important; }';
 
 async function captureCase(page: Page, c: Case): Promise<RenderInfo> {
   const dir = caseDir(env.out, c.id);
