@@ -738,7 +738,9 @@ figure:has(> table) figcaption {
   text-decoration: underline;
 }
 
-/* ラベルの刷られていない項目は、1 行目を左端から始めて 2 行目からを下げ、コアが作ったラベルは項目の左の余白に小さく淡く置く。 */
+/* ラベルの刷られていない項目は、1 行目を左端から始めて 2 行目からを下げる。
+ * コアが作ったラベルは、項目にマウスを載せるかフォーカスしたときだけ、項目の左の余白に小さく出す。
+ * 広い画面では左の余白に目次が並ぶので、いつも出すと目次の文字に重なるため。 */
 .references li.reference-hanging {
   position: relative;
   padding-left: var(--reference-hang);
@@ -749,12 +751,23 @@ figure:has(> table) figcaption {
   position: absolute;
   top: 0;
   right: 100%;
+  z-index: 1;
   min-width: 0;
-  margin-right: var(--space-3);
+  margin-right: var(--space-2);
+  padding: 0 var(--space-1);
+  border-radius: var(--radius);
+  background: var(--color-surface);
   color: var(--color-text-muted);
   font-size: var(--font-size-xs);
   line-height: var(--line-height-body);
   white-space: nowrap;
+  opacity: 0;
+  transition: opacity var(--duration) var(--ease-out);
+}
+
+.reference-hanging:hover > .reference-label,
+.reference-hanging:focus-within > .reference-label {
+  opacity: 1;
 }
 
 /* ---- 動きを減らす設定 ---- */
@@ -768,7 +781,8 @@ figure:has(> table) figcaption {
   .button,
   .copy-tex,
   .toc-link,
-  .article a {
+  .article a,
+  .reference-hanging > .reference-label {
     transition: none;
   }
 }
@@ -795,9 +809,11 @@ figure:has(> table) figcaption {
     flex-wrap: wrap;
   }
 
-  /* 狭い画面では左の余白がないので、作ったラベルも項目の先頭に置く。 */
+  /* 狭い画面では左の余白がないので、作ったラベルも項目の先頭にいつも置く。 */
   .reference-hanging > .reference-label {
     position: static;
     margin-right: var(--space-2);
+    padding: 0;
+    opacity: 1;
   }
 }
