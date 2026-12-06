@@ -4,36 +4,29 @@
 //   --probe は、各論文の reader の全体のスクリーンショットと HTML を一時ディレクトリに書く（場面を作るときに使う）。
 // - 毎回、使い捨てのプロファイル（履歴、ログイン、ほかの拡張のない、シークレットウィンドウと同じ状態）の Chromium に dist/ だけを読み込む。
 //   Google Chrome は --load-extension を受け付けないので、E2E と同じ Playwright の Chromium を使う（docs/dev/e2e.md「しくみ」）。
-// - 録る論文は PAPERS の arXiv の論文で、README に出典とライセンスを書く。PDF は ~/.cache/paper2html/papers/ に取得し、sha256 で確かめる。
+// - 録る論文は PAPERS の arXiv の論文で、README に出典とライセンスを書く。PDF は bench と同じく ensurePinnedPdf で ~/.cache/paper2html/papers/ に取得し、sha256 で確かめる。
 //   PDF はローカルの HTTP サーバーから配り、reader は dist-site/ で応答する。ほかの名前の解決は失敗させ、外に要求を出さない（E2E と同じ）。
 // - 前面のタブの画面を CDP の screencast で受け取って枚にする（Recorder。Playwright の録画を使わない理由もそこに書いた）。
 // - 画面にはマウスのカーソルが映らないので、reader に飾りのカーソルを重ねる（ページの動きには関わらない）。
 // - 枚を scripts/demo_media.py（uv が Pillow を入れて動かす）で GIF にする。uv が要る。
 
 import { spawnSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { homedir, tmpdir } from 'node:os';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { chromium, type BrowserContext, type CDPSession, type Locator, type Page } from '@playwright/test';
 import { READER_URL } from '../extension/src/shared/reader-messages.ts';
 import { readerFilePath, startPdfServer } from '../e2e/fixtures.ts';
 import { which } from './tools.ts';
+import { ensurePinnedPdf, type PinnedPdf } from '../bench/shared/pinned-pdf.ts';
 
 const repoRoot = join(import.meta.dirname, '..');
 const distDir = join(repoRoot, 'dist');
 const mediaDir = join(repoRoot, 'docs', 'media');
-const paperDir = join(homedir(), '.cache', 'paper2html', 'papers');
 const VIEWPORT = { width: 1280, height: 800 };
 /** GIF の幅（px）と 1 秒の枚数。README で読める大きさと、ファイルの大きさの釣り合いで決めた。 */
 const GIF_WIDTH = 960;
 const GIF_FPS = 10;
-
-interface Paper {
-  file: string;
-  url: string;
-  sha256: string;
-}
 
 /**
  * 録る論文。LLaMA と DPO は arXiv で CC BY 4.0（2026-12-06 に abs のページで確かめた）。
@@ -42,42 +35,24 @@ interface Paper {
 const PAPERS = {
   // 機能の録画の主な論文（1 段組み、数式、表、図、番号の引用）。bench/speed/papers.json と同じ版。
   attention: {
-    file: '1706.03762v7.pdf',
+    fileName: '1706.03762v7.pdf',
     url: 'https://arxiv.org/pdf/1706.03762v7',
     sha256: 'bdfaa68d8984f0dc02beaca527b76f207d99b666d31d1da728ee0728182df697',
   },
   // 2 段組み、表、著者と年の引用。
   llama: {
-    file: '2302.13971v1.pdf',
+    fileName: '2302.13971v1.pdf',
     url: 'https://arxiv.org/pdf/2302.13971v1',
     sha256: '2e663675ae36ad12adb2f5a05281bac2747ecf8d23d92bedd9f937a89fee7136',
   },
   // 別行数式の多い 1 段組み。
   dpo: {
-    file: '2305.18290v3.pdf',
+    fileName: '2305.18290v3.pdf',
     url: 'https://arxiv.org/pdf/2305.18290v3',
     sha256: '92cb3a2b71362acda98a789b03d88688fd33cf5fcf13f81d2b1de30ee7d3b67a',
   },
-} satisfies Record<string, Paper>;
+} satisfies Record<string, PinnedPdf>;
 type PaperId = keyof typeof PAPERS;
-
-function sha256(path: string): string {
-  return createHash('sha256').update(readFileSync(path)).digest('hex');
-}
-
-/** 論文の PDF を手元に用意する。なければ取得し、sha256 が違えば止める（取得した中身が変わっていたら、録り直す前に確かめるため）。 */
-async function ensurePaper(paper: Paper): Promise<string> {
-  const path = join(paperDir, paper.file);
-  if (!existsSync(path)) {
-    mkdirSync(paperDir, { recursive: true });
-    const res = await fetch(paper.url);
-    if (!res.ok) throw new Error(`${paper.url} を取得できませんでした（${String(res.status)}）`);
-    writeFileSync(path, Buffer.from(await res.arrayBuffer()));
-  }
-  const actual = sha256(path);
-  if (actual !== paper.sha256) throw new Error(`${path} の sha256 が違います：${actual}`);
-  return path;
-}
 
 /** 飾りのカーソル。mousemove に付いて動く矢印で、pointer-events を持たない。 */
 function fakeCursor(): void {
@@ -263,6 +238,10 @@ async function convert(s: Session, name: string, pdfWait = 1500, hash = ''): Pro
     await new Promise((r) => setTimeout(r, 100));
     reader = s.context.pages().find((p) => !before.has(p) && p.url().startsWith(READER_URL));
   }
+  // 拡張が開いたタブは、context.route が付く前に最初の要求を出すことがあり、そのときは名前の解決に失敗して
+  // Chrome のエラーのページになる（docs/dev/e2e.md「reader」）。route が付いた後に読み直す。鍵の期限（KEY_TTL_MS、60 秒）の内に読み直すので、鍵は使える。
+  await reader.waitForLoadState('domcontentloaded');
+  if ((await reader.evaluate(() => location.href)).startsWith('chrome-error:')) await reader.reload();
   await reader.getByTestId('reader-article').waitFor({ state: 'visible', timeout: 60_000 });
   const viewerClosedAt = await viewerClosed;
   await s.record(reader);
@@ -325,7 +304,7 @@ function readerScene(
   act: (reader: Page) => Promise<void>,
 ): Scene {
   return async (s) => {
-    const { reader } = await convert(s, PAPERS[paper].file, 0);
+    const { reader } = await convert(s, PAPERS[paper].fileName, 0);
     await reader.mouse.move(VIEWPORT.width - 40, VIEWPORT.height - 40);
     cursorAt.set(reader, { x: VIEWPORT.width - 40, y: VIEWPORT.height - 40 });
     await prepare(reader);
@@ -338,7 +317,7 @@ function readerScene(
 const SCENES: Record<string, Scene> = {
   // PDF のタブ → アイコンを押す → viewer の進捗 → reader。
   'one-click': async (s) => {
-    const c = await convert(s, PAPERS.attention.file, 1500);
+    const c = await convert(s, PAPERS.attention.fileName, 1500);
     const shownAt = Date.now();
     await c.reader.waitForTimeout(1200);
     await c.reader.mouse.wheel(0, 500);
@@ -351,7 +330,7 @@ const SCENES: Record<string, Scene> = {
   },
   // 2 段組みの PDF のページ → 同じ節を 1 段に並べ直した reader。Attention は 1 段組みなので、LLaMA で録る。
   layout: async (s) => {
-    const c = await convert(s, PAPERS.llama.file, 2500, '#page=2');
+    const c = await convert(s, PAPERS.llama.fileName, 2500, '#page=2');
     const heading = c.reader.getByRole('heading', { name: '2 Approach' });
     await jumpToEl(heading, 0.08);
     const from = Date.now();
@@ -483,7 +462,7 @@ async function compare(served: ReadonlyMap<string, string>): Promise<void> {
     for (const c of COMPARISONS) {
       const s = await openSession(served);
       try {
-        const { reader } = await convert(s, PAPERS[c.paper].file, 0);
+        const { reader } = await convert(s, PAPERS[c.paper].fileName, 0);
         await shotSection(reader, c.heading, join(dir, 'pdf2html.png'));
       } finally {
         await s.close();
@@ -506,7 +485,7 @@ async function compare(served: ReadonlyMap<string, string>): Promise<void> {
 
 async function probe(s: Session): Promise<void> {
   for (const id of Object.keys(PAPERS) as PaperId[]) {
-    const { reader } = await convert(s, PAPERS[id].file, 300);
+    const { reader } = await convert(s, PAPERS[id].fileName, 300);
     const out = join(tmpdir(), `pdf2html-probe-${id}.png`);
     await reader.screenshot({ path: out, fullPage: true });
     const html = await reader.getByTestId('reader-article').innerHTML();
@@ -565,8 +544,8 @@ async function main(): Promise<void> {
   const papers = {} as Record<PaperId, string>;
   const served = new Map<string, string>();
   for (const id of Object.keys(PAPERS) as PaperId[]) {
-    papers[id] = await ensurePaper(PAPERS[id]);
-    served.set(PAPERS[id].file, papers[id]);
+    papers[id] = await ensurePinnedPdf(PAPERS[id]);
+    served.set(PAPERS[id].fileName, papers[id]);
   }
   if (argv.includes('--probe')) {
     const s = await openSession(served);
