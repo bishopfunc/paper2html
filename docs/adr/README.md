@@ -59,7 +59,7 @@ ADR（Architecture Decision Record）には、決めたことと、その理由�
 | [0002](0002-pdfjs-extract-rust-layout.md) | PDF の読み込みは pdf.js が、段組みの解析から HTML の組み立てまでは Rust/WASM が受け持つ | 承認 |
 | [0003](0003-toolbar-action-and-minimal-permissions.md) | ツールバーのアイコンを起点にし、Chrome Web Store に出せる最小の権限にする | 承認（ADR-0007 が補う） |
 | [0004](0004-math-to-tex-with-katex.md) | 数式は字形の位置とフォントから TeX を組み立て、KaTeX で描く | 承認 |
-| [0005](0005-image-size-optimization.md) | 画像は表示の大きさに合わせて縮め、WebP にして埋め込む | 承認 |
+| [0005](0005-image-size-optimization.md) | 画像は表示の大きさに合わせて縮め、WebP にして埋め込む | 承認（devicePixelRatio が 2 より小さい画面での幅を ADR-0025 が置き換える） |
 | [0006](0006-verifiable-core-with-h5i.md) | Rust のコアを Aeneas が扱える書き方にし、h5i で性質を証明する | 提案 |
 | [0007](0007-file-urls-via-optional-permission.md) | file:// の PDF は、optional_host_permissions の file:///* を viewer のボタンで求めてから読む | 承認（ADR-0003 を補う） |
 | [0008](0008-reader-page-on-github-pages.md) | 変換した論文を、GitHub Pages の表示用のページにブラウザの中で渡して開けるようにする | 承認（ADR-0001 を補う。起点を ADR-0009 が、URL を ADR-0012 が置き換える） |
@@ -79,5 +79,6 @@ ADR（Architecture Decision Record）には、決めたことと、その理由�
 | [0022](0022-extract-work-stealing.md) | ページごとの抽出で、手の空いた Worker がほかの Worker のまだ始めていないページを引き取る | 承認（ADR-0011 のかたまりの割り振りに足す） |
 | [0023](0023-sizes-like-pdf-at-125-percent-again.md) | 本文、図、表、数式、キャプションの基準の倍率を、PDF を 125% で見たときに戻す | 承認（ADR-0014 の倍率を置き換える） |
 | [0024](0024-raster-ssim-same-scale.md) | 見た目のベンチマークの図の `ssim` は、外接矩形の比で伸ばす場合と等倍の場合の大きいほうをとる | 承認（ADR-0016 の図の比べ方を補う） |
+| [0025](0025-render-figures-at-least-2x.md) | 図と画像にする表と数式は、devicePixelRatio が 2 より小さい画面でも表示の幅の 2 倍の画素数で描く | 承認（ADR-0005 のラスター画像の幅を置き換える） |
 
 新しい ADR は [0000-template.md](0000-template.md) を写して作る。
