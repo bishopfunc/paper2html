@@ -88,6 +88,10 @@ pub const FURNITURE_STACK_SPACING: Ratio = Ratio::new(3, 2);
 pub const FULL_WIDTH_ELEMENT_REACH: Ratio = Ratio::new(1, 4);
 /// 段落にまとめる行間：段の行間の中央値の 1.5 倍以下（手順 8）。
 pub const PARAGRAPH_LINE_SPACING: Ratio = Ratio::new(3, 2);
+/// 段落の間の空きとみなす行間：段の行間の中央値の 1.25 倍を超える（手順 8、[`PARAGRAPH_SKIP_BLANK`] と組で使う）。
+pub const PARAGRAPH_SKIP: Ratio = Ratio::new(5, 4);
+/// 段落の間の空きとみなす、前の行の外接矩形の下端と次の行の上端の間：段の行間の中央値の 0.2 倍以上（手順 8）。
+pub const PARAGRAPH_SKIP_BLANK: Ratio = Ratio::new(1, 5);
 /// 字下げとみなす左端のずれ：フォントサイズの 0.5 倍以上（手順 8）。
 pub const PARAGRAPH_INDENT: Ratio = Ratio::new(1, 2);
 /// 本文の段落とみなす行の幅：段の幅の 90% 以上（7 章「図の範囲」「表の範囲」、提案）。
