@@ -4,7 +4,15 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { inflateSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
-import { ICON_SIZES, iconPngPath, iconSvgPath, renderIcon } from '../../scripts/icons.ts';
+import {
+  ICON_LAYOUT,
+  ICON_SIZES,
+  type IconSize,
+  iconPngPath,
+  iconSmallSvgPath,
+  iconSvgPath,
+  renderIcon,
+} from '../../scripts/icons.ts';
 import { repoRoot } from '../../scripts/tools.ts';
 
 interface DecodedPng {
@@ -163,20 +171,37 @@ describe('アイコンの PNG と元の SVG', () => {
     },
   );
 
-  it('128 px の PNG は、外周の 16 px を透明の余白にする（Chrome Web Store のアイコンの決まり）', () => {
-    const { pixels } = decodeRgbaPng(readFileSync(iconPngPath(128)));
-    const opaqueOutside: string[] = [];
-    for (let y = 0; y < 128; y += 1) {
-      for (let x = 0; x < 128; x += 1) {
-        const inside = x >= 16 && x < 112 && y >= 16 && y < 112;
-        if (!inside && pixels[(y * 128 + x) * 4 + 3] !== 0) opaqueOutside.push(`${String(x)},${String(y)}`);
+  /** 外周の pad px の中にある、透明でない画素の座標。 */
+  function opaqueInPadding(size: IconSize, pad: number): string[] {
+    const { pixels } = decodeRgbaPng(readFileSync(iconPngPath(size)));
+    const found: string[] = [];
+    for (let y = 0; y < size; y += 1) {
+      for (let x = 0; x < size; x += 1) {
+        const inside = x >= pad && x < size - pad && y >= pad && y < size - pad;
+        if (!inside && pixels[(y * size + x) * 4 + 3] !== 0) found.push(`${String(x)},${String(y)}`);
       }
     }
-    expect(opaqueOutside).toEqual([]);
+    return found;
+  }
+
+  it('128 px の PNG は、外周の 16 px を透明の余白にする（Chrome Web Store のアイコンの決まり）', () => {
+    expect(opaqueInPadding(128, 16)).toEqual([]);
   });
 
-  it('元の SVG は、文字、グラデーション、外の画像を使わない（docs/dev/ui.md「使わない見た目」）', () => {
-    const svg = readFileSync(iconSvgPath, 'utf8');
-    expect(svg).not.toMatch(/<text|<linearGradient|<radialGradient|<image|href=/i);
+  it('48 px の PNG は、32 の格子の図を 32 px で描き、外周の 8 px を透明の余白にする（1.5 倍にしてにじませないため）', () => {
+    expect(ICON_LAYOUT[48]).toEqual({ source: 'large', art: 32 });
+    expect(opaqueInPadding(48, 8)).toEqual([]);
   });
+
+  it('16 px は icon-small.svg を描き、32 px 以上は icon.svg を描く（10 字は 16 px に収まらないため）', () => {
+    expect(ICON_SIZES.map((size) => ICON_LAYOUT[size].source)).toEqual(['small', 'large', 'large', 'large']);
+  });
+
+  it.each([iconSvgPath, iconSmallSvgPath])(
+    '元の SVG（%s）は、フォントの文字、グラデーション、外の画像を使わない（文字は rect で描く）',
+    (path) => {
+      const svg = readFileSync(path, 'utf8');
+      expect(svg).not.toMatch(/<text|<linearGradient|<radialGradient|<image|href=/i);
+    },
+  );
 });
