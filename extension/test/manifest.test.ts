@@ -15,9 +15,9 @@ function readManifest(): Record<string, unknown> {
 }
 
 describe('manifest の権限', () => {
-  it('インストールの時点で求める権限は activeTab だけで、host_permissions を書かない', () => {
+  it('インストールの時点で求める権限は activeTab と scripting（押したタブの中で PDF を読む、ADR-0021）だけで、host_permissions を書かない', () => {
     const manifest = readManifest();
-    expect(manifest['permissions']).toEqual(['activeTab']);
+    expect(manifest['permissions']).toEqual(['activeTab', 'scripting']);
     expect(manifest['host_permissions']).toBeUndefined();
   });
 

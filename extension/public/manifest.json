@@ -22,7 +22,7 @@
     "service_worker": "background.js",
     "type": "module"
   },
-  "permissions": ["activeTab"],
+  "permissions": ["activeTab", "scripting"],
   "optional_host_permissions": ["file:///*"],
   "externally_connectable": {
     "matches": ["https://bishopfunc.github.io/paper2html/reader/*"]

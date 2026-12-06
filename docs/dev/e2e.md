@@ -26,6 +26,16 @@ E2E は遅く、落ちたときに原因の場所が分かりにくいため。
   テストごとに新しいコンテキストで起動するので、許可はテストの間に残らない。
   Playwright の route は拡張のページからの file:// の取得も捕まえるので（2026-12-04 の実測）、`e2e/fixtures.ts` は、配る PDF と同じファイルの file:// の URL だけを、完全に一致するときに通す。
   ほかのローカルのファイルへの要求は、外への要求と同じく遮断して記録する。
+- `e2e/fixtures.ts` のワーカー単位のオプションのうち、`extensionDir`、`realUrlHosts`、`routeRequests` は、bench の論文ごとの総合（[bench/docs/speed.md](../../bench/docs/speed.md)「論文ごとの総合」）だけが変える。
+  E2E は既定値のまま使い、外への要求をすべて遮断する。
+  - `extensionDir`：読み込む拡張のディレクトリ。
+    既定は `dist/` で、bench は論文のオリジンのホストの権限を足した `dist/` の写しを渡す（`activeTab` の代わり、ADR-0021）。
+  - `realUrlHosts`：名前の解決を許すホスト。
+    既定は空で、127.0.0.1 のほかの名前の解決をすべて失敗させる。
+  - `routeRequests`：外への要求を `context.route` で受けて遮断するか。
+    既定は true で、bench は false にする。
+    route を使うと Playwright が HTTP のキャッシュを使わなくなり、Chrome の PDF ビューアの `chrome://resources` の読み込みも止めてしまうため（Playwright 1.65.2、2026-12-06 の実測）。
+    false のときも、名前の解決を 127.0.0.1 と `realUrlHosts` のほかは失敗させるので、ほかの外への要求は届かない。
 - テストは、拡張の `viewer.html?src=<テスト用 PDF の URL>` を開いて変換させる。
   ツールバーのアイコンを押す操作は、Playwright から行わない（下の「E2E で確かめられないこと」）。
   アイコンを押したときにタブの URL を検査する処理は、単体テストで確かめる。
@@ -208,6 +218,9 @@ E2E は viewer を直接開き、テスト用 PDF だけを使うので、次の
 
 - 本物の Chrome の PDF ビューアで開いたタブから、ツールバーのアイコン（`chrome.action`）を押して viewer が開くこと。
 - `activeTab` の権限で別のオリジンの PDF を取得できること（設計書 15 章「未確定事項」の U2）。
+- アイコンを押したタブの中で PDF を読むこと（`activeTab` で許されたタブへの `chrome.scripting.executeScript`。設計書 7 章「ワンクリック変換」の 4、ADR-0021）。
+  E2E は viewer を直接開くので、viewer を開いたタブがなく、viewer からの取得に戻る。
+  bench の論文ごとの総合は、ホストの権限で `activeTab` を代えて確かめる（設計書 15 章 U20）。
 - Chrome Web Store の審査に通ること。
 - 「ファイルの URL へのアクセスを許可」をオフにしたときの、file:// の PDF の扱い（設計書 15 章「未確定事項」の U6）。
   Playwright で `--load-extension` で読み込んだ拡張では、この設定がオンになっている（2026-12-04 の実測、ADR-0007）。

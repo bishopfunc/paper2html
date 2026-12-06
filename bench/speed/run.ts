@@ -6,17 +6,19 @@
 // 手元の PDF（コミットしない第三者の論文など）は、fixtures/pdf/ の PDF に加えて測る。npm run build は npm run bench が先に流す。
 
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { arch, cpus, platform, release, totalmem } from 'node:os';
+import { arch, cpus, platform, release, tmpdir, totalmem } from 'node:os';
 import { join } from 'node:path';
 import { checkPinnedPdf, ensurePinnedPdf } from '../shared/pinned-pdf.ts';
 import {
+  ENV_EXTENSION_DIR,
   ENV_ONLY_LOCAL,
   ENV_OUT,
   ENV_PDFS,
   ENV_RUNS,
   TARGET_MS,
+  benchManifest,
   buildSpeedMarkdown,
   parseArgs,
   type BenchOptions,
@@ -105,6 +107,21 @@ if (resultsDir !== null) {
   mkdirSync(resultsDir, { recursive: true });
 }
 
+/**
+ * --papers のとき、dist/ の写しを作り、manifest に論文のオリジンのホストの権限を足す（ADR-0021）。
+ * dist/ そのものは書き換えない（配る拡張の権限は activeTab と scripting のまま）。
+ */
+function benchExtensionDir(urls: readonly string[]): string {
+  const dir = mkdtempSync(join(tmpdir(), 'pdf2html-bench-ext-'));
+  cpSync(join(repoRoot, 'dist'), dir, { recursive: true });
+  const manifestPath = join(dir, 'manifest.json');
+  const manifest = JSON.parse(readFileSync(manifestPath, 'utf8')) as Record<string, unknown>;
+  writeFileSync(manifestPath, `${JSON.stringify(benchManifest(manifest, urls), null, 2)}\n`);
+  return dir;
+}
+const paperUrls = options.pdfs.flatMap((p) => (p.url === undefined ? [] : [p.url]));
+const extensionDir = options.papers && paperUrls.length > 0 ? benchExtensionDir(paperUrls) : null;
+
 const cli = createRequire(import.meta.url).resolve('@playwright/test/cli');
 const result = spawnSync(process.execPath, [cli, 'test', '-c', join('bench', 'speed', 'playwright.config.ts')], {
   cwd: repoRoot,
@@ -115,6 +132,7 @@ const result = spawnSync(process.execPath, [cli, 'test', '-c', join('bench', 'sp
     [ENV_PDFS]: JSON.stringify(options.pdfs),
     [ENV_OUT]: options.out ?? '',
     [ENV_ONLY_LOCAL]: options.papers ? '1' : '',
+    [ENV_EXTENSION_DIR]: extensionDir ?? '',
   },
 });
 
@@ -131,4 +149,5 @@ if (options.out !== null && resultsDir !== null) {
   writeFileSync(join(options.out, 'speed.md'), buildSpeedMarkdown(meta, results));
   console.log(`speed.json と speed.md を書いた：${options.out}`);
 }
+if (extensionDir !== null) rmSync(extensionDir, { recursive: true, force: true });
 process.exit(result.status ?? 1);

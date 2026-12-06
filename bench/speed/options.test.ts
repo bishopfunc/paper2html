@@ -11,6 +11,7 @@ import {
   ENV_RUNS,
   MAX_PDF_BYTES,
   benchTitle,
+  benchManifest,
   buildSpeedMarkdown,
   resultFileName,
   median,
@@ -204,6 +205,7 @@ describe('結果のまとめ', () => {
     chromium: 'Chrome/159',
     runs: 5,
     total: { median, min: median - 10, max: median + 10, first: median + 50 },
+    source: 'tab',
     afterFetch: { median: median - 60, min: median - 70, max: median - 50, first: median },
     readerDocument: null,
     stages: { 'pdf2html:download': 50, 'pdf2html:extract': 200 } as Record<string, number>,
@@ -229,8 +231,8 @@ describe('結果のまとめ', () => {
   it('論文ごとの表は、総合と段階ごとの中央値を並べ、配るパスの添え字を除く', () => {
     const md = buildSpeedMarkdown({ ...meta, kind: 'papers' }, [result('Attention Is All You Need（local-2.pdf）', 412.34)]);
     expect(md).toContain('### 変換の速さ（論文ごとの総合）');
-    expect(md).toContain('| 論文 | 総合 (ms) | 起動 | 取得 | 抽出 | WASM の待ち | 変換 | 組み立て | 描画 | 目標 | 図の描画（目標の外） |');
-    expect(md).toContain('| Attention Is All You Need | **412.3** | — | 50.0 | 200.0 | — | — | — | — | 以内 | — |');
+    expect(md).toContain('| 論文 | 総合 (ms) | 取得元 | 押してから viewer まで | 起動 | 取得 | 抽出 | WASM の待ち | 変換 | 組み立て | 描画 | 目標 | 図の描画（目標の外） |');
+    expect(md).toContain('| Attention Is All You Need | **412.3** | tab | — | — | 50.0 | 200.0 | — | — | — | — | 以内 | — |');
   });
 
   it('個別ケースの表は、fixtures の PDF ごとに見出しを分ける', () => {
@@ -239,5 +241,20 @@ describe('結果のまとめ', () => {
 
   it('結果のファイルの名前に、パスの区切りや空白を入れない', () => {
     expect(resultFileName('../x y（local-1.pdf）')).toBe('.._x_y_local-1.pdf_.json');
+  });
+});
+
+describe('benchManifest', () => {
+  it('論文のオリジンだけのホストの権限を足し、ほかの項目は変えない', () => {
+    const m = benchManifest({ name: 'x', permissions: ['activeTab', 'scripting'] }, [
+      'https://arxiv.org/pdf/1706.03762v7',
+      'https://research.gold.ac.uk/id/eprint/31944/1/strokestyles-opt.pdf',
+      'https://arxiv.org/pdf/other',
+    ]);
+    expect(m).toEqual({
+      name: 'x',
+      permissions: ['activeTab', 'scripting'],
+      host_permissions: ['https://arxiv.org/*', 'https://research.gold.ac.uk/*'],
+    });
   });
 });

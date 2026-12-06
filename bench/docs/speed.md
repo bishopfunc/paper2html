@@ -15,7 +15,8 @@ npm run bench -- --papers --out outputs/speed/papers  # bench/speed/papers.json 
 - 最初に、日付、機種、Node の版、測り方を出す。
   各 PDF の行には Chromium の版、1 回ごとの時間、中央値、最小、最大、1 回目、viewer が記録したほかの measure の中央値を出す。
 - viewer の読み込みの開始から、取得を含めて本文と数式を表示し終えるまで（`pdf2html:convert`）の中央値が 1000 ms を超えた PDF があれば失敗する（ADR-0020）。
-  1 秒の目標はアイコンを押した時点から数えるが、Playwright ではアイコンを押せないので、押してから viewer の読み込みまでは本物の Chrome で手で確かめる（`pdf2html:click-to-viewer`、`pdf2html:since-click`）。
+  1 秒の目標はアイコンを押した時点から数えるが、`fixtures/pdf/` の PDF は viewer を直接開くので、押した時刻がない。
+  押してからの時間（`pdf2html:since-click`）は、下の「論文ごとの総合」で測る。
 - reader に渡す前に図と画像にする数式をすべて描く時間（`pdf2html:render-all`）と、取得を終えてから reader に渡す文書ができるまで（`pdf2html:reader-document`）も出す（ADR-0011）。
   取得を終えてから抽出を終えるまで（`pdf2html:extract`。ADR-0011 のページごとの抽出の並列）も出す。
   この 3 つは 1 秒の目標と比べない。
@@ -42,24 +43,35 @@ npm run bench -- --papers --out outputs/speed/papers  # bench/speed/papers.json 
 どちらの PDF も公開元が再配布を認めていない（Goldsmiths は「Not for redistribution」、arXiv は配布の権利を arXiv にだけ与える）ので、このリポジトリにはコミットしない。
 URL に届かないときは、手元の PDF をキャッシュに置く。
 PDF の sha256 が papers.json の値と合わなければ止まる。
-`--papers` は、論文を本物の URL から取得する（ADR-0020）。
-bench は viewer の要求を Playwright の `page.route` で受け、`route.fetch` で本物の回線から取りに行き、`Access-Control-Allow-Origin: *` を足して返す。
-本番では、アイコンを押したときの `activeTab` がこの許可にあたる（Goldsmiths は CORS の許可を返さない）。
-ブラウザのキャッシュは通らないので、毎回、回線から取得し直す時間を測る。
-取得の時間は回線しだいで大きく揺れる（Goldsmiths の 6.8 MB を curl で取ると、2026-12-06 の同じ日に 1.3〜5.2 秒）ので、`--papers` は目標を超えても失敗させず、表に「超過」と出す。
-表には、論文ごとに総合（`pdf2html:convert`、1 秒の目標と比べる）と、段階ごとの中央値を出す。
-段階は起動（`pdf2html:boot`）、取得（`pdf2html:download`）、抽出（`pdf2html:extract`）、WASM の待ち（`pdf2html:wasm-wait`）、変換（`pdf2html:core`）、組み立て（`pdf2html:build`）、描画（`pdf2html:paint`）の順に続くので、足すと総合になる。
+`--papers` は、利用者が論文をタブで開いてアイコンを押す場面を再現して測る（ADR-0020、ADR-0021。手順の正本は設計書 14 章「速さ」）。
+
+- `run.ts` が `dist/` を一時ディレクトリに写し、その manifest に論文のオリジンだけのホストの権限を足す。
+  Playwright ではアイコンを押せず `activeTab` を与えられないので、タブに関数を入れることを許すホストの権限で代える。
+  `dist/` そのものは書き換えず、写しは終わったら消す。
+- 論文の URL をタブで開く。
+  Chrome が本物の回線から取得して PDF ビューアで表示するが、この時間は数えない（利用者が論文を開いていた状態にあたる）。
+- service worker の中で、アイコンを押したときと同じく `openerTabId` と `clicked`（`Date.now()`）を付けて viewer のタブを作る。
+  viewer はまず論文のタブの中で PDF を読み、読めなければ viewer から取得し直す（設計書 7 章「ワンクリック変換」の 4）。
+- この bench では、外への要求を Playwright の route で受けない（`e2e/fixtures.ts` の `routeRequests: false`）。
+  route を使うと Playwright が HTTP のキャッシュを使わなくなり、Chrome の PDF ビューアの `chrome://resources` の読み込みも止めてしまうため（Playwright 1.65.2、2026-12-06 の実測）。
+  名前の解決は 127.0.0.1 と論文のホスト（`realUrlHosts`）のほかを失敗させるので、ほかの外への要求は届かない。
+
+タブの中で読めずに viewer から取得し直すと、取得の時間は回線しだいで大きく揺れる（Goldsmiths の 6.8 MB を curl で取ると、2026-12-06 の同じ日に 1.3〜5.2 秒）ので、`--papers` は目標を超えても失敗させず、表に「超過」と出す。
+表には、論文ごとに総合（押してから表示し終えるまで、`pdf2html:since-click`。1 秒の目標と比べる）、取得元（`pdf2html:fetch-source`。`tab` はタブの中、`network` は viewer から）、段階ごとの中央値を出す。
+段階は押してから viewer まで（`pdf2html:click-to-viewer`）、起動（`pdf2html:boot`）、取得（`pdf2html:download`）、抽出（`pdf2html:extract`）、WASM の待ち（`pdf2html:wasm-wait`）、変換（`pdf2html:core`）、組み立て（`pdf2html:build`）、描画（`pdf2html:paint`）の順に続くので、足すと総合になる。
 図の描画（`pdf2html:render-all`）は 1 秒の目標の外なので、表の後ろに参考として出す。
 
-2026-12-06 に MacBook Air（Apple M5、24 GB）で、本物の URL から 3 回ずつ取得して測った中央値は次のとおりだった（家庭の回線）。
+2026-12-06 に MacBook Air（Apple M5、24 GB）、Chromium 159、家庭の回線で、3 回ずつ測った中央値は次のとおりだった。
 
-| 論文 | 総合 | 起動 | 取得 | 抽出 | WASM の待ち | 変換 | 組み立て | 描画 | 図の描画（目標の外） |
-|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| Attention Is All You Need | 950.2 ms | 43.9 | 738.2 | 148.7 | 0.1 | 26.8 | 10.4 | 16.6 | 231.8 |
-| StrokeStyles（著者版） | 3994.9 ms | 59.8 | 3332.5 | 415.0 | 0.0 | 139.4 | 21.7 | 26.5 | 1717.7 |
+| 論文 | 総合 | 取得元 | 押してから viewer まで | 起動 | 取得 | 抽出 | WASM の待ち | 変換 | 組み立て | 描画 | 図の描画（目標の外） |
+|---|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| Attention Is All You Need | 281.4 ms | tab | 1.9 | 23.8 | 56.1 | 145.0 | 0.0 | 27.1 | 10.5 | 16.9 | 194.5 |
+| StrokeStyles（著者版） | 858.8 ms | tab | 1.0 | 18.9 | 145.9 | 438.4 | 0.0 | 142.1 | 22.9 | 27.6 | 1876.4 |
 
-どちらも取得がいちばん長く、StrokeStyles は取得だけで 1 秒を超える。
-Chrome がタブで取得した PDF を拡張のページは使い回せない（設計書 15 章 U20）ので、取得の時間を縮めるには、アイコンを押したタブの中で取得する必要がある。
+どちらも 1 秒に収まった。
+同じ日の変更前（viewer が本物の URL から取得し直す流れ、PR #54 の bench）では、総合が Attention で 950.2 ms（うち取得 738.2 ms）、StrokeStyles で 3994.9 ms（うち取得 3332.5 ms）だった。
+残りの段階でいちばん長いのは StrokeStyles の抽出である。
+本物の Chrome で、本物のアイコンの操作（`activeTab` だけ）でタブの中で読めることは、まだ確かめていない（設計書 15 章 U20）。
 ACM の出版版で測ったときの点とは別の PDF なので比べない（ADR-0019）。
 
 CI の作者の Mac のランナーは、論文ごとの総合を `outputs/speed/papers/` に、fixtures の個別ケースを `outputs/speed/cases/` に分けて書く（[quality.md](quality.md)「CI」）。
