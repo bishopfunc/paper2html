@@ -589,8 +589,19 @@ pub fn front_matter(
                 .and_then(Option::as_ref)
                 .is_some_and(|h| h.number.is_some())
         });
+        // 見出しの直前のメタ情報の札のブロック（acmart の ACM Reference Format）は飛ばす。
+        // 概要と札の間の空きで 2 つのブロックに分かれると、札のブロックが概要になり、概要が著者に入るため。
+        let before = |f: usize| {
+            let mut p = f.checked_sub(1)?;
+            while p > after_title
+                && matches!(blocks.get(p), Some(DraftBlock::Lines(g)) if starts_with_front_label(input, g))
+            {
+                p -= 1;
+            }
+            Some(p)
+        };
         if let Some(f) = first_numbered
-            && let Some(p) = f.checked_sub(1)
+            && let Some(p) = before(f)
             && p >= after_title
             && !fm.title.is_empty()
             && !is_heading(p)

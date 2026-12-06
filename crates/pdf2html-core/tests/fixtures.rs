@@ -939,6 +939,26 @@ mod tests {
     }
 
     #[test]
+    fn acmart_の見出しのない概要と_acm_reference_format_が分かれても概要を著者に入れない() {
+        // 概要と ACM Reference Format の間の空きで 2 つのブロックに分かれる（設計書 7 章「題名、著者、概要」）。
+        for (name, json) in [("acm-notes", ACM_NOTES), ("acm-float-refs", ACM_FLOAT_REFS)] {
+            let out = run(name, json);
+            assert_eq!(
+                String::from_utf8_lossy(&out.authors),
+                "ALICE EXAMPLE, Example Lab, Nowhere",
+                "{name}"
+            );
+            assert!(
+                abstract_section(&out).starts_with(
+                    "<section class=\"abstract\"><p data-testid=\"viewer-paragraph\">This abstract was written for the fixture."
+                ),
+                "{name}: {}",
+                abstract_section(&out)
+            );
+        }
+    }
+
+    #[test]
     fn acmart_の箇条書きの項目はぶら下げの字下げの行も同じ項目の段落にまとめる() {
         let out = run("acm-notes", ACM_NOTES);
         let items: Vec<String> = paragraphs(&out)
