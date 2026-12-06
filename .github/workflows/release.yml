@@ -1,0 +1,90 @@
+# v<版> のタグ（例 v0.1.0）の push で拡張をビルドし、Chrome Web Store に上げる zip（npm run package）を GitHub Release に添付する
+# （docs/dev/git-workflow.md「リリース」、設計書 12 章「拡張のリリース」）。
+# 外部の Action はコミットの SHA で固定し、checkout は認証情報を残さない（docs/dev/security.md「プロセスとビルド」）。
+# ジョブを分け、依存パッケージを入れてビルドするジョブは contents: read、Release を作るジョブだけ contents: write にする。
+# 書ける権限のあるジョブでは、リポジトリのコードも依存パッケージも動かさない。
+name: release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+# 同じタグの実行を 1 つずつ行い、走っている実行は途中で止めない（Release を作りかけで止めないため）。
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      # main の歴史にあるかを確かめるため、全部の歴史とブランチを取る。
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      # リリースは、CI を通って main に入ったコミットからだけ作る。
+      # ほかのブランチのコミットにタグを付けても、レビューを通っていない zip を Release に出さないため。
+      - name: タグが main の歴史にあるコミットを指すか
+        run: |
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" refs/remotes/origin/main; then
+            echo "::error::タグ ${GITHUB_REF_NAME} のコミット ${GITHUB_SHA} が main の歴史にない。main に merge したコミットにタグを付ける"
+            exit 1
+          fi
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      # タグの名前は push した人が自由に付けられるので、env で渡し、scripts/release-version.ts が形を確かめてから使う。
+      - name: タグの版と manifest、package.json の version が一致するか
+        id: version
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          version=$(node scripts/release-version.ts "$TAG")
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Rust のツールチェーンを入れる（rust-toolchain.toml の版）
+        run: rustup toolchain install
+      # キャッシュは PR のジョブと共有するので、配る zip のビルドには使わない（PR のジョブが書いたキャッシュを読まないため）。
+      - name: wasm-pack を入れる
+        run: node scripts/install-tools.ts
+      # 配る拡張は利用者の論文を受け取るので、reader の公開（pages.yml）と同じく、依存パッケージの install スクリプトを動かさない
+      # （手元で npm ci --ignore-scripts の後に npm run build と npm run package が通ることを、macOS の手元で 2026-12-07 に確かめた）。
+      - run: npm ci --ignore-scripts
+      - run: npm run build
+      - run: npm run package
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: extension-zip
+          path: pdf2html-${{ steps.version.outputs.version }}.zip
+          if-no-files-found: error
+          retention-days: 7
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: extension-zip
+      # 同じタグの Release がすでにあれば、gh release create が失敗し、既存の Release の zip を差し替えない。
+      # --verify-tag で、push されたタグがなければ新しいタグを作らずに失敗させる。
+      - name: Release を作り、zip を添付する
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          gh release create "$TAG" "pdf2html-${VERSION}.zip" \
+            --repo "$REPO" --verify-tag --title "$TAG" --generate-notes
