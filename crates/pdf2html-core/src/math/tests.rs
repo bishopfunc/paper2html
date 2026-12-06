@@ -475,6 +475,18 @@ fn cmex_の括弧が対になれば_left_と_right_にする() {
 }
 
 #[test]
+fn 制御文字の空白になった_cmex_の閉じ波括弧を空白として捨てず区切りにする() {
+    // CMEX10 の 0x08 と 0x09 は pdf.js が文字コードのまま返す（DPO の論文の PDF の `{…}_{i=1}^N`、2026-12-07）。
+    let mut b = B::new();
+    b.g("\u{8}", CMEX, 1000, 960, 100);
+    b.g("a", CMMI, 1070, 1000, 100);
+    b.g("\t", CMEX, 1130, 960, 100);
+    // 対になった CMEX の括弧は \left と \right にする（設計書 7 章「TeX の組み立て」の 9）。
+    assert_eq!(b.assemble(false).as_deref(), Ok("\\left\\{a \\right\\}"));
+    assert_eq!(b.inline_texts().len(), 1);
+}
+
+#[test]
 fn 対にならない_cmex_の括弧は大きさを決めた区切りにする() {
     let mut b = B::new();
     b.g("\u{1a}", CMEX, 1000, 960, 100);
@@ -1143,6 +1155,33 @@ fn 本文の行の対のない_cmex_の左の区切りは下の別行数式を�
     let found = find_display_in_column(&b.input, &lines, d(1340), d(4750), d(100));
     assert_eq!(found.len(), 1);
     assert_eq!(found[0].lines, vec![2]);
+}
+
+#[test]
+fn 本文の行の対になった_cmex_の区切りは上の別行数式を本文の行にまとめない() {
+    // 中央の別行数式 `x = y` の 1 em 以内の下に、対になった `\bigl\{ a \bigr\}`（CMEX）を含む本文の行を置く
+    // （DPO の論文の PDF の式 (1) と、その下の `D = {…}_{i=1}^N` の行、2026-12-07）。
+    let mut b = B::new();
+    b.g("x", CMMI, 2950, 900, 100);
+    b.g("=", CMR, 3030, 900, 100);
+    b.g("y", CMMI, 3130, 900, 100);
+    let s1 = b.input.glyphs.len();
+    for (k, c) in "Assumingadatasetof".chars().enumerate() {
+        b.g(&c.to_string(), CMR, 1340 + k as i32 * 50, 1050, 100);
+    }
+    b.g("{", CMEX, 2900, 1010, 100);
+    b.g("a", CMMI, 2980, 1050, 100);
+    b.g("}", CMEX, 3060, 1010, 100);
+    for (k, c) in "sampledfromthemodel".chars().enumerate() {
+        b.g(&c.to_string(), CMR, 3200 + k as i32 * 50, 1050, 100);
+    }
+    let e = b.input.glyphs.len();
+    let mk =
+        |r: std::ops::Range<usize>| crate::lines::make_line(&b.input, 0, r.collect()).expect("行");
+    let lines = vec![mk(0..s1), mk(s1..e)];
+    let found = find_display_in_column(&b.input, &lines, d(1340), d(4750), d(100));
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].lines, vec![0]);
 }
 
 #[test]

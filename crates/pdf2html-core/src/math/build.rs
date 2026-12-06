@@ -76,7 +76,7 @@ pub(crate) fn build(
         .glyphs
         .iter()
         .filter_map(|&id| detect::glyph(input, id))
-        .filter(|g| !g.ch.is_some_and(char::is_whitespace) && !g.text.is_empty())
+        .filter(|g| !g.is_space() && !g.text.is_empty())
         .collect();
     let rules: Vec<Rect> = span
         .rules

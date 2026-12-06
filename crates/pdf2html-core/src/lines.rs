@@ -59,6 +59,25 @@ struct Open {
     right: Coord,
 }
 
+/// 断片 `o` の字形のうち、字形 `g` の核：後ろから見て、右端と `g` の左端の隙間が 2 つ目の条件の上限以内で、
+/// `g` のフォントサイズがその 0.85 倍より小さい最初の字形（手順 2 の 2 つ目の但し書き）。
+///
+/// 最後の字形だけを見ないのは、`π^*_θ` の `θ` のように、同じ大きさの添字が `∗` の直前に来るためである。
+fn nucleus<'a>(input: &'a Input, o: &Open, g: &Glyph) -> Option<&'a Glyph> {
+    let reach = thresholds::LINE_FRAGMENT_GAP.of(g.size);
+    for &gi in o.glyphs.iter().rev() {
+        let h = input.glyphs.get(gi)?;
+        // x の順に足したので、隙間の上限より左で終わる字形があれば、それより前の字形は核にしない。
+        if i64::from(h.rect().right()) + reach < i64::from(g.x) {
+            return None;
+        }
+        if !thresholds::SCRIPT_SIZE.ge(i64::from(g.size), i64::from(h.size)) {
+            return Some(h);
+        }
+    }
+    None
+}
+
 /// 2 つの縦の範囲（上端と下端）の重なり。重ならなければ 0 以下。
 pub fn vertical_overlap(a: &Rect, b: &Rect) -> i64 {
     i64::from(a.bottom().min(b.bottom())) - i64::from(a.y.max(b.y))
@@ -122,7 +141,14 @@ fn fragments(input: &Input, page: usize, mut glyphs: Vec<usize>) -> Vec<Line> {
                 continue;
             };
             let base_rect = base.rect();
-            if !overlaps_enough(&rect, &base_rect) && !script_overlaps(g, base) {
+            // 添字の添字は、基準の字形ではなく直前の核の字形と重なる（手順 2 の 2 つ目の但し書き）。
+            // 本文の字形のように基準の字形より小さくない字形は、核を探さない（探す手間を添字だけにする）。
+            let last = if thresholds::SCRIPT_SIZE.ge(i64::from(g.size), i64::from(base.size)) {
+                None
+            } else {
+                nucleus(input, o, g).filter(|l| script_overlaps(g, l))
+            };
+            if !overlaps_enough(&rect, &base_rect) && !script_overlaps(g, base) && last.is_none() {
                 continue;
             }
             // 隙間は、断片の基準の字形と足す字形のフォントサイズの小さいほうと比べる。
@@ -131,7 +157,10 @@ fn fragments(input: &Input, page: usize, mut glyphs: Vec<usize>) -> Vec<Line> {
             if gap > thresholds::LINE_FRAGMENT_GAP.of(g.size.min(base.size)) {
                 continue;
             }
-            let overlap = vertical_overlap(&rect, &base_rect);
+            let mut overlap = vertical_overlap(&rect, &base_rect);
+            if let Some(l) = last {
+                overlap = overlap.max(vertical_overlap(&rect, &l.rect()));
+            }
             if best.is_none_or(|(_, b)| overlap > b) {
                 best = Some((k, overlap));
             }
@@ -414,6 +443,34 @@ mod tests {
         let (lines, outside) = build_page_lines(&input, 0);
         assert_eq!(outside, Vec::<usize>::new());
         assert_eq!(lines.len(), 1);
+    }
+
+    /// フォントサイズ `size` pt の字形を置く（幅は 0.5 倍、高さは 0.7 倍、深さは 0.2 倍）。
+    fn sized(input: &mut Input, text: &str, x: i32, y: i32, size: i32) {
+        push_glyph(input, text, x, y);
+        if let Some(g) = input.glyphs.last_mut() {
+            g.size = size;
+            g.w = size / 2;
+            g.h = size * 7 / 10;
+            g.depth = size / 5;
+        }
+    }
+
+    #[test]
+    fn 添字の添字は上の行の基準の字形とわずかに重なっても直前の字形の行に入れる() {
+        // DPO の論文の PDF の `objectiv∗e`：下の行の分子 `π^*_θ` の `∗`（5 pt）が、上の行の字形とだけわずかに重なる。
+        let mut input = empty_page();
+        // 上の行：ベースライン 101 pt、縦の範囲 94〜103 pt。
+        word(&mut input, "objective", 50 * PT, 101 * PT);
+        // 下の行：`r`（10 pt、107〜116 pt）、分子の `π`（7 pt、105.1〜111.4 pt）、その右肩の `∗`（5 pt、102.5〜107 pt）。
+        sized(&mut input, "r", 60 * PT, 114 * PT, 10 * PT);
+        // `π` の右下の `θ`（5 pt）を、`∗` より少し左に置く。`∗` の核は直前の `θ` ではなく `π`。
+        sized(&mut input, "π", 65 * PT, 110 * PT, 7 * PT);
+        sized(&mut input, "θ", 68 * PT + PT / 4, 112 * PT, 5 * PT);
+        sized(&mut input, "∗", 68 * PT + PT / 2, 106 * PT, 5 * PT);
+        finish(&mut input);
+        let (lines, _) = build_page_lines(&input, 0);
+        assert_eq!(texts(&input, &lines), vec!["objective", "rπθ∗"]);
     }
 
     #[test]
