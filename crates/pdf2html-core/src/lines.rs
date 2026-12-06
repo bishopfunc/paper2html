@@ -59,15 +59,22 @@ struct Open {
     right: Coord,
 }
 
-/// 行に入れる字形の縦の範囲。ふつうは字形の外接矩形で、記号のフォントの根号（`√`）だけは、ベースラインから下へ
+/// 根号がベースラインから下に垂れる TeX の記号のフォント（cmsy と、同じ字形の寸法の Latin Modern）の名前の先頭。
+/// Adobe の Symbol（StandardSymL）の根号はベースラインの上にあるので含めない。
+const TEX_SYMBOL_FONTS: [&[u8]; 4] = [b"CMSY", b"CMBSY", b"LMMathSymbols", b"lmsy"];
+
+/// 行に入れる字形の縦の範囲。ふつうは字形の外接矩形で、TeX の記号のフォントの根号（`√`）だけは、ベースラインから下へ
 /// フォントサイズ分とする（手順 2 の但し書き）。cmsy10 の根号は高さ 0.04 em、深さ 0.96 em で、ベースラインが根号の上の
 /// 横線の高さにあるが、pdf.js はフォント全体の高さと深さを返すので、インライン数式の `\sqrt{d_k}` の根号が
 /// 1 本上の行に入り、上の行の語に重なって描かれたため（Attention の 3.2.1 節、2026-12-07）。
+/// Adobe の Symbol の根号（AFM の外接矩形は -38〜917）はベースラインに載るので、外接矩形のままにする。
+/// 下へ伸ばすと、下の行に入るため（レビューの指摘、2026-12-07）。
 fn line_rect(input: &Input, gi: usize, g: &Glyph) -> Rect {
     let radical = input.glyph_text(gi) == "√".as_bytes()
-        && input
-            .glyph_font(gi)
-            .is_some_and(|f| f.math_class == crate::types::MathClass::Symbol);
+        && input.glyph_font(gi).is_some_and(|f| {
+            f.math_class == crate::types::MathClass::Symbol
+                && TEX_SYMBOL_FONTS.iter().any(|p| f.name.starts_with(p))
+        });
     if radical {
         Rect {
             x: g.x,
@@ -425,6 +432,27 @@ mod tests {
         finish(&mut input);
         let (lines, _) = build_page_lines(&input, 0);
         assert_eq!(texts(&input, &lines), vec!["above", "x√d"]);
+    }
+
+    #[test]
+    fn adobe_の_symbol_の根号は外接矩形のまま行に入れる() {
+        // Adobe の Symbol の根号はベースラインに載る。下へフォントサイズ分伸ばすと、11 pt 下の行と重なりが大きくなる。
+        let mut input = empty_page();
+        input.fonts.push(crate::types::Font {
+            name: b"Symbol".to_vec(),
+            flags: 0,
+            math_class: crate::types::MathClass::Symbol,
+        });
+        word(&mut input, "x", 0, 100 * PT);
+        push_glyph(&mut input, "√", 5 * PT, 100 * PT);
+        if let Some(g) = input.glyphs.last_mut() {
+            g.font_id = 1;
+        }
+        word(&mut input, "d", 10 * PT, 100 * PT);
+        word(&mut input, "below", 0, 111 * PT);
+        finish(&mut input);
+        let (lines, _) = build_page_lines(&input, 0);
+        assert_eq!(texts(&input, &lines), vec!["x√d", "below"]);
     }
 
     #[test]
