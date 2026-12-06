@@ -410,7 +410,7 @@ const SCENES: Record<string, Scene> = {
       await r.waitForTimeout(1500);
     },
   ),
-  // 引用にマウスを載せると参考文献のカード。カードから Google Scholar で検索できる。
+  // 引用にマウスを載せると参考文献のカード。カードから Google Scholar で検索でき、引用をコピーできる。
   references: readerScene(
     'attention',
     async (r) => {
@@ -424,10 +424,16 @@ const SCENES: Record<string, Scene> = {
       const card = r.getByTestId('reader-reference-card');
       await card.waitFor({ state: 'visible' });
       await glide(r, await centerOf(r.getByTestId('reader-reference-card-search')), 600);
-      await r.waitForTimeout(1300);
+      await r.waitForTimeout(1000);
       const other = r.locator('a[href="#bib-35"]').first();
       await glide(r, await centerOf(other), 800);
-      await r.waitForTimeout(1800);
+      await r.waitForTimeout(1500);
+      const copy = r.getByTestId('reader-reference-card-copy');
+      await glide(r, await centerOf(copy), 600);
+      await r.waitForTimeout(400);
+      await copy.click();
+      // 「コピーしました」は COPY_FEEDBACK_MS（1.5 秒）で元に戻るので、その前に録画を終え、コピーした後の画面で止める。
+      await r.waitForTimeout(1200);
     },
   ),
 };
