@@ -1,5 +1,5 @@
 // 長い PDF をページごとに複数の抽出 Worker で抽出しても、Worker 0 だけで抽出したときと同じ本文になること
-// （設計書 6 章「ページごとの抽出の並列」、14 章「速さ」、ADR-0011）。
+// （設計書 6 章「ページごとの抽出の並列」、14 章「速さ」、ADR-0011、ADR-0022）。
 // 2 つの経路は、navigator.hardwareConcurrency と deviceMemory を見せかけて選ぶ。
 // 10 コアに見せると Worker 0、描画の補助、抽出だけの Worker の 3 つで分け、2 コアに見せると Worker 0 だけで extract を送る。
 // 製品のコードにテスト用の切り替えを足さずに、2 つの経路を同じビルドで比べるためである。
@@ -104,6 +104,31 @@ test('long.pdf をページごとに複数の抽出 Worker で抽出しても、
   expect(sequentialLogs).toHaveLength(1);
   expect(sequentialLogs[0]?.sent[0]).toBe('extract');
   expect(sequentialLogs[0]?.sent).not.toContain('extractPages');
+  expect(parallel.length).toBeGreaterThan(0);
+  expect(parallel).toBe(sequential);
+});
+
+test('front-heavy.pdf では、Worker 0 にかたまりの途中で limitPages が届いて pagesLimited が返り、Worker 0 だけで抽出したときと同じ本文になる（ADR-0022）', async ({
+  context,
+  page,
+  viewerUrl,
+}) => {
+  test.setTimeout(120_000);
+  // front-heavy.pdf は 20 ページで、3 つの Worker に分けると Worker 0 の取り分（7 ページ）が最初のかたまりより小さい。
+  // pdf.js の fake worker の受け渡しはマイクロタスクで進むので、Worker がページの合間に譲らなければ、
+  // limitPages はかたまりを終えた後に届き、Worker は pagesLimited を返さない（worker.ts の yieldTask）。
+  expect(Math.ceil(20 / 3)).toBeLessThan(PARALLEL_EXTRACT_THRESHOLD_PAGES);
+  await instrument(page, 10);
+  const parallel = await convertedHtml(page, viewerUrl('front-heavy.pdf'));
+  const [main] = await workerLogs(page);
+  expect(main?.sent.slice(0, 3)).toEqual(['load', 'extractPages', 'limitPages']);
+  expect(main?.received).toContain('pagesLimited');
+  expect(main?.received.indexOf('pagesLimited')).toBeLessThan(main?.received.indexOf('pagesExtracted') ?? -1);
+  await expect(page.getByTestId('viewer-article').locator('.is-failed')).toHaveCount(0);
+
+  const sequentialPage = await context.newPage();
+  await instrument(sequentialPage, 2);
+  const sequential = await convertedHtml(sequentialPage, viewerUrl('front-heavy.pdf'));
   expect(parallel.length).toBeGreaterThan(0);
   expect(parallel).toBe(sequential);
 });

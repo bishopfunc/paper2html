@@ -2,7 +2,17 @@
 // 6 章「`extracted` の並べ方」）。
 
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_ASCENT, DEFAULT_DESCENT, extractDocument, fontMetrics, type PageLike } from '../src/extract/extract.ts';
+import {
+  DEFAULT_ASCENT,
+  DEFAULT_DESCENT,
+  extractDocument,
+  extractPages,
+  fontMetrics,
+  limitEnd,
+  newExtractCache,
+  type PagesControl,
+  type PageLike,
+} from '../src/extract/extract.ts';
 import { OP } from '../src/extract/ops.ts';
 import { classifyFont, fontName, truncateUtf8 } from '../src/extract/fonts.ts';
 import { ExtractBuilder } from '../src/extract/pack.ts';
@@ -225,6 +235,38 @@ describe('extractDocument（pdf.js の文書を真似た入力）', () => {
     expect(Array.from(out.fonts)).toEqual([0, 0, MathClass.None]);
     expect(new TextDecoder().decode(out.strings)).toBe('a');
     expect(out.glyphs.length).toBe(7);
+  });
+
+  it('ページの合間に control の終わりを縮めると、縮めた範囲のページだけを返し、始めたページの数を control に書く（ADR-0022）', async () => {
+    const { doc: one } = fakeDoc({ getThrows: false, fnArray: [], argsArray: [] });
+    const page = await one.getPage();
+    const doc = { numPages: 10, getPage: () => Promise.resolve(page) };
+    const started: number[] = [];
+    const control: PagesControl = {
+      end: 8,
+      started: 2,
+      pause: () => {
+        started.push(control.started);
+        // 3 ページ目（番号 2）を終えた合間に、5 ページ目の手前まで縮める。
+        if (control.started === 3) limitEnd(control, 2, 5);
+        return Promise.resolve();
+      },
+    };
+    const out = await extractPages(doc, 2, 8, newExtractCache(), undefined, control);
+    expect(out.pages.length / PAGE_FIELDS).toBe(3);
+    expect([0, 1, 2].map((i) => out.pages[i * PAGE_FIELDS + PAGE.INDEX])).toEqual([2, 3, 4]);
+    // 最後のページの後には譲らない。
+    expect(started).toEqual([3, 4]);
+  });
+
+  it('limitEnd は、始めたページの数より小さくせず、少なくとも 1 ページを残し、今の終わりより大きくしない（ADR-0022）', () => {
+    expect(limitEnd({ end: 12, started: 3 }, 0, 7)).toBe(7);
+    expect(limitEnd({ end: 12, started: 9 }, 0, 7)).toBe(9);
+    expect(limitEnd({ end: 12, started: 4 }, 4, 2)).toBe(5);
+    expect(limitEnd({ end: 6, started: 3 }, 0, 9)).toBe(6);
+    const control = { end: 12, started: 3 };
+    limitEnd(control, 0, 7);
+    expect(control.end).toBe(7);
   });
 
   it('1 ページを処理し終えるたびに、処理し終えたページの数とページの数で onPage を呼ぶ', async () => {

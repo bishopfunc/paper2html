@@ -20,7 +20,7 @@ import {
   type WorkerResponse,
 } from '../shared/messages.ts';
 import { NoFilterFactory, OffscreenCanvasFactory } from './canvas.ts';
-import { extractDocument, extractPages, newExtractCache, type ExtractCache } from './extract.ts';
+import { extractDocument, extractPages, limitEnd, newExtractCache, type ExtractCache, type PagesControl } from './extract.ts';
 import { LimitError, transferables } from './pack.ts';
 import { renderRegion } from './render.ts';
 
@@ -32,6 +32,24 @@ let current: Promise<PDFDocumentProxy> | null = null;
 let cache: ExtractCache = newExtractCache();
 /** renderRegion と extractPages を 1 つずつ処理するための列（前の処理を待ってから次を始める）。 */
 let queue: Promise<void> = Promise.resolve();
+/** 処理中の extractPages。limitPages が終わりを縮める（ADR-0022）。 */
+let active: { requestId: number; start: number; control: PagesControl } | null = null;
+
+/**
+ * いったんタスクを譲り、待っている viewer からのメッセージを先に処理させる。
+ * pdf.js の fake worker の受け渡しはマイクロタスクで進むので、譲らないと、かたまりを終えるまで limitPages を受け取れない。
+ * setTimeout は入れ子で 4 ms 以上に丸められうるので、MessageChannel で次のタスクを待つ。
+ */
+function yieldTask(): Promise<void> {
+  return new Promise((resolve) => {
+    const channel = new MessageChannel();
+    channel.port1.onmessage = () => {
+      channel.port1.close();
+      resolve();
+    };
+    channel.port2.postMessage(null);
+  });
+}
 
 function post(message: WorkerResponse, transfer: Transferable[] = []): void {
   self.postMessage(message, transfer);
@@ -71,6 +89,8 @@ function failure(e: unknown, requestId?: number): FailedResponse {
 
 /** load で開いた文書の、start 以上 end 未満のページを抽出して返す（設計書 6 章「ページごとの抽出の並列」）。 */
 async function pages(request: ExtractPagesRequest): Promise<void> {
+  const control: PagesControl = { end: request.end, started: request.start, pause: yieldTask };
+  active = { requestId: request.requestId, start: request.start, control };
   try {
     if (current === null) throw new Error('文書を開いていない');
     const doc = await current;
@@ -78,15 +98,34 @@ async function pages(request: ExtractPagesRequest): Promise<void> {
     // start がページの数以上なら、extractPages が例外にし、parse の failed を返す。
     const end = Math.min(request.end, doc.numPages);
     if (request.start >= end) throw new Error('ページの範囲が範囲外');
-    // 進み具合はページごとに送る。viewer は、全ページを 1 回で頼んだときだけ使う。
-    const data = await extractPages(doc, request.start, end, cache, (done, total) => {
-      post({ type: 'progress', done, total });
-    });
+    control.end = Math.min(control.end, end);
+    // 進み具合はページごとに送る。viewer は、全ページを 1 回で頼んだときの表示と、残りのページを引き取るときの見積もりに使う。
+    const data = await extractPages(
+      doc,
+      request.start,
+      end,
+      cache,
+      (done, total) => {
+        post({ type: 'progress', done, total });
+      },
+      control,
+    );
     post({ type: 'pagesExtracted', requestId: request.requestId, data }, transferables(data));
   } catch (e) {
     // 例外の文言には PDF の中身が入りうるので、viewer には種類だけを返す（docs/dev/security.md「秘密情報」）。
     post(failure(e, request.requestId));
+  } finally {
+    active = null;
   }
+}
+
+/**
+ * 処理中の extractPages の終わりを縮め、実際の終わりを返す（設計書 6 章「ページごとの抽出の並列」、ADR-0022）。
+ * 処理中でない要求（終えたか、知らない ID）には答えない。viewer は、そのかたまりの pagesExtracted を受け取る。
+ */
+function limit(requestId: number, end: number): void {
+  if (active === null || active.requestId !== requestId) return;
+  post({ type: 'pagesLimited', requestId, end: limitEnd(active.control, active.start, end) });
 }
 
 async function render(request: RenderRegionRequest): Promise<void> {
@@ -163,6 +202,11 @@ self.addEventListener('message', (event: MessageEvent<unknown>) => {
     case 'extractPages': {
       // load を処理し終えてから抽出する（pages の中で current を待つ）。
       queue = queue.then(() => pages(request));
+      break;
+    }
+    case 'limitPages': {
+      // 列には入れない。処理中の extractPages の合間（yieldTask）に受け取って、すぐに縮める。
+      limit(request.requestId, request.end);
       break;
     }
     case 'open': {
