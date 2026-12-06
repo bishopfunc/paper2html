@@ -214,7 +214,7 @@ async function captureCase(page: Page, c: Case): Promise<RenderInfo> {
 test(`${benchmark.name} の表示を撮る`, async ({ page, viewerUrl }) => {
   await page.goto(viewerUrl(PDF_NAME));
   await waitForConversion(page);
-  // PDF の 144 dpi の切り抜きと同じ大きさで比べるため、CSS px を画素にそのまま写す（RUBRIC.md「画像の大きさをそろえる」）。
+  // PDF の 120 dpi の切り抜きと同じ大きさで比べるため、CSS px を画素にそのまま写す（RUBRIC.md「画像の大きさをそろえる」）。
   expect(await page.evaluate(() => window.devicePixelRatio)).toBe(1);
   await page.evaluate(() => document.fonts.ready.then(() => undefined));
   for (const c of selected) {

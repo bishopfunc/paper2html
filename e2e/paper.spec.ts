@@ -125,7 +125,7 @@ test.describe('viewer（2 段組みの論文）', () => {
     expect(Math.abs(narrow.viewport - narrow.padRight - narrow.main.right)).toBeLessThanOrEqual(1);
   });
 
-  test('本文の字を PDF を 150% で見たときの大きさにし、キャプション、HTML の表、KaTeX の数式を PDF と同じく本文と同じ大きさにする', async ({
+  test('本文の字を PDF を 125% で見たときの大きさにし、キャプション、HTML の表、KaTeX の数式を PDF と同じく本文と同じ大きさにする', async ({
     page,
     viewerUrl,
   }) => {
@@ -146,7 +146,7 @@ test.describe('viewer（2 段組みの論文）', () => {
         katex: px('[data-testid="viewer-paragraph"] .katex'),
       };
     });
-    expect(sizes.body).toBeCloseTo((9.9626 * 1.5 * 96) / 72, 1);
+    expect(sizes.body).toBeCloseTo((9.9626 * 1.25 * 96) / 72, 1);
     expect(sizes.caption).toBeCloseTo(sizes.body, 1);
     expect(sizes.table).toBeCloseTo(sizes.body, 1);
     expect(sizes.katex).toBeCloseTo(sizes.body, 1);
