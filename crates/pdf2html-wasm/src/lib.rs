@@ -9,7 +9,7 @@ pub mod layout;
 
 use js_sys::{Array, Object, Reflect};
 use pdf2html_core::output::{ConvertOutput, FigureOut, MathOut, TocEntry};
-use pdf2html_core::types::{FigureKind, Rect};
+use pdf2html_core::types::{AuthorRow, FigureKind, Rect};
 use pdf2html_core::{ConvertError, limits};
 use wasm_bindgen::prelude::*;
 
@@ -110,11 +110,46 @@ fn toc_js(t: &TocEntry) -> Result<JsValue, JsValue> {
     Ok(obj.into())
 }
 
+/// 著者の欄の格子を `{ cells: [{ lines: [{ bold, italic, mono, parts: [{ text, mark }] }] }] }` の配列にする
+/// （extension/src/shared/convert.ts の `AuthorRowOutput`）。
+fn author_rows_js(rows: &[AuthorRow]) -> Result<JsValue, JsValue> {
+    let out = Array::new();
+    for row in rows {
+        let cells = Array::new();
+        for cell in &row.cells {
+            let lines = Array::new();
+            for line in &cell.lines {
+                let parts = Array::new();
+                for part in &line.parts {
+                    let p = Object::new();
+                    set(&p, "text", &string(&part.text)?)?;
+                    set(&p, "mark", &JsValue::from_bool(part.mark))?;
+                    parts.push(&p);
+                }
+                let l = Object::new();
+                set(&l, "bold", &JsValue::from_bool(line.bold))?;
+                set(&l, "italic", &JsValue::from_bool(line.italic))?;
+                set(&l, "mono", &JsValue::from_bool(line.mono))?;
+                set(&l, "parts", &parts)?;
+                lines.push(&l);
+            }
+            let c = Object::new();
+            set(&c, "lines", &lines)?;
+            cells.push(&c);
+        }
+        let r = Object::new();
+        set(&r, "cells", &cells)?;
+        out.push(&r);
+    }
+    Ok(out.into())
+}
+
 fn output_js(out: &ConvertOutput) -> Result<JsValue, JsValue> {
     let obj = Object::new();
     set(&obj, "html", &string(&out.html)?)?;
     set(&obj, "title", &string(&out.title)?)?;
     set(&obj, "authors", &string(&out.authors)?)?;
+    set(&obj, "authorRows", &author_rows_js(&out.author_rows)?)?;
     let math = Array::new();
     for (i, m) in out.math.iter().enumerate() {
         math.push(&math_js(i, m)?);

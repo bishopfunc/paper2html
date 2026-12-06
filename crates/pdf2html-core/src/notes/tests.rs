@@ -32,6 +32,7 @@ fn doc(sections: Vec<Section>, footnotes: Vec<Footnote>) -> Document {
     Document {
         title: b"Title".to_vec(),
         authors: Vec::new(),
+        author_rows: Vec::new(),
         title_notes: Vec::new(),
         abstract_blocks: Vec::new(),
         sections,

@@ -21,6 +21,7 @@
 //! | 8 | [`tables::build_table`]（図と表は段落より先に Document に入れる。キャプションと表のセルのインライン数式も、ここで 11 の関数で組み立てる） | 7 章「HTML の表にする条件」 | 図・表・参考文献 |
 //! | 9 | [`paragraph::group_blocks`]（中で [`math::find_display`]） | 同 8、9、7 章「別行数式とインライン数式」 | コアの文字の流れ、数式 |
 //! | 10 | [`headings::detect`]、[`headings::front_matter`]、[`headings::assign_ids`] | 7 章「目次と見出し」 | コアの文字の流れ |
+//! | 10b | [`authors::grid`]（著者のブロックの行を、段とセルの格子にする） | 7 章「題名、著者、概要」の著者の欄の格子 | コアの文字の流れ |
 //! | 10a | [`refs::find_references`]（参考文献の節の行を項目に分ける。項目の本文も 11 の関数で組み立てる。見出しと最後の項目の間の図と表は、見出しの直前の節の末尾に移す） | 7 章「参考文献の一覧」 | 図・表・参考文献 |
 //! | 11 | [`math::find_inline`]、[`math::assemble`]、[`paragraph::inlines`]（段落ごと） | 7 章「数式の TeX 化」、「段組みと読み順の復元」の 10 | 数式、コアの文字の流れ |
 //! | 11a | [`math::find_marks`]（段落ごと。右肩の記号を [`paragraph::inlines`] に渡す） | 7 章「右肩の記号とリンク」 | コアの文字の流れ |
@@ -37,6 +38,7 @@
 //!   Aeneas が扱える書き方にする（設計書 4 章「コアの書き方」、15 章 U14）。
 //!   ほかのモジュールは普通の safe Rust で書いてよい。
 
+pub mod authors;
 pub mod figures;
 pub mod headings;
 pub mod html;
@@ -196,6 +198,7 @@ pub fn convert(input: &Input) -> Result<ConvertOutput, ConvertError> {
         doc: Document {
             title: Vec::new(),
             authors: Vec::new(),
+            author_rows: Vec::new(),
             title_notes: Vec::new(),
             abstract_blocks: Vec::new(),
             sections: Vec::new(),
@@ -293,6 +296,18 @@ pub fn convert(input: &Input) -> Result<ConvertOutput, ConvertError> {
         });
         b.doc.title_notes.push(k);
     }
+
+    // 著者の文字列は上部のバーに、格子は題名の見出しに使う（設計書 7 章「題名、著者、概要」の著者の欄の格子）。
+    let author_lines: Vec<&types::Line> = front
+        .authors
+        .iter()
+        .filter_map(|&i| match drafts.get(i) {
+            Some(DraftBlock::Lines(g)) => Some(g.lines.iter()),
+            _ => None,
+        })
+        .flatten()
+        .collect();
+    b.doc.author_rows = authors::grid(input, &author_lines);
 
     let mut current = Section {
         heading: None,

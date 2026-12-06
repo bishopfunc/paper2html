@@ -1,11 +1,11 @@
 //! 変換の出力（設計書 5 章「変換の出力」の ConvertOutput）。
 //!
 //! 文字列はすべて UTF-8 の `Vec<u8>` で持ち、`pdf2html-wasm` が JavaScript の文字列に直す。
-//! `title`、`authors`、`toc`、`alt` はエスケープしない生の文字列で、取り除く文字（[`crate::html::is_stripped`]）だけを除く。
+//! `title`、`authors`、`author_rows` の部分、`toc`、`alt` はエスケープしない生の文字列で、取り除く文字（[`crate::html::is_stripped`]）だけを除く。
 
 use crate::html;
 use crate::limits;
-use crate::types::{Document, FigureKind, Rect};
+use crate::types::{AuthorCell, AuthorLine, AuthorPart, AuthorRow, Document, FigureKind, Rect};
 use crate::{ConvertError, LimitItem};
 
 /// 数式ごとの出力（設計書 5 章「変換の出力」の `math`）。
@@ -98,8 +98,10 @@ pub struct ConvertOutput {
     pub html: Vec<u8>,
     /// 題名（生の文字列）。
     pub title: Vec<u8>,
-    /// 著者（生の文字列）。
+    /// 著者（生の文字列）。上部のバーに使う。
     pub authors: Vec<u8>,
+    /// 著者の欄の格子（部分の文字列は生の文字列）。題名の見出しに使う。
+    pub author_rows: Vec<AuthorRow>,
     /// 数式（`data-math` の番号の順）。
     pub math: Vec<MathOut>,
     /// 図と、画像にする表（`data-figure` の番号の順）。
@@ -197,6 +199,7 @@ pub fn build(
         html,
         title: html::sanitize(&doc.title),
         authors: html::sanitize(&doc.authors),
+        author_rows: sanitize_rows(&doc.author_rows),
         math,
         figures,
         toc,
@@ -212,6 +215,35 @@ pub fn build(
     Ok(out)
 }
 
+/// 著者の欄の格子の部分の文字列から、取り除く文字を除く。
+fn sanitize_rows(rows: &[AuthorRow]) -> Vec<AuthorRow> {
+    rows.iter()
+        .map(|row| AuthorRow {
+            cells: row
+                .cells
+                .iter()
+                .map(|cell| AuthorCell {
+                    lines: cell
+                        .lines
+                        .iter()
+                        .map(|line| AuthorLine {
+                            parts: line
+                                .parts
+                                .iter()
+                                .map(|p| AuthorPart {
+                                    text: html::sanitize(&p.text),
+                                    mark: p.mark,
+                                })
+                                .collect(),
+                            ..*line
+                        })
+                        .collect(),
+                })
+                .collect(),
+        })
+        .collect()
+}
+
 /// 文字列の合計のバイト数。
 pub fn total_bytes(out: &ConvertOutput) -> usize {
     let mut n = out
@@ -219,6 +251,15 @@ pub fn total_bytes(out: &ConvertOutput) -> usize {
         .len()
         .saturating_add(out.title.len())
         .saturating_add(out.authors.len());
+    for row in &out.author_rows {
+        for cell in &row.cells {
+            for line in &cell.lines {
+                for part in &line.parts {
+                    n = n.saturating_add(part.text.len());
+                }
+            }
+        }
+    }
     for m in &out.math {
         n = n.saturating_add(m.tex.as_ref().map_or(0, Vec::len));
     }
@@ -251,6 +292,7 @@ mod tests {
         let doc = Document {
             title: Vec::new(),
             authors: Vec::new(),
+            author_rows: Vec::new(),
             title_notes: Vec::new(),
             abstract_blocks: vec![para()],
             sections: vec![Section {

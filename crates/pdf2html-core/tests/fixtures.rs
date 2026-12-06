@@ -1123,4 +1123,109 @@ mod tests {
         // 語の後ろに空白を置いた番号も数式にしない。
         assert!(out.math.is_empty(), "{:?}", out.math.len());
     }
+
+    const AUTHORS_GRID: &str = include_str!("../../../fixtures/extracted/authors-grid.json");
+
+    #[test]
+    fn 横に並べた著者を段ごとのセルにし名前を太字メールを等幅にする() {
+        let out = run("authors-grid", AUTHORS_GRID);
+        let s = |b: &[u8]| String::from_utf8_lossy(b).into_owned();
+        let rows: Vec<Vec<Vec<String>>> = out
+            .author_rows
+            .iter()
+            .map(|r| {
+                r.cells
+                    .iter()
+                    .map(|c| {
+                        c.lines
+                            .iter()
+                            .map(|l| {
+                                let style = format!(
+                                    "{}{}{}",
+                                    if l.bold { "B" } else { "" },
+                                    if l.italic { "I" } else { "" },
+                                    if l.mono { "M" } else { "" }
+                                );
+                                let text: String = l
+                                    .parts
+                                    .iter()
+                                    .map(|p| {
+                                        if p.mark {
+                                            format!("^{}", s(&p.text))
+                                        } else {
+                                            s(&p.text)
+                                        }
+                                    })
+                                    .collect();
+                                format!("{style}|{text}")
+                            })
+                            .collect()
+                    })
+                    .collect()
+            })
+            .collect();
+        let cell = |name: &str, mark: &str, affil: Option<&str>, email: &str| {
+            let mut v = vec![format!("B|{name}^{mark}")];
+            v.extend(affil.map(|a| format!("|{a}")));
+            v.push(format!("M|{email}"));
+            v
+        };
+        assert_eq!(
+            rows,
+            vec![
+                vec![
+                    cell(
+                        "Alice Example",
+                        "∗",
+                        Some("Example Lab"),
+                        "alice@example.org"
+                    ),
+                    cell("Bob Sample", "∗", Some("Example Lab"), "bob@example.org"),
+                    cell(
+                        "Carol Model",
+                        "∗",
+                        Some("Sample Institute"),
+                        "carol@example.net"
+                    ),
+                    cell(
+                        "Dan Pattern",
+                        "∗",
+                        Some("Sample Institute"),
+                        "dan@example.net"
+                    ),
+                ],
+                vec![
+                    cell(
+                        "Erin Template",
+                        "∗",
+                        Some("Sample Institute"),
+                        "erin@example.net"
+                    ),
+                    cell(
+                        "Frank Figure",
+                        "∗†",
+                        Some("University of Nowhere"),
+                        "frank@nowhere.edu"
+                    ),
+                    cell(
+                        "Grace Instance",
+                        "∗",
+                        Some("Example Lab"),
+                        "grace@example.org"
+                    ),
+                ],
+                vec![cell(
+                    "Heidi Specimen",
+                    "∗‡",
+                    None,
+                    "heidi.specimen@example.com"
+                )],
+            ]
+        );
+        // 上部のバーの著者の文字列は、これまでどおり行の順につないだものにする。
+        assert!(
+            s(&out.authors)
+                .starts_with("Alice Example∗ Bob Sample∗ Carol Model∗ Dan Pattern∗, Example Lab")
+        );
+    }
 }

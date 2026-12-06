@@ -755,6 +755,42 @@ impl ExcludedCounts {
     }
 }
 
+/// 著者の欄の行の部分（設計書 5 章「変換の出力」の `authorRows`）。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AuthorPart {
+    /// 文字列（エスケープしない生の UTF-8）。
+    pub text: Vec<u8>,
+    /// 右肩の記号か（設計書 7 章「右肩の記号とリンク」）。
+    pub mark: bool,
+}
+
+/// 著者の欄のセルの 1 行（PDF の行のうち、1 人の著者のまとまりに入る断片）。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AuthorLine {
+    /// 右肩の記号を除く字形の半分を超えるものが太字か。
+    pub bold: bool,
+    /// 同じく斜体か。
+    pub italic: bool,
+    /// 同じく等幅か（[`crate::authors::is_mono`]）。
+    pub mono: bool,
+    /// 部分の列（左から順）。
+    pub parts: Vec<AuthorPart>,
+}
+
+/// 著者の欄のセル（1 人の著者の名前、所属、メールのまとまり）。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AuthorCell {
+    /// 行の列（上から順）。
+    pub lines: Vec<AuthorLine>,
+}
+
+/// 著者の欄の段（著者の並ぶ横の帯）。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AuthorRow {
+    /// セルの列（左から順）。
+    pub cells: Vec<AuthorCell>,
+}
+
 /// 文書のモデル（設計書 5 章「コアの型」の Document）。[`crate::html::render_document`] の入力。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Document {
@@ -762,6 +798,8 @@ pub struct Document {
     pub title: Vec<u8>,
     /// 著者（生の UTF-8）。
     pub authors: Vec<u8>,
+    /// 著者の欄の格子（[`crate::authors::grid`]）。
+    pub author_rows: Vec<AuthorRow>,
     /// 題名の脚注（`footnotes` の中の位置の列）。HTML の先頭に置く。
     pub title_notes: Vec<usize>,
     /// 概要のブロック。

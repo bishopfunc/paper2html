@@ -2,6 +2,8 @@
 // 著者名の右肩の記号から題名の脚注へのリンク（設計書 7 章「右肩の記号とリンク」、9 章「表示の状態」の題名の見出し）。
 
 import { afterEach, describe, expect, it } from 'vitest';
+import type { AuthorCellOutput } from '../src/shared/convert.ts';
+import { renderAuthorGrid } from '../src/shared/dom/author-grid.ts';
 import { AUTHOR_NOTE_LINK_CLASS, linkAuthorMarks, markPositions, titleNoteMarks } from '../src/shared/dom/author-notes.ts';
 
 const ARTICLE = `
@@ -18,6 +20,16 @@ function setup(authors: string) {
   const el = document.getElementById('authors') as HTMLElement;
   el.textContent = authors;
   return { el, article: document.getElementById('article') as HTMLElement };
+}
+
+/** 名前（太字、右肩の記号つき）とメール（等幅、`user1@x.org`）の 2 行のセル。 */
+function cell(name: string, mark: string): AuthorCellOutput {
+  return {
+    lines: [
+      { bold: true, italic: false, mono: false, parts: [{ text: name, mark: false }, { text: mark, mark: true }] },
+      { bold: false, italic: false, mono: true, parts: [{ text: 'user1@x.org', mark: false }] },
+    ],
+  };
 }
 
 afterEach(() => {
@@ -40,6 +52,14 @@ describe('titleNoteMarks と markPositions', () => {
     expect(markPositions('a1b', '1')).toEqual([]);
     expect(markPositions('Ann x', 'x')).toEqual([]);
   });
+
+  it('記号の部分の中では、数字は直前が始まりか記号か , で、直後が終わりか空白か , か記号のときだけ当てる', () => {
+    expect(markPositions('1', '1', true)).toEqual([0]);
+    expect(markPositions('1,2', '2', true)).toEqual([2]);
+    expect(markPositions('∗1', '1', true)).toEqual([1]);
+    expect(markPositions('12', '1', true)).toEqual([]);
+    expect(markPositions('21', '1', true)).toEqual([]);
+  });
 });
 
 describe('linkAuthorMarks', () => {
@@ -54,6 +74,19 @@ describe('linkAuthorMarks', () => {
       ['†', '#fn-2'],
       ['1', '#fn-4'],
     ]);
+  });
+
+  it('格子の記号の部分（sup.author-mark）だけをリンクにし、名前やメールの数字には当てない', () => {
+    const { el, article } = setup('');
+    renderAuthorGrid(el, [{ cells: [cell('Ann Ash', '∗†'), cell('Bo Bay1', '1')] }], '', 'viewer');
+    linkAuthorMarks(el, article);
+    const links = Array.from(el.querySelectorAll<HTMLAnchorElement>(`sup.author-mark a.${AUTHOR_NOTE_LINK_CLASS}`));
+    expect(links.map((a) => [a.textContent, a.getAttribute('href')])).toEqual([
+      ['∗', '#fn-1'],
+      ['†', '#fn-2'],
+      ['1', '#fn-4'],
+    ]);
+    expect(el.querySelectorAll('a')).toHaveLength(3);
   });
 
   it('題名の脚注がなければ何もせず、返した関数でリンクを外して元に戻す', () => {

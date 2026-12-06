@@ -13,6 +13,7 @@ const READER: ReaderSender = {
 const DOC: ReaderDocument = {
   title: 't',
   authors: '',
+  authorRows: [],
   lang: 'en',
   toc: [],
   html: '<p>x</p>',

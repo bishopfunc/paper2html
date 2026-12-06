@@ -65,11 +65,38 @@ export interface ConvertStats {
   mathFailed: number;
 }
 
+/** 著者の欄の行の部分。text は生の文字列（textContent で入れる）。mark は右肩の記号か（設計書 5 章「変換の出力」の authorRows）。 */
+export interface AuthorPartOutput {
+  text: string;
+  mark: boolean;
+}
+
+/** 著者の欄のセルの 1 行。 */
+export interface AuthorLineOutput {
+  bold: boolean;
+  italic: boolean;
+  mono: boolean;
+  parts: AuthorPartOutput[];
+}
+
+/** 著者の欄のセル（1 人の著者の名前、所属、メールのまとまり）。行は上から順。 */
+export interface AuthorCellOutput {
+  lines: AuthorLineOutput[];
+}
+
+/** 著者の欄の段（著者の並ぶ横の帯）。セルは左から順。 */
+export interface AuthorRowOutput {
+  cells: AuthorCellOutput[];
+}
+
 /** convert の戻り値。html のほかの文字列はエスケープしない生の文字列。 */
 export interface ConvertOutput {
   html: string;
   title: string;
+  /** 上部のバーに出す著者の文字列。 */
   authors: string;
+  /** 題名の見出しに出す著者の欄の格子（段は上から順）。 */
+  authorRows: AuthorRowOutput[];
   math: MathOutput[];
   figures: FigureOutput[];
   toc: TocOutput[];

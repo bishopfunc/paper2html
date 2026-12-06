@@ -2,6 +2,7 @@
 
 import { describe, expect, it } from 'vitest';
 import {
+  MAX_READER_AUTHOR_NODES,
   MAX_READER_HTML_BYTES,
   MAX_READER_IMAGE_BYTES,
   MAX_READER_IMAGE_WIDTH,
@@ -38,6 +39,7 @@ function doc(overrides: Partial<ReaderDocument> = {}): ReaderDocument {
   return {
     title: 'A Paper',
     authors: 'Alice',
+    authorRows: [{ cells: [{ lines: [{ bold: true, italic: false, mono: false, parts: [{ text: 'Alice', mark: false }, { text: '∗', mark: true }] }] }] }],
     lang: 'en',
     toc: [{ id: 'sec-1', level: 1, number: '1', text: 'Intro' }],
     html: '<p>text</p>',
@@ -191,9 +193,57 @@ describe('parseReaderDocumentResponse', () => {
 
   it('題名、著者、目次の文字列の合計が上限を超えれば拒む', () => {
     const half = 'a'.repeat(MAX_READER_META_BYTES / 2);
-    expect(parseReaderDocumentResponse({ type: 'document', doc: doc({ title: half, authors: half, toc: [] }) })).not.toBeNull();
+    expect(parseReaderDocumentResponse({ type: 'document', doc: doc({ title: half, authors: half, toc: [], authorRows: [] }) })).not.toBeNull();
     // 題名と著者は上限の内でも、目次の文字列を足すと超える。
-    expect(parseReaderDocumentResponse({ type: 'document', doc: doc({ title: half, authors: half }) })).toBeNull();
+    expect(parseReaderDocumentResponse({ type: 'document', doc: doc({ title: half, authors: half, authorRows: [] }) })).toBeNull();
+  });
+});
+
+describe('parseReaderDocumentResponse の著者の欄の格子（authorRows）', () => {
+  type Line = ReaderDocument['authorRows'][number]['cells'][number]['lines'][number];
+  const line = (over: Record<string, unknown> = {}): Line =>
+    ({ bold: false, italic: false, mono: false, parts: [{ text: 'a', mark: false }], ...over }) as Line;
+  const withLines = (lines: Line[]) => doc({ authorRows: [{ cells: [{ lines }] }] });
+  const ok = (d: ReaderDocument) => parseReaderDocumentResponse({ type: 'document', doc: d }) !== null;
+
+  it('段、セル、行、部分の形が合えば、そのままの形で受け取る', () => {
+    const d = doc();
+    expect(parseReaderDocumentResponse({ type: 'document', doc: d })).toEqual({ type: 'document', doc: d });
+  });
+
+  it('余分なキー、真偽値でない書体と記号、文字列でない text を拒む', () => {
+    expect(ok(withLines([line({ extra: 1 })]))).toBe(false);
+    expect(ok(withLines([line({ bold: 1 })]))).toBe(false);
+    expect(ok(withLines([line({ mono: 'yes' })]))).toBe(false);
+    expect(ok(withLines([line({ parts: [{ text: 1, mark: false }] })]))).toBe(false);
+    expect(ok(withLines([line({ parts: [{ text: 'a', mark: 'no' }] })]))).toBe(false);
+    expect(ok(withLines([line({ parts: [{ text: 'a', mark: false, x: 1 }] })]))).toBe(false);
+    expect(ok(doc({ authorRows: [{ cells: [{ lines: [], x: 1 }] }] as unknown as ReaderDocument['authorRows'] }))).toBe(false);
+    expect(ok(doc({ authorRows: [{ cells: 'a' }] as unknown as ReaderDocument['authorRows'] }))).toBe(false);
+    expect(ok(doc({ authorRows: {} as unknown as ReaderDocument['authorRows'] }))).toBe(false);
+  });
+
+  it('段、セル、行、部分の数の合計が上限を超えれば拒む', () => {
+    // 段 1、セル 1、行 n、部分 n：合計 2 + 2n。
+    const n = (MAX_READER_AUTHOR_NODES - 2) / 2;
+    expect(ok(withLines(Array.from({ length: n }, () => line())))).toBe(true);
+    expect(ok(withLines(Array.from({ length: n + 1 }, () => line())))).toBe(false);
+  });
+
+  it('部分の文字列を、題名、著者、目次と合わせた文字列の上限に数える', () => {
+    const half = 'a'.repeat(MAX_READER_META_BYTES / 2);
+    expect(ok(doc({ title: half, authors: '', toc: [], authorRows: [] }))).toBe(true);
+    const rows = (text: string) => [{ cells: [{ lines: [line({ parts: [{ text, mark: false }] })] }] }];
+    expect(ok(doc({ title: half, authors: '', toc: [], authorRows: rows(half) }))).toBe(true);
+    expect(ok(doc({ title: half, authors: '', toc: [], authorRows: rows(`${half}a`) }))).toBe(false);
+  });
+
+  it('authorRows を送らない前の版の拡張からの中身は、空の格子として受け取る', () => {
+    const { authorRows: _, ...without } = doc();
+    expect(parseReaderDocumentResponse({ type: 'document', doc: without })).toEqual({
+      type: 'document',
+      doc: { ...without, authorRows: [] },
+    });
   });
 });
 
