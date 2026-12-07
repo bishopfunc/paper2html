@@ -37,7 +37,7 @@ interface Deferred {
   reject: (e: unknown) => void;
 }
 
-function setup(targets?: RegionTarget[]) {
+function setup(targets?: RegionTarget[], figureWidth = 300) {
   const all = targets ?? buildArticle(fakeOutput(), document, () => undefined)?.targets ?? [];
   const requests: Deferred[] = [];
   const created: string[] = [];
@@ -47,6 +47,8 @@ function setup(targets?: RegionTarget[]) {
   /** displayWidths に渡された対象の番号の列（呼ぶたびに 1 つ）と、そのときに差し込まれていた画像の数。 */
   const widthCalls: { indexes: string[]; images: number }[] = [];
   const frames: (() => void)[] = [];
+  /** alignImages に渡された画像の列（呼ぶたびに 1 つ）。 */
+  const aligned: HTMLImageElement[][] = [];
   const renderer = new RegionRenderer(all, {
     render: (request) =>
       new Promise<Blob>((resolve, reject) => {
@@ -69,11 +71,14 @@ function setup(targets?: RegionTarget[]) {
         indexes: list.map((t) => `${t.kind}:${String(t.index)}`),
         images: all.filter((t) => t.frame.querySelector('img') !== null).length,
       });
-      return list.map((t) => (t.kind === 'figure' ? 300 : 40));
+      return list.map((t) => (t.kind === 'figure' ? figureWidth : 40));
     },
     devicePixelRatio: () => 2,
     requestFrame: (fn) => {
       frames.push(fn);
+    },
+    alignImages: (images) => {
+      aligned.push([...images]);
     },
     onIdle: () => {
       idle += 1;
@@ -91,6 +96,7 @@ function setup(targets?: RegionTarget[]) {
     },
     idle: () => idle,
     widthCalls,
+    aligned,
     /** 待っている requestFrame の数。 */
     pendingFrames: (): number => frames.length,
     /** 待っている requestFrame をすべて呼ぶ（次の描画の前）。 */
@@ -123,6 +129,34 @@ describe('RegionRenderer', () => {
     expect(figure.frame.getAttribute('aria-busy')).toBe('true');
     expect(figure.frame.classList.contains('is-loading')).toBe(true);
     expect(s.observer().observed.has(figure.frame)).toBe(false);
+  });
+
+  it('図の表示の幅に端数があれば、整数に切り捨てた幅と四捨五入した高さのちょうど 2 倍で描き、reader にはその幅を渡す', async () => {
+    // 端数のある大きさで描くと、ちょうど 2 分の 1 に縮めて見せられずにぼやける（設計書 7 章「描く画素数」）。
+    const s = setup(undefined, 300.7);
+    s.renderer.start();
+    const figure = s.targets[0];
+    if (figure === undefined) throw new Error('図がない');
+    s.observer().enter(figure.frame);
+    expect(s.requests[0]?.request).toMatchObject({ kind: 'figure', width: 600, height: 300 });
+    s.requests[0]?.resolve(webp());
+    const results = s.renderer.renderAll();
+    for (const r of s.requests.slice(1)) r.resolve(webp());
+    await flush();
+    expect((await results)[0]?.displayWidth).toBe(300);
+  });
+
+  it('差し込んだ図と画像の表の画像を、1 回の差し込みごとにまとめて格子に合わせ、数式の画像は合わせない', async () => {
+    const s = setup();
+    s.renderer.start();
+    const [figure, table, math] = s.targets;
+    if (figure === undefined || table === undefined || math === undefined) throw new Error('対象がない');
+    s.observer().enter(figure.frame, table.frame, math.frame);
+    for (const r of s.requests) r.resolve(webp());
+    await flush();
+    expect(s.aligned).toEqual([]);
+    s.frame();
+    expect(s.aligned).toEqual([[figure.frame.querySelector('img'), table.frame.querySelector('img')]]);
   });
 
   it('元の画素数で頭打ちにする画像の表は、元の画素数より大きく描かない', () => {

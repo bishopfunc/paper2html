@@ -630,6 +630,13 @@ figure {
   background: var(--color-surface);
 }
 
+/* 図の画像は枠の左上に寄せ、shared/dom/pixel-grid.ts が left と top で画面の画素の格子に合わせる（設計書 7 章「描く画素数」）。
+ * 描いた画像の片方の辺は枠より 1〜2 px 短いことがあり、中央に置くと端数が出て、細い線がぼやけるため。 */
+.figure-frame > .region-image {
+  position: relative;
+  object-position: left top;
+}
+
 .is-failed {
   display: flex;
   align-items: center;

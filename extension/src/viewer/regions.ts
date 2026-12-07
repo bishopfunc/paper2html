@@ -7,7 +7,7 @@
 import type { ConvertOutput } from '../shared/convert.ts';
 import type { RectUnits, RegionKind } from '../shared/messages.ts';
 import { regionFailureMessage } from './errors.ts';
-import { unitsToCssPx, renderSize } from './render-size.ts';
+import { unitsToCssPx, renderSize, snapDisplaySize } from './render-size.ts';
 import type { RegionRequest } from './worker-client.ts';
 
 /** 描く対象の 1 つ。 */
@@ -70,13 +70,17 @@ export function collectTargets(root: ParentNode, output: ConvertOutput, failedMa
       markFailed(frame, label);
       continue;
     }
-    if (ratio !== null) {
-      frame.style.aspectRatio = `${ratio[1] ?? '1'} / ${ratio[2] ?? '1'}`;
-    } else {
-      frame.style.aspectRatio = `${String(figure.w)} / ${String(figure.h)}`;
-    }
     // 表示の幅は、図の範囲の幅と本文の列の幅の小さいほう（設計書 7 章「描く画素数」）。
-    frame.style.maxWidth = `${String(unitsToCssPx(figure.w))}px`;
+    // 枠の最大の幅と縦横の比は CSS px の整数の幅と高さにし、列が広ければ枠の大きさに端数が出ないようにする。
+    const ratioW = ratio === null ? figure.w : Number(ratio[1]);
+    const ratioH = ratio === null ? figure.h : Number(ratio[2]);
+    const size = snapDisplaySize(unitsToCssPx(figure.w), ratioW, ratioH);
+    if (size === null) {
+      markFailed(frame, label);
+      continue;
+    }
+    frame.style.aspectRatio = `${String(size.width)} / ${String(size.height)}`;
+    frame.style.maxWidth = `${String(size.width)}px`;
     targets.push({
       kind: 'figure',
       label,
@@ -131,6 +135,11 @@ export interface RegionRendererDeps {
   devicePixelRatio: () => number;
   /** 次の描画の前に fn を呼ぶ。本物は requestAnimationFrame。描いた画像の差し込みを 1 回分ずつまとめる（ADR-0011）。 */
   requestFrame: (fn: () => void) => void;
+  /**
+   * 差し込んだ図の画像を、画面の画素の格子に合わせる（設計書 7 章「描く画素数」）。本物は shared/dom/pixel-grid.ts。
+   * 差し込みの 1 回分の画像をまとめて渡す。
+   */
+  alignImages: (images: readonly HTMLImageElement[]) => void;
   /** 描いていない対象がなくなったとき（初めから 0 個のときを含む）に 1 回だけ呼ぶ。 */
   onIdle: () => void;
 }
@@ -268,9 +277,20 @@ export class RegionRenderer {
     });
   }
 
-  private begin(target: RegionTarget, displayWidth: number, devicePixelRatio: number): void {
+  private begin(target: RegionTarget, measuredWidth: number, devicePixelRatio: number): void {
+    let displayWidth = measuredWidth;
+    let displayHeight: number | null = null;
+    if (target.kind === 'figure') {
+      // 図は枠と同じく整数の幅と高さで描き、ちょうど 2 分の 1 に縮めて見せる（設計書 7 章「描く画素数」）。
+      const snapped = snapDisplaySize(measuredWidth, target.rect.w, target.rect.h);
+      if (snapped !== null) {
+        displayWidth = snapped.width;
+        displayHeight = snapped.height;
+      }
+    }
     const size = renderSize({
       displayWidth,
+      displayHeight,
       rectWidth: target.rect.w,
       rectHeight: target.rect.h,
       devicePixelRatio,
@@ -313,11 +333,16 @@ export class RegionRenderer {
     this.deps.requestFrame(() => {
       this.frameRequested = false;
       if (this.disposed) return;
-      for (const { target: t, blob: b } of this.pendingShows.splice(0)) this.show(t, b);
+      const figures: HTMLImageElement[] = [];
+      for (const { target: t, blob: b } of this.pendingShows.splice(0)) {
+        const img = this.show(t, b);
+        if (t.kind === 'figure') figures.push(img);
+      }
+      if (figures.length > 0) this.deps.alignImages(figures);
     });
   }
 
-  private show(target: RegionTarget, blob: Blob): void {
+  private show(target: RegionTarget, blob: Blob): HTMLImageElement {
     const url = this.deps.createObjectURL(blob);
     this.urls.push(url);
     const img = target.frame.ownerDocument.createElement('img');
@@ -329,6 +354,7 @@ export class RegionRenderer {
     target.frame.removeAttribute('aria-busy');
     target.frame.classList.remove('is-loading');
     target.frame.replaceChildren(img);
+    return img;
   }
 
   private settle(): void {

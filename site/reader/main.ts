@@ -12,6 +12,7 @@ import { setupTocToggle } from '../../extension/src/shared/dom/toc-toggle.ts';
 import { setupReferenceCards } from '../../extension/src/shared/dom/reference-card.ts';
 import { linkAuthorMarks, placeAuthorGrid } from '../../extension/src/shared/dom/author-notes.ts';
 import { applyPaperSizes } from '../../extension/src/shared/dom/paper-sizes.ts';
+import { createPixelGrid } from '../../extension/src/shared/dom/pixel-grid.ts';
 import { parseReaderFragment, type ReaderDocument } from '../../extension/src/shared/reader-messages.ts';
 import { attachImages, buildReaderView } from './render.ts';
 import { findSendMessage, readerErrorMessage, receiveAndShow, type ReaderError } from './request.ts';
@@ -60,6 +61,8 @@ function showDocument(readerDoc: ReaderDocument): boolean {
   applyPaperSizes(els.layout, readerDoc.sizes);
   els.article.replaceChildren(view.article);
   attachImages(els.article, readerDoc.images, (blob) => URL.createObjectURL(blob));
+  // 図の画像を画面の画素の格子に合わせる。画像が読み込まれて本文の高さが変わるたびに合わせ直す（設計書 7 章「描く画素数」）。
+  createPixelGrid(els.article).add([...els.article.querySelectorAll<HTMLImageElement>('.figure-frame > .region-image')]);
   // 本文の先頭の著者の格子を題名の見出しへ移し、著者名の右肩の記号を、題名の脚注へのリンクにする（上部のバーの著者はリンクにしない）。
   placeAuthorGrid(els.docAuthors, els.article);
   linkAuthorMarks(els.docAuthors, els.article);

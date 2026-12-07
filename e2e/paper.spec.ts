@@ -226,6 +226,32 @@ test.describe('viewer（2 段組みの論文）', () => {
     );
   });
 
+  test('図の画像の左上を画面の画素の格子に合わせ、画面の幅が変わっても合わせ直す', async ({ page, viewerUrl }) => {
+    expectPending('figures');
+    await openPaper(page, viewerUrl);
+
+    // 設計書 7 章「描く画素数」。端数の位置に置いた画像は Chromium がぼかして縮めるので、本物のブラウザで位置を測る。
+    const img = page.locator('#fig-1 img.region-image');
+    await img.scrollIntoViewIfNeeded();
+    await expect(img).toHaveCount(1, { timeout: 15_000 });
+    const offGrid = (): Promise<number[]> =>
+      img.evaluate((el) => {
+        const r = el.getBoundingClientRect();
+        const frame = el.parentElement?.getBoundingClientRect();
+        const dpr = window.devicePixelRatio;
+        const frac = (v: number): number => Math.abs(v * dpr - Math.round(v * dpr));
+        // 画像のずらしは 1 画素より小さく、枠の外へは出さない向き（左と上）。
+        const shift = frame === undefined ? 0 : Math.max(frame.left - r.left, frame.top - r.top);
+        return [frac(r.left + window.scrollX), frac(r.top + window.scrollY), shift];
+      });
+    for (const width of [1280, 1111]) {
+      await page.setViewportSize({ width, height: 800 });
+      await expect.poll(offGrid).toEqual([expect.closeTo(0, 2), expect.closeTo(0, 2), expect.any(Number)]);
+      const [, , shift] = await offGrid();
+      expect(shift).toBeLessThan(1);
+    }
+  });
+
   test('booktabs の表を、見出しの行とデータの行をもつ HTML の表として表示する', async ({ page, viewerUrl }) => {
     expectPending('tables');
     await openPaper(page, viewerUrl);
