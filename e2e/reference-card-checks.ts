@@ -215,3 +215,42 @@ export async function expectReferenceCardOnTopAndFromLabel(page: Page, prefix: '
   await expect(card).toBeHidden();
   await expect(cite).not.toHaveClass(/\bcitation-highlight\b/, { timeout: 5000 });
 }
+
+/**
+ * 番号の刷られていない参考文献の一覧（refs-authoryear.pdf）で、コアが作ったラベルが、マウスを載せなくても項目の先頭に見え、
+ * マウスを載せると参考文献のカードが開くことを確かめる（設計書 9 章「表示の状態」の参考文献の一覧、issue #92）。
+ * ラベルはカードと「本文の引用へ移動」の入り口なので、項目の外で切れたり透明だったりしてはならない。
+ * @param prefix 本文とカードの data-testid の接頭辞。
+ */
+export async function expectGeneratedLabelsVisible(page: Page, prefix: 'viewer' | 'reader'): Promise<void> {
+  const article = page.getByTestId(`${prefix}-article`);
+  const items = article.locator('li.reference-hanging');
+  await expect(items.first()).toBeVisible();
+  // マウスを本文から外し、ホバーで出る見た目に頼らない。
+  await page.mouse.move(0, 0);
+  const count = await items.count();
+  expect(count).toBeGreaterThan(0);
+  for (let i = 0; i < count; i += 1) {
+    const item = items.nth(i);
+    await item.scrollIntoViewIfNeeded();
+    const label = item.locator(':scope > .reference-label');
+    const placed = await label.evaluate((el) => {
+      const li = el.parentElement as HTMLElement;
+      const r = el.getBoundingClientRect();
+      const l = li.getBoundingClientRect();
+      return {
+        opacity: Number(getComputedStyle(el).opacity),
+        insideItem: r.left >= l.left - 0.5 && r.right <= l.right + 0.5,
+        width: r.width,
+        text: (el.textContent ?? '').trim(),
+      };
+    });
+    expect(placed.opacity).toBe(1);
+    expect(placed.insideItem).toBe(true);
+    expect(placed.width).toBeGreaterThan(0);
+    expect(placed.text).toMatch(/^\[.+\]$/);
+  }
+  const link = items.first().getByTestId(`${prefix}-reference-label-link`);
+  await link.hover();
+  await expect(page.getByTestId(`${prefix}-reference-card`)).toBeVisible();
+}

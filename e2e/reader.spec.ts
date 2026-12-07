@@ -10,7 +10,7 @@ import type { BrowserContext, Page } from '@playwright/test';
 import { KEY_TTL_MS, READER_URL, type ReaderToViewerMessage } from '../extension/src/shared/reader-messages.ts';
 import { expect, readerTabRequests, test } from './fixtures.ts';
 import { expectReadableLayout, expectReadableText, waitForConversion } from './layout-checks.ts';
-import { expectReferenceCard, expectReferenceCardOnTopAndFromLabel } from './reference-card-checks.ts';
+import { expectGeneratedLabelsVisible, expectReferenceCard, expectReferenceCardOnTopAndFromLabel } from './reference-card-checks.ts';
 import { expectFootnotes } from './footnote-checks.ts';
 
 /** reader が中身を受け取れないときの文言（設計書 13 章「reader が中身を受け取れない」）。 */
@@ -267,6 +267,18 @@ test.describe('reader（Web ページとして開く）', () => {
     const reader = await openAndShow(context, page);
 
     await expectReferenceCardOnTopAndFromLabel(reader, 'reader');
+  });
+
+  test('reader でも、番号の刷られていない参考文献の一覧では、作ったラベルが項目の先頭にいつも見え、載せると参考文献のカードが開く', async ({
+    context,
+    page,
+    viewerUrl,
+  }) => {
+    test.setTimeout(60_000);
+    await convert(page, viewerUrl, 'refs-authoryear.pdf');
+    const reader = await openAndShow(context, page);
+
+    await expectGeneratedLabelsVisible(reader, 'reader');
   });
 
   test('reader でも、題名の脚注は著者の欄のすぐ下に出て著者名の右肩の記号から飛べ、本文の右肩の番号から脚注のカードが出る', async ({

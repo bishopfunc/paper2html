@@ -425,6 +425,19 @@ fn 行の途中にハイフンを含んで現れる語は行末でもハイフ�
     );
 }
 
+// LLaMA（arXiv 2302.13971v1）の参考文献の `pages 179–` と `190.` が `179– 190` と表示されていた（issue #92、2026-12-07）。
+#[test]
+fn 行末の範囲のダッシュの次の行が数字から始まるなら空白を入れずにつなぐ() {
+    let input = one_column(&[(15, "intelligence, pages 179–"), (0, "190. Another line.")]);
+    let g = single_group(&input);
+    let order = test_flow::reading_order(&input);
+    let words = hyphenated_words(&input, &order);
+    assert_eq!(
+        inline_texts(&inlines(&input, &g, &[], &[], &words)),
+        vec!["intelligence, pages 179–190. Another line."]
+    );
+}
+
 // LLaMA（arXiv 2302.13971v1）の概要の `LLaMA-` と `65B` が `LLaMA- 65B` と表示されていた（issue #87、2026-12-07）。
 #[test]
 fn 次の行が数字から始まるならハイフンを残して空白を入れずにつなぐ() {
