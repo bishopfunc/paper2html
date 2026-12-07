@@ -18,7 +18,6 @@ import {
   REFERENCE_CARD_JUMP,
   REFERENCE_CARD_LABEL,
   referenceItem,
-  referenceLabelText,
   SCHOLAR_QUERY_MAX,
   SCHOLAR_SEARCH_LABEL,
   scholarQuery,
@@ -125,24 +124,17 @@ describe('citationLink と copyReferenceItem', () => {
   });
 });
 
+// コアが番号のない書式の項目に付けた番号（設計書 7 章「参考文献の一覧」）と、番号のない項目。
 const AUTHOR_YEAR = `
 <p>As in <a href="#bib-kim" id="cite-kim">Kim et al. (2018)</a> and <a href="#bib-kim">Kim et al. 2018</a>.</p>
 <ol class="references">
-  <li id="bib-kim">Kim, B., Azevedo, V. Deep fluids. 2018.</li>
-  <li id="bib-lee">Lee, C. Cited only from another item, see <a href="#bib-ng">Ng 2020</a>.</li>
+  <li id="bib-kim"><span class="reference-label">[Kim and Azevedo, 2018]</span>Kim, B. and Azevedo, V. Deep fluids. 2018.</li>
   <li id="bib-ng">Ng, D. Not cited. 2020.</li>
 </ol>`;
 
-describe('referenceLabelText と linkReferenceLabels と citationText', () => {
+describe('linkReferenceLabels と citationText', () => {
   afterEach(() => {
     document.body.innerHTML = '';
-  });
-
-  it('番号のない項目の番号は、本文の引用の文字列から丸括弧を除いて空白をまとめ、角括弧で囲み、引用がなければ順番にする', () => {
-    expect(referenceLabelText('Kim et al. (2018)', 3)).toBe('[Kim et al. 2018]');
-    expect(referenceLabelText(' Kim  and\nThuerey, 2018 ', 1)).toBe('[Kim and Thuerey, 2018]');
-    expect(referenceLabelText(null, 3)).toBe('[3]');
-    expect(referenceLabelText(' () ', 2)).toBe('[2]');
   });
 
   it('番号のある項目では、番号を項目へのリンクにして番号の span の中に入れる', () => {
@@ -155,23 +147,23 @@ describe('referenceLabelText と linkReferenceLabels と citationText', () => {
     expect(document.querySelectorAll('#bib-2 .reference-label')).toHaveLength(1);
   });
 
-  it('番号のない項目では、本文で最初にその項目を指す引用の文字列か順番を、番号の span に入れて先頭に置く', () => {
+  it('コアが付けた著者と年の番号もリンクにし、番号のない項目には本文の引用からも順番からも番号を作らない', () => {
     document.body.innerHTML = `<article id="a">${AUTHOR_YEAR}</article>`;
     linkReferenceLabels(document.getElementById('a') as Element, 'viewer');
-    const label = (id: string) => document.querySelector(`#${id} > .reference-label:first-child > a`);
-    expect(label('bib-kim')?.textContent).toBe('[Kim et al. 2018]');
-    expect(label('bib-kim')?.getAttribute('href')).toBe('#bib-kim');
-    // ほかの項目の中の引用は、本文の引用に数えない。
-    expect(label('bib-ng')?.textContent).toBe('[3]');
-    expect(label('bib-lee')?.textContent).toBe('[2]');
-    expect(squash(document.getElementById('bib-kim')?.textContent ?? null)).toBe('[Kim et al. 2018] Kim, B., Azevedo, V. Deep fluids. 2018.');
-    // 置いた番号は、検索語と「引用をコピー」の文から除く。
-    const kim = document.getElementById('bib-kim') as Element;
-    expect(scholarQuery(kim)).toBe('Kim, B., Azevedo, V. Deep fluids. 2018.');
-    expect(citationText(kim)).toBe('Kim, B., Azevedo, V. Deep fluids. 2018.');
+    const kim = document.querySelector('#bib-kim > .reference-label > a');
+    expect(kim?.textContent).toBe('[Kim and Azevedo, 2018]');
+    expect(kim?.getAttribute('href')).toBe('#bib-kim');
+    // 本文の引用の文字列（Kim et al. (2018)）からは作らない。1 つの一覧の中で番号の形が混ざらないようにするため（issue #85）。
+    expect(document.querySelectorAll('#bib-kim .reference-label')).toHaveLength(1);
+    expect(document.querySelector('#bib-ng .reference-label')).toBeNull();
+    expect(document.querySelector('#bib-ng a')).toBeNull();
+    // 番号は、検索語と「引用をコピー」の文から除く。
+    const item = document.getElementById('bib-kim') as Element;
+    expect(scholarQuery(item)).toBe('Kim, B. and Azevedo, V. Deep fluids. 2018.');
+    expect(citationText(item)).toBe('Kim, B. and Azevedo, V. Deep fluids. 2018.');
   });
 
-  it('返した関数を呼ぶと、リンクを外して元の番号に戻し、置いた番号を除く', () => {
+  it('返した関数を呼ぶと、リンクを外して元の番号に戻す', () => {
     document.body.innerHTML = `<article id="a">${ARTICLE}${AUTHOR_YEAR}</article>`;
     const article = document.getElementById('a') as Element;
     const before = article.innerHTML;

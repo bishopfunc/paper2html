@@ -678,3 +678,148 @@ fn 姓は大文字で始まる文字と_ハイフンと_アポストロフィの
     assert_eq!(name_len(b"Kim\xff"), 3);
     assert_eq!(name_len(b""), 0);
 }
+
+/// ラベルのない参考文献の項目の列（ラベルを作る前）。
+fn unlabeled(bodies: &[&str]) -> Vec<Reference> {
+    bodies
+        .iter()
+        .enumerate()
+        .map(|(k, b)| reference(k + 1, "", b))
+        .collect()
+}
+
+fn labels(refs: &[Reference]) -> Vec<String> {
+    refs.iter()
+        .map(|r| String::from_utf8(r.label.clone()).expect("UTF-8"))
+        .collect()
+}
+
+// LLaMA（arXiv 2302.13971v1）の参考文献の書式（ACL、著者は名を先に書き、年は著者の後ろ）を写す。
+// 本文に引用のある項目とない項目が混ざっても、どの項目も著者と年の同じ形のラベルにする（issue #85）。
+#[test]
+fn ラベルのない一覧ではすべての項目を著者と年の同じ形のラベルにする() {
+    let mut refs = unlabeled(&[
+        "Claude E Shannon. 1948. A mathematical theory of communication. The Bell system technical journal, 27(3):379–423.",
+        "Claude E Shannon. 1951. Prediction and entropy of printed english. Bell system technical journal, 30(1):50–64.",
+        "Noam Shazeer. 2020. Glu variants improve transformer. arXiv preprint arXiv:2002.05202.",
+        "Emily Sheng, Kai-Wei Chang, Premkumar Natarajan, and Nanyun Peng. 2019. The woman worked as a babysitter.",
+        "Biao Zhang and Rico Sennrich. 2019. Root mean square layer normalization.",
+        "A. M. Turing. 1950. Computing Machinery and Intelligence. [Oxford University Press, Mind Association].",
+        "Tom B. Brown, Benjamin Mann, Nick Ryder, et al. 2020. Language models are few-shot learners.",
+    ]);
+    label_unlabeled(&mut refs);
+    assert_eq!(
+        labels(&refs),
+        vec![
+            "[Shannon, 1948]",
+            "[Shannon, 1951]",
+            "[Shazeer, 2020]",
+            "[Sheng et al., 2019]",
+            "[Zhang and Sennrich, 2019]",
+            "[Turing, 1950]",
+            "[Brown et al., 2020]",
+        ]
+    );
+}
+
+// fixtures/tex/refs-authoryear.tex の書式（姓を先に書く）。同じ姓と年の項目は同じラベルになる。
+#[test]
+fn 姓を先に書く書式でも著者の数を数えてラベルにする() {
+    let mut refs = unlabeled(&[
+        "Kim, B., Azevedo, V. C., and Thuerey, N. 2018. Deep fluids.",
+        "Lee, J. and Park, A. 2019. Another title.",
+        "Park, A. 2020a. The first paper of the year.",
+        "Chen, X. 2021. A paper by one Chen.",
+        "Chen, Y. 2021. A paper by another Chen.",
+        "Smith, J. & Jones, K. (2017). Ampersand.",
+    ]);
+    label_unlabeled(&mut refs);
+    assert_eq!(
+        labels(&refs),
+        vec![
+            "[Kim et al., 2018]",
+            "[Lee and Park, 2019]",
+            "[Park, 2020a]",
+            "[Chen, 2021]",
+            "[Chen, 2021]",
+            "[Smith and Jones, 2017]",
+        ]
+    );
+}
+
+#[test]
+fn 姓か年の取れない項目が_1_つでもあれば一覧のすべてを順番のラベルにする() {
+    let mut refs = unlabeled(&[
+        "Claude E Shannon. 1948. A mathematical theory of communication.",
+        "Anonymous web page without a year.",
+        "Noam Shazeer. 2020. Glu variants improve transformer.",
+    ]);
+    label_unlabeled(&mut refs);
+    assert_eq!(labels(&refs), vec!["[1]", "[2]", "[3]"]);
+}
+
+#[test]
+fn 刷られたラベルのある一覧のラベルは変えない() {
+    let mut refs = vec![
+        reference(1, "[1]", "Claude E Shannon. 1948. A mathematical theory."),
+        reference(2, "[2]", "Noam Shazeer. 2020. Glu variants."),
+    ];
+    label_unlabeled(&mut refs);
+    assert_eq!(labels(&refs), vec!["[1]", "[2]"]);
+}
+
+// ACL の書式の著者が 1 人の項目は、最初の `,` が誌名の後ろにある。文の終わりで切らないと姓が取れず、
+// 本文の `(Shannon, 1948)` や `Shazeer (2020)` がリンクにならなかった（issue #85）。
+#[test]
+fn 著者が_1_人の_acl_の書式の項目も本文の著者と年の引用からリンクにする() {
+    let refs = unlabeled(&[
+        "Claude E Shannon. 1948. A mathematical theory of communication. The Bell system technical journal, 27(3):379–423.",
+        "Noam Shazeer. 2020. Glu variants improve transformer. arXiv preprint arXiv:2002.05202.",
+        "A. M. Turing. 1950. Computing Machinery and Intelligence. [Oxford University Press, Mind Association].",
+    ]);
+    let mut doc = doc_with("(Shannon, 1948), Shazeer (2020) and Turing (1950).", refs);
+    link(&mut doc);
+    let b = |n: &str| id(IdKind::Bib, n);
+    assert_eq!(
+        paragraph(&doc),
+        &vec![
+            text("("),
+            link_to("Shannon, 1948", b("1")),
+            text("), "),
+            link_to("Shazeer (2020)", b("2")),
+            text(" and "),
+            link_to("Turing (1950)", b("3")),
+            text("."),
+        ]
+    );
+}
+
+// `J.-Y. Zhu` のようなハイフンでつないだイニシャルの後ろの `. ` は文の終わりとみなさない。
+// 文の終わりとみなすと最初の著者の姓が取れず、本文の `Zhu et al. (2017)` がリンクにならず、一覧のすべてが順番のラベルになる。
+#[test]
+fn ハイフンでつないだイニシャルの後ろでは文の終わりとみなさない() {
+    let body = b"J.-Y. Zhu, T. Park, P. Isola, and A. A. Efros. Unpaired image translation. In ICCV, 2017.";
+    assert_eq!(first_surname(body), Some(b"Zhu".to_vec()));
+    let mut refs = unlabeled(&[
+        "J.-Y. Zhu, T. Park, P. Isola, and A. A. Efros. Unpaired image translation. In ICCV, 2017.",
+        "M.-H. Yang and N. Ahuja. Face detection. In CVPR, 2000.",
+    ]);
+    label_unlabeled(&mut refs);
+    assert_eq!(
+        labels(&refs),
+        vec!["[Zhu et al., 2017]", "[Yang and Ahuja, 2000]"]
+    );
+}
+
+// 名を先に書き、著者を `&` で区切る項目でも、最初の著者の姓を `&` の前で取る。
+// `&` で切らないと 2 人目の姓を最初の姓と読み、`[Jones and Jones, 2020]` になっていた（PR #89 のレビュー）。
+#[test]
+fn 名を先に書き_and_記号で区切る項目でも最初の著者の姓を取る() {
+    assert_eq!(
+        first_surname(b"John Smith & Jane Jones. 2020. A title."),
+        Some(b"Smith".to_vec())
+    );
+    let mut refs = unlabeled(&["John Smith & Jane Jones. 2020. A title."]);
+    label_unlabeled(&mut refs);
+    assert_eq!(labels(&refs), vec!["[Smith and Jones, 2020]"]);
+}
