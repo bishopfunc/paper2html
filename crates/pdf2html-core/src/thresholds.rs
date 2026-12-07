@@ -102,6 +102,14 @@ pub const WRAP_CAPTION_GAP: Ratio = Ratio::new(2, 1);
 pub const BODY_LINE_WIDTH: Ratio = Ratio::new(90, 100);
 /// 本文の段落とみなす、幅の広い行の続く数：2 行以上（同上、提案）。
 pub const BODY_LINE_MIN_RUN: usize = 2;
+/// 証明の終わりの □ の辺の端をそろえる誤差：0.5 pt 以内（手順 11）。
+pub const PROOF_BOX_ALIGN: Coord = PT / 2;
+/// 証明の終わりの □ の外寸の下限：行のフォントサイズの 0.4 倍（手順 11）。
+pub const PROOF_BOX_MIN: Ratio = Ratio::new(4, 10);
+/// 証明の終わりの □ の外寸の上限：行のフォントサイズの 1 倍（手順 11）。amsthm の `\openbox` は 0.675〜0.68 em。
+pub const PROOF_BOX_MAX: Ratio = Ratio::new(1, 1);
+/// 証明の終わりの □ の下端と行のベースラインの差：行のフォントサイズの 0.2 倍以内（手順 11）。
+pub const PROOF_BOX_BASELINE: Ratio = Ratio::new(2, 10);
 
 // --- 7 章「目次と見出し」 ---
 
