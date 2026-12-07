@@ -712,10 +712,42 @@ fn 外接矩形が上の見出しとキャプションの下まで広がって�
     let figs = find_figures(&input, &order, BODY);
     assert_eq!(figs.len(), 1);
     let r = figs[0].rect;
+    let margin = Coord::try_from(thresholds::FIGURE_CLIP_TEXT_MARGIN.of(BODY)).expect("余白");
     assert_eq!(
         (r.x, r.y, r.right(), r.bottom()),
-        (72 * PT, heading.bbox.bottom(), 372 * PT, cap.bbox.y)
+        (
+            72 * PT,
+            heading.bbox.bottom(),
+            372 * PT,
+            cap.bbox.y - margin
+        )
     );
+}
+
+#[test]
+fn キャプションの上を探した図の範囲はキャプションの上端から少し上で切る() {
+    // 図の白い背景の矩形がキャプションの上端まで広がる。字のインクは字形の上端より少し上に出ることがあり、
+    // 上端でちょうど切ると、描いた図の下端にキャプションの字の頭が写る。
+    let mut b = PageBuilder::new(1);
+    let cap = b.line(0, 72, 250, 10, "Figure 1: A curve.");
+    let lines = join(vec![vec![cap.clone()], body_lines(&mut b, 0, 270, 5)]);
+    b.column(0, lines);
+    b.path(
+        0,
+        Rect {
+            x: 72 * PT,
+            y: 60 * PT,
+            w: 300 * PT,
+            h: cap.bbox.y - 60 * PT,
+        },
+    );
+    let (input, order) = b.finish();
+    let figs = find_figures(&input, &order, BODY);
+    assert_eq!(figs.len(), 1);
+    let margin = Coord::try_from(thresholds::FIGURE_CLIP_TEXT_MARGIN.of(BODY)).expect("余白");
+    assert!(margin > 0);
+    assert_eq!(figs[0].rect.bottom(), cap.bbox.y - margin);
+    assert_eq!(figs[0].rect.y, 60 * PT);
 }
 
 #[test]
@@ -787,6 +819,23 @@ fn キャプションの下を探した図の範囲はキャプションの下�
     assert_eq!(figs.len(), 1);
     let r = figs[0].rect;
     assert_eq!((r.y, r.bottom()), (cap.bbox.bottom(), 200 * PT));
+}
+
+#[test]
+fn キャプションの下を探した図の範囲は下の仕切りの行の上端から少し上で切る() {
+    // キャプションの下の曲線の外接矩形が、下は本文の行の中まで広がる。
+    let mut b = PageBuilder::new(1);
+    let cap = b.line(0, 72, 100, 10, "Figure 1: Above the curve.");
+    let body = body_lines(&mut b, 0, 270, 5);
+    let first = body[0].clone();
+    b.column_span(0, join(vec![vec![cap.clone()], body]), 72, 523);
+    b.path(0, rect_pt(72, 110, 300, 170));
+    let (input, order) = b.finish();
+    let figs = find_figures(&input, &order, BODY);
+    assert_eq!(figs.len(), 1);
+    let margin = Coord::try_from(thresholds::FIGURE_CLIP_TEXT_MARGIN.of(BODY)).expect("余白");
+    let r = figs[0].rect;
+    assert_eq!((r.y, r.bottom()), (110 * PT, first.bbox.y - margin));
 }
 
 /// 本文のフォントサイズで段の幅いっぱいに広がる、セルの間に大きな空きのある表の行（`Name` と 3 つの数）。

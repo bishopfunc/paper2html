@@ -672,6 +672,7 @@ impl<'a> PageCtx<'a> {
         let cap = self.captions.get(ci)?;
         let (lo, hi) = self.search_range(ci, dir)?;
         let barriers = || self.barriers(cap.span_left, cap.span_right, ci);
+        let margin = thresholds::FIGURE_CLIP_TEXT_MARGIN.of(self.body_size);
         let (mut top, mut bottom) = match dir {
             // 範囲の端を決めた行（縦の中心が `lo` か `hi` の行）の外接矩形の端まで。
             Direction::Above => (
@@ -680,13 +681,13 @@ impl<'a> PageCtx<'a> {
                     .map(Rect::bottom)
                     .max()
                     .unwrap_or(0),
-                cap.rect.y,
+                clip_coord(i64::from(cap.rect.y) - margin),
             ),
             Direction::Below => (
                 cap.rect.bottom(),
                 barriers()
                     .filter(|b| center_y(b) == hi)
-                    .map(|b| b.y)
+                    .map(|b| clip_coord(i64::from(b.y) - margin))
                     .min()
                     .unwrap_or(self.height),
             ),
@@ -1145,6 +1146,11 @@ fn rect_gap(a: &Rect, b: &Rect) -> i64 {
         .max(i64::from(a.y) - i64::from(b.bottom()))
         .max(0);
     dx.max(dy)
+}
+
+/// `i64` の座標を `Coord` に収める（範囲の外なら端の値にする）。
+fn clip_coord(v: i64) -> Coord {
+    Coord::try_from(v).unwrap_or(if v < 0 { Coord::MIN } else { Coord::MAX })
 }
 
 /// 矩形 `r` を矩形 `clip` に切る。重ならなければ `None`。

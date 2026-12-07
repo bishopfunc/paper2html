@@ -637,6 +637,12 @@ figure {
   object-position: left top;
 }
 
+/* 画像を入れた枠は、枠の面の色を塗らない。
+ * 画像を上と左へ 1 画素より小さくずらすと、枠の下端と右端に画像の覆わない細い帯が残り、枠の面の色が PDF にない薄い線に見えるため。 */
+.figure-frame:has(> .region-image) {
+  background: transparent;
+}
+
 .is-failed {
   display: flex;
   align-items: center;
