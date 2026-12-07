@@ -226,6 +226,74 @@ test.describe('viewer（2 段組みの論文）', () => {
     );
   });
 
+  test('1 行に収まるキャプションは中央に、2 行以上のキャプションは両端にそろえて最後の行を左に置く', async ({
+    page,
+    viewerUrl,
+  }) => {
+    expectPending('figures');
+    await openPaper(page, viewerUrl);
+
+    // 設計書 9 章「図」。行の数は表示の幅で決まるので、本物のブラウザで画面の幅を変えて測る。
+    const measure = (selector: string): Promise<{ caption: DOMRect; parent: DOMRect; lines: number; lastLeft: number }> =>
+      page.evaluate((sel) => {
+        const caption = document.querySelector(sel);
+        const parent = caption?.parentElement;
+        if (!(caption instanceof HTMLElement) || parent == null) throw new Error(`${sel} が見つからない`);
+        const range = document.createRange();
+        range.selectNodeContents(caption);
+        const rects = [...range.getClientRects()].filter((r) => r.width > 0);
+        const tops = [...new Set(rects.map((r) => Math.round(r.top)))].sort((a, b) => a - b);
+        const lastTop = tops[tops.length - 1] ?? 0;
+        const lastLeft = Math.min(...rects.filter((r) => Math.round(r.top) === lastTop).map((r) => r.left));
+        return {
+          caption: caption.getBoundingClientRect().toJSON() as DOMRect,
+          parent: parent.getBoundingClientRect().toJSON() as DOMRect,
+          lines: tops.length,
+          lastLeft,
+        };
+      }, selector);
+
+    // 1280 px：表 1 のキャプションは 1 行で、figure より狭い箱が figure の中央に来る。
+    const single = await measure('#tab-1 figcaption');
+    expect(single.lines).toBe(1);
+    expect(single.caption.width).toBeLessThan(single.parent.width - 20);
+    const center = (r: DOMRect): number => r.left + r.width / 2;
+    expect(Math.abs(center(single.caption) - center(single.parent))).toBeLessThanOrEqual(1);
+
+    // 700 px（40rem より広い）：図 1 のキャプションは 2 行以上になり、箱は figure の幅いっぱいで、最後の行は左端から始まる。
+    await page.setViewportSize({ width: 700, height: 800 });
+    const multi = await measure('#fig-1 figcaption');
+    expect(multi.lines).toBeGreaterThanOrEqual(2);
+    expect(Math.abs(multi.caption.width - multi.parent.width)).toBeLessThanOrEqual(1);
+    expect(Math.abs(multi.lastLeft - multi.caption.left)).toBeLessThanOrEqual(1);
+  });
+
+  test('図の画像の左上を画面の画素の格子に合わせ、画面の幅が変わっても合わせ直す', async ({ page, viewerUrl }) => {
+    expectPending('figures');
+    await openPaper(page, viewerUrl);
+
+    // 設計書 7 章「描く画素数」。端数の位置に置いた画像は Chromium がぼかして縮めるので、本物のブラウザで位置を測る。
+    const img = page.locator('#fig-1 img.region-image');
+    await img.scrollIntoViewIfNeeded();
+    await expect(img).toHaveCount(1, { timeout: 15_000 });
+    const offGrid = (): Promise<number[]> =>
+      img.evaluate((el) => {
+        const r = el.getBoundingClientRect();
+        const frame = el.parentElement?.getBoundingClientRect();
+        const dpr = window.devicePixelRatio;
+        const frac = (v: number): number => Math.abs(v * dpr - Math.round(v * dpr));
+        // 画像のずらしは 1 画素より小さく、枠の外へは出さない向き（左と上）。
+        const shift = frame === undefined ? 0 : Math.max(frame.left - r.left, frame.top - r.top);
+        return [frac(r.left + window.scrollX), frac(r.top + window.scrollY), shift];
+      });
+    for (const width of [1280, 1111, 1600, 1601]) {
+      await page.setViewportSize({ width, height: 800 });
+      await expect.poll(offGrid).toEqual([expect.closeTo(0, 2), expect.closeTo(0, 2), expect.any(Number)]);
+      const [, , shift] = await offGrid();
+      expect(shift).toBeLessThan(1);
+    }
+  });
+
   test('booktabs の表を、見出しの行とデータの行をもつ HTML の表として表示する', async ({ page, viewerUrl }) => {
     expectPending('tables');
     await openPaper(page, viewerUrl);

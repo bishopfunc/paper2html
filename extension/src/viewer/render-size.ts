@@ -24,9 +24,28 @@ export function figureDisplayWidth(rectWidthUnits: number, columnWidthPx: number
   return Math.min(unitsToCssPx(rectWidthUnits), columnWidthPx);
 }
 
+/**
+ * 図の表示の幅と高さを、CSS px の整数にそろえる（設計書 7 章「描く画素数」）。描けない値なら null。
+ * 幅は表示の幅を切り捨て、高さは範囲の縦横の比から求めて四捨五入する。
+ * 枠の幅と高さが整数でないと、ブラウザーは枠の位置の端数によって画像を 1 px ずつ違う大きさに縮めて描き、
+ * 2 倍で描いた画像をちょうど 2 分の 1 に縮められず、細い線と小さな文字がぼやけるため（DPO の図 3、2026-12-07）。
+ */
+export function snapDisplaySize(
+  displayWidth: number,
+  rectWidth: number,
+  rectHeight: number,
+): { width: number; height: number } | null {
+  if (!isPositive(displayWidth) || !isPositive(rectWidth) || !isPositive(rectHeight)) return null;
+  const width = Math.max(1, Math.floor(displayWidth));
+  const height = Math.max(1, Math.round((width * rectHeight) / rectWidth));
+  return { width, height };
+}
+
 export interface RenderSizeInput {
   /** 表示の幅（CSS px）。 */
   displayWidth: number;
+  /** 表示の高さ（CSS px）。図は snapDisplaySize でそろえた高さを渡す。省くか null なら、範囲の縦横の比から求める。 */
+  displayHeight?: number | null;
   /** 範囲の幅と高さ（1/64 pt）。縦横の比だけを使う。 */
   rectWidth: number;
   rectHeight: number;
@@ -47,8 +66,11 @@ export function renderSize(input: RenderSizeInput): { width: number; height: num
     Number.isFinite(input.devicePixelRatio) && input.devicePixelRatio > 0
       ? Math.min(input.devicePixelRatio, MAX_DEVICE_PIXEL_RATIO)
       : 1;
-  let width = displayWidth * Math.max(dpr, MIN_RENDER_SCALE);
-  let height = (width * rectHeight) / rectWidth;
+  const scale = Math.max(dpr, MIN_RENDER_SCALE);
+  let width = displayWidth * scale;
+  const displayHeight = input.displayHeight ?? null;
+  let height =
+    displayHeight !== null && isPositive(displayHeight) ? displayHeight * scale : (width * rectHeight) / rectWidth;
   const limits: [number, number][] = [[MAX_RENDER_PX, MAX_RENDER_PX]];
   // 元の画素数が正の有限の値でなければ、頭打ちにしない。
   if (pixelCap !== null && isPositive(pixelCap.width) && isPositive(pixelCap.height)) {

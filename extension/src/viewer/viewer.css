@@ -630,6 +630,13 @@ figure {
   background: var(--color-surface);
 }
 
+/* 図の画像は枠の左上に寄せ、shared/dom/pixel-grid.ts が left と top で画面の画素の格子に合わせる（設計書 7 章「描く画素数」）。
+ * 描いた画像の片方の辺は枠より 1〜2 px 短いことがあり、中央に置くと端数が出て、細い線がぼやけるため。 */
+.figure-frame > .region-image {
+  position: relative;
+  object-position: left top;
+}
+
 .is-failed {
   display: flex;
   align-items: center;
@@ -653,13 +660,16 @@ figure {
 
 /* キャプションの字は、PDF のキャプションの字の本文に対する比にする（設計書 9 章「字と図の大きさ」）。
  * 比は shared/dom/paper-sizes.ts が --paper-caption-ratio に入れる。em は figure の字（本文の字）を指す。 */
+/* LaTeX の \caption と同じく、1 行に収まるキャプションは中央に、2 行以上なら両端にそろえて最後の行を左に置く（設計書 9 章「図」）。
+ * 幅を中身の幅に縮め（fit-content）、列より狭ければ左右の auto の余白で中央に置く。2 行以上になれば幅は列いっぱいになる。
+ * 行の数は表示の幅で決まるので、画面の幅が変わっても、そろえ方がそれに従う。 */
 figcaption {
+  width: fit-content;
   margin-top: var(--space-2);
+  margin-inline: auto;
   font-size: calc(var(--paper-caption-ratio, 0.9375) * 1em);
   line-height: var(--line-height-body);
   text-align: justify;
-  /* 1 行に収まる短いキャプションは中央の図の下で中央に、複数行なら最後の行だけを中央にそろえる。 */
-  text-align-last: center;
 }
 
 /* ---- 表 ---- */
@@ -672,11 +682,11 @@ figure:has(> table) {
 }
 
 figure:has(> table) figcaption {
-  margin: 0 0 var(--space-2);
+  margin-block: 0 var(--space-2);
 }
 
 figure:has(> table) table + figcaption {
-  margin: var(--space-2) 0 0;
+  margin-block: var(--space-2) 0;
 }
 
 /* 上下の太い線と、PDF で引いた罫線だけを引く。行の間の表の幅いっぱいの罫線は rule-above、
@@ -913,11 +923,14 @@ figure:has(> table) table + figcaption {
     padding: var(--space-4) var(--space-3) var(--space-5);
   }
 
-  /* 狭い列では両端そろえで語の間が開きすぎるので、左にそろえる。キャプションの最後の行も中央にしない。 */
+  /* 狭い列では両端そろえで語の間が開きすぎるので、左にそろえる。1 行のキャプションも中央にしない。 */
   .article p,
   figcaption {
     text-align: left;
-    text-align-last: auto;
+  }
+
+  figcaption {
+    width: auto;
   }
 
   .equation {

@@ -18,6 +18,7 @@ import type { PdfjsResources } from '../shared/messages.ts';
 import { createCopyTex } from '../shared/dom/copy-tex.ts';
 import { setupReferenceCards } from '../shared/dom/reference-card.ts';
 import { linkAuthorMarks, placeAuthorGrid } from '../shared/dom/author-notes.ts';
+import { createPixelGrid } from '../shared/dom/pixel-grid.ts';
 import { buildArticle, buildToc } from './document-view.ts';
 import { errorMessage, type ViewerError } from './errors.ts';
 import { buildReaderDocument } from './export-reader.ts';
@@ -219,6 +220,7 @@ function afterFirstPaint(): Promise<void> {
 function startRegions(targets: RegionTarget[], client: ExtractClient): RegionRenderer {
   // 描く対象が 1 つ以下なら、同時に描くものがないので、描画の補助の Worker を止める（ADR-0011）。
   if (targets.length < 2) client.stopHelper();
+  const grid = createPixelGrid(ui.article);
   const renderer = new RegionRenderer(targets, {
     render: (request) => client.renderRegion(request),
     createObserver: createViewportObserver,
@@ -239,6 +241,9 @@ function startRegions(targets: RegionTarget[], client: ExtractClient): RegionRen
     requestFrame: (fn) => {
       requestAnimationFrame(fn);
     },
+    alignImages: (images) => {
+      grid.add(images);
+    },
     onIdle: () => {
       // 描いていない図と画像にする数式がなくなったら、Worker を止めて PDF の写しを手放す（設計書 6 章）。
       client.release();
@@ -246,6 +251,7 @@ function startRegions(targets: RegionTarget[], client: ExtractClient): RegionRen
   });
   window.addEventListener('pagehide', () => {
     renderer.dispose();
+    grid.dispose();
     client.release();
   });
   // 抽出のあと、ここまでの待ちの間に開き直しが失敗していたら、onUnavailable は renderer がないので届いていない。
