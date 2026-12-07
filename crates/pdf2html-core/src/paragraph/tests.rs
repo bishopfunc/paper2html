@@ -102,6 +102,23 @@ fn 小さく組んだ数式と本文の大きさの句点だけの段落の最�
 }
 
 #[test]
+fn 本文より大きい括弧を含む行も前後の行と同じ段落にまとめる() {
+    // 大きい括弧の行では、0.85 倍より小さい字形を除くと本文の字形が除かれるので、除く前の最頻値でも比べる。
+    let mut d = Doc::new();
+    d.page(400, 600);
+    d.text("first body line", 50, 100);
+    d.styled("(", 50 * PT, 112 * PT, 14 * PT, REGULAR);
+    d.text("middle body", 58, 112);
+    d.styled(")", 115 * PT, 112 * PT, 14 * PT, REGULAR);
+    d.text("last body line", 50, 124);
+    let input = d.build();
+    assert_eq!(
+        block_texts(&input, &test_flow::blocks(&input)),
+        vec!["first body line (middle body) last body line"]
+    );
+}
+
+#[test]
 fn 本文より小さい字形だけの行は字下げがなくても段落を分ける() {
     let mut d = Doc::new();
     d.page(400, 600);
