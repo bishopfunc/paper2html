@@ -12,6 +12,7 @@ use crate::math::symbols::{self, FontKind, Sym};
 use crate::math::tex::{self, Delim, Node, Tree};
 use crate::thresholds;
 use crate::types::{Coord, Input, MathSpan, Rect};
+use std::collections::BTreeSet;
 
 /// 箱に組む前の要素。
 #[derive(Clone, Copy, Debug)]
@@ -54,6 +55,8 @@ struct Job {
 
 struct Builder<'a> {
     glyphs: Vec<G<'a>>,
+    /// 等幅のフォントの字形の番号（`Input::glyphs` の中の位置）。
+    mono: BTreeSet<usize>,
     rules: Vec<Rect>,
     tree: Tree,
     body: Coord,
@@ -88,8 +91,18 @@ pub(crate) fn build(
     } else {
         10 * crate::types::PT
     };
+    let mono: BTreeSet<usize> = glyphs
+        .iter()
+        .filter(|g| {
+            input
+                .glyph_font(g.id)
+                .is_some_and(|f| crate::authors::mono_font(&f.name))
+        })
+        .map(|g| g.id)
+        .collect();
     let mut b = Builder {
         glyphs,
+        mono,
         rules,
         tree: Tree {
             nodes: vec![Node::Empty],
@@ -272,6 +285,7 @@ fn tree_depth(tree: &Tree) -> usize {
             | Node::Cmd(_)
             | Node::Escaped(_)
             | Node::Text(_)
+            | Node::Mono(_)
             | Node::Sized(..)
             | Node::AlignMark => {}
         }
@@ -1833,7 +1847,7 @@ impl<'a> Builder<'a> {
                         let mut text = Vec::with_capacity(word.len() + 2);
                         // 前の語の `\text{…}` が空白で終わっていれば、空白を重ねない（`\text{higher }\text{ weight}` が 2 つ分空くため）。
                         let after_space = matches!(out.last(), Some(Entry::Node(id))
-                            if matches!(self.tree.nodes.get(*id), Some(Node::Text(t)) if t.last() == Some(&b' ')));
+                            if matches!(self.tree.nodes.get(*id), Some(Node::Text(t) | Node::Mono(t)) if t.last() == Some(&b' ')));
                         if k > 0
                             && gap_before
                             && !after_space
@@ -1845,7 +1859,18 @@ impl<'a> Builder<'a> {
                         if gap_after && ordinary(items.get(k + run)) {
                             text.push(b' ');
                         }
-                        self.alloc(Node::Text(text))
+                        // 等幅のフォントの語（`\texttt{completion}`）は `\texttt{…}` にする。
+                        // `\text{…}` にすると本文の書体で描かれ、PDF の等幅の語と見た目が変わるため
+                        // （LLaMA の 3 章の `P(\texttt{completion}|\texttt{context})`、2026-12-07）。
+                        let mono = items.iter().skip(k).take(run).all(|x| {
+                            self.glyph_of(x)
+                                .is_some_and(|xg| self.mono.contains(&xg.id))
+                        });
+                        self.alloc(if mono {
+                            Node::Mono(text)
+                        } else {
+                            Node::Text(text)
+                        })
                     } else {
                         let mut chars = Vec::with_capacity(word.len());
                         for &b in &word {

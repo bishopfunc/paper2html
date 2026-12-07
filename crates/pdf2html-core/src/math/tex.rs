@@ -48,6 +48,8 @@ pub enum Node {
     Escaped(u8),
     /// `\text{…}` の中身（PDF から来た生の UTF-8。書き出すときにエスケープする）。
     Text(Vec<u8>),
+    /// `\texttt{…}` の中身（等幅のフォントの語。エスケープは [`Node::Text`] と同じ）。
+    Mono(Vec<u8>),
     /// 子を左から順に並べたもの。
     Row(Vec<usize>),
     /// 引数を 1 つ取るコマンドと、その引数（`\mathbb{…}`、`\hat{…}`、`\overline{…}`、`\sqrt{…}` など）。
@@ -112,6 +114,7 @@ pub const COMMANDS: &[(&[u8], u8)] = &[
     (b"begin", CLASS_ORD),
     (b"end", CLASS_ORD),
     (b"text", CLASS_ORD),
+    (b"texttt", CLASS_ORD),
     (b"textbackslash", CLASS_ORD),
     (b"textasciicircum", CLASS_ORD),
     (b"textasciitilde", CLASS_ORD),
@@ -654,8 +657,12 @@ fn push_node(tree: &Tree, node: &Node, stack: &mut Vec<Task>, w: &mut Writer) ->
                 ok = false;
             }
         }
-        Node::Text(t) => {
-            w.command(b"text");
+        Node::Text(t) | Node::Mono(t) => {
+            w.command(if matches!(node, Node::Mono(_)) {
+                b"texttt"
+            } else {
+                b"text"
+            });
             w.byte(b'{');
             let mut escaped = Vec::new();
             push_text_escaped(&mut escaped, t);
