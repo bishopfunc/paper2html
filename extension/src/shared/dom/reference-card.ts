@@ -141,51 +141,25 @@ export function citationBacklinkName(position: number, section: string): string 
 const LABEL_LINK_CLASS = 'reference-label-link';
 
 /**
- * 番号のない項目の先頭に置く番号の文字列。本文の引用のリンクの文字列から丸括弧を除き、空白の続きを 1 つにして角括弧で囲む。
- * 引用の文字列が空になるか、本文に引用がなければ、一覧の中の順番（1 から）を囲む。
+ * 本文の中の参考文献の一覧の項目の番号を、その項目へのリンクにする。
+ * 番号のない書式の項目にもコアが番号を付けて出すので、ここでは番号を作らず、`reference-label` のない項目には何もしない
+ * （設計書 7 章「参考文献の一覧」、issue #85）。返す関数は、リンクを外して番号の文字に戻す。
  */
-export function referenceLabelText(citation: string | null, position: number): string {
-  const text = (citation ?? '').replace(/[()]/g, '').replace(/\s+/g, ' ').trim();
-  return `[${text === '' ? String(position) : text}]`;
-}
-
-/**
- * 本文の中の参考文献の一覧の項目の番号を、その項目へのリンクにする。番号のない項目には、本文の引用と同じ文字列の番号を置く。
- * 返す関数は、リンクを外して番号の文字に戻し、置いた番号を除く。
- */
-export function linkReferenceLabels(
-  article: Element,
-  prefix: string,
-  citations: Map<string, HTMLAnchorElement[]> = collectCitations(article),
-): () => void {
+export function linkReferenceLabels(article: Element, prefix: string): () => void {
   const doc = article.ownerDocument;
   const items = Array.from(article.querySelectorAll<HTMLLIElement>('li[id^="bib-"]')).filter((li) => BIB_ID.test(li.id));
   const undo: (() => void)[] = [];
   for (const li of items) {
-    const href = `#${li.id}`;
+    const label = Array.from(li.children).find((el) => el.classList.contains('reference-label'));
+    if (label === undefined) continue;
     const link = doc.createElement('a');
-    link.href = href;
+    link.href = `#${li.id}`;
     link.className = LABEL_LINK_CLASS;
     link.setAttribute('data-testid', `${prefix}-reference-label-link`);
-    const label = Array.from(li.children).find((el) => el.classList.contains('reference-label'));
-    if (label !== undefined) {
-      link.append(...Array.from(label.childNodes));
-      label.append(link);
-      undo.push(() => {
-        link.replaceWith(...Array.from(link.childNodes));
-      });
-      continue;
-    }
-    const siblings = li.parentElement === null ? [li] : Array.from(li.parentElement.children);
-    link.textContent = referenceLabelText(citations.get(href)?.[0]?.textContent ?? null, siblings.indexOf(li) + 1);
-    const span = doc.createElement('span');
-    span.className = 'reference-label';
-    span.append(link);
-    const space = doc.createTextNode(' ');
-    li.prepend(span, space);
+    link.append(...Array.from(label.childNodes));
+    label.append(link);
     undo.push(() => {
-      span.remove();
-      space.remove();
+      link.replaceWith(...Array.from(link.childNodes));
     });
   }
   return () => {
@@ -430,7 +404,7 @@ export function setupReferenceCards(article: HTMLElement, options: ReferenceCard
   const citations = collectCitations(article);
   const unassignCitationIds = assignCitationIds(citations, options.prefix);
   // 一覧の項目の番号を、本文の引用と同じ操作でカードを開くリンクにする（許可リストで確かめた後の DOM に付ける）。
-  const unlinkLabels = linkReferenceLabels(article, options.prefix, citations);
+  const unlinkLabels = linkReferenceLabels(article, options.prefix);
 
   const abort = new AbortController();
   const { signal } = abort;

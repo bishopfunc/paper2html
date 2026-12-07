@@ -8,7 +8,7 @@ use crate::figures::{decompose_ligatures, is_roman, line_text_normalized, number
 use crate::lines;
 use crate::thresholds;
 use crate::types::{
-    Block, Document, DraftBlock, HeadingInfo, Id, IdKind, Inline, Input, Line, LineGroup,
+    Block, Document, DraftBlock, HeadingInfo, Id, IdKind, Inline, Input, Line, LineGroup, Reference,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -283,6 +283,109 @@ fn split_by_hanging_indent(lines: &[&Line]) -> Option<Vec<RawItem>> {
         }
     }
     Some(items)
+}
+
+/// ラベルのない形式の参考文献の一覧に、同じ形のラベルを付ける（設計書 7 章「参考文献の一覧」、issue #85）。
+///
+/// - 入力：1 つの一覧の項目（書き換える）。
+/// - 出力：なし。どの項目にも刷られたラベルがなければ、すべての項目から著者と年のラベル（`[Kim et al., 2018]`）が
+///   作れるときはそれを、1 つでも作れないときは一覧の中の順番のラベル（`[3]`）を、すべての項目に付ける。
+///   刷られたラベルのある項目が 1 つでもあれば何もしない。
+pub fn label_unlabeled(references: &mut [Reference]) {
+    if references.is_empty() || references.iter().any(|r| !r.label.is_empty()) {
+        return;
+    }
+    let author_years: Option<Vec<Vec<u8>>> = references
+        .iter()
+        .map(|r| author_year_label(&inline_text(&r.body)))
+        .collect();
+    match author_years {
+        Some(labels) => {
+            for (r, inner) in references.iter_mut().zip(labels) {
+                r.label = bracketed(&inner);
+            }
+        }
+        None => {
+            for (k, r) in references.iter_mut().enumerate() {
+                r.label = bracketed((k + 1).to_string().as_bytes());
+            }
+        }
+    }
+}
+
+fn bracketed(inner: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(inner.len() + 2);
+    out.push(b'[');
+    out.extend_from_slice(inner);
+    out.push(b']');
+    out
+}
+
+/// 項目の文から作る著者と年のラベルの中身（`Kim et al., 2018`、`Lee and Park, 2019`、`Park, 2020a`）。
+/// 最初の著者の姓か年が取れなければ `None`。
+fn author_year_label(body: &[u8]) -> Option<Vec<u8>> {
+    let body = body.trim_ascii_start();
+    let first = first_surname(body)?;
+    let (year_at, year) = find_year(body)?;
+    let end = sentence_end(body).map_or(year_at, |e| e.min(year_at));
+    let mut authors = body.get(..end)?;
+    while let Some((&last, rest)) = authors.split_last()
+        && matches!(last, b' ' | b'(' | b',')
+    {
+        authors = rest;
+    }
+    let mut out = first;
+    if authors.windows(5).any(|w| w == b"et al") {
+        out.extend_from_slice(b" et al.");
+    } else if let Some((sep_at, sep_len)) = last_and(authors) {
+        let before = authors.get(..sep_at)?.trim_ascii_end();
+        let before = before.strip_suffix(b",").unwrap_or(before);
+        let commas = before.iter().filter(|&&b| b == b',').count();
+        let surname_first = {
+            let w = name_len(authors);
+            w >= 2 && authors.get(w) == Some(&b',')
+        };
+        let two = commas == 0 || (surname_first && commas == 1);
+        match (two, first_surname(authors.get(sep_at + sep_len..)?)) {
+            (true, Some(second)) => {
+                out.extend_from_slice(b" and ");
+                out.extend_from_slice(&second);
+            }
+            _ => out.extend_from_slice(b" et al."),
+        }
+    }
+    out.extend_from_slice(b", ");
+    out.extend_from_slice(&year);
+    Some(out)
+}
+
+/// 最後の ` and ` か ` & ` の位置と長さ。
+fn last_and(s: &[u8]) -> Option<(usize, usize)> {
+    let and = s.windows(5).rposition(|w| w == b" and ").map(|p| (p, 5));
+    let amp = s.windows(3).rposition(|w| w == b" & ").map(|p| (p, 3));
+    match (and, amp) {
+        (Some(a), Some(b)) => Some(if a.0 > b.0 { a } else { b }),
+        (a, b) => a.or(b),
+    }
+}
+
+/// 文の終わりの `. `（`.` を含まない 2 字以上の語の後ろの `. `）の `.` の位置。
+/// `A. M. Turing` や `J.-Y. Zhu` のイニシャルの後ろでは切らない。
+fn sentence_end(s: &[u8]) -> Option<usize> {
+    let mut start = 0usize;
+    for (i, w) in s.windows(2).enumerate() {
+        if w.first() == Some(&b' ') {
+            start = i + 1;
+        }
+        if w == b". " {
+            let word = s.get(start..i).unwrap_or(&[]);
+            let chars = core::str::from_utf8(word).map_or(word.len(), |t| t.chars().count());
+            if chars >= 2 && !word.contains(&b'.') {
+                return Some(i);
+            }
+        }
+    }
+    None
 }
 
 /// `base` が使われていなければそのまま、使われていれば `--2`、`--3` と続く番号を付けた ID。
@@ -757,13 +860,18 @@ fn year_len(s: &[u8]) -> usize {
 
 /// 項目の本文で最初に現れる年の形の文字列。
 fn first_year(body: &[u8]) -> Option<Vec<u8>> {
+    find_year(body).map(|(_, y)| y)
+}
+
+/// 項目の本文で最初に現れる年の形の文字列と、その位置。
+fn find_year(body: &[u8]) -> Option<(usize, Vec<u8>)> {
     let mut i = 0;
     while i < body.len() {
         let prev_ok = i == 0 || body.get(i - 1).is_some_and(|b| !b.is_ascii_alphanumeric());
         if prev_ok {
             let n = year_len(body.get(i..)?);
             if n > 0 {
-                return body.get(i..i + n).map(<[u8]>::to_vec);
+                return body.get(i..i + n).map(|y| (i, y.to_vec()));
             }
         }
         i += 1;
@@ -772,7 +880,9 @@ fn first_year(body: &[u8]) -> Option<Vec<u8>> {
 }
 
 /// 項目の最初の著者の姓（設計書 7 章「本文の引用」）。
-/// `Kim, B.` のように語と `,` で始まればその語、そうでなければ最初の `,` か ` and ` までの語の並びの最後の語。
+/// `Kim, B.` のように語と `,` で始まればその語、そうでなければ最初の `,` か ` and ` か文の終わりの `. ` までの
+/// 語の並びの最後の語。文の終わりでも切るのは、`Claude E Shannon. 1948. …` のような著者が 1 人の ACL の書式で、
+/// 最初の `,` が誌名の後ろにあるため。
 fn first_surname(body: &[u8]) -> Option<Vec<u8>> {
     let body = body.trim_ascii_start();
     let w = name_len(body);
@@ -784,7 +894,13 @@ fn first_surname(body: &[u8]) -> Option<Vec<u8>> {
         .windows(5)
         .position(|x| x == b" and ")
         .unwrap_or(body.len());
-    let chunk = body.get(..comma.min(and))?.trim_ascii();
+    // 著者の区切りには `&` も使う（author_year_label と同じ）。
+    let amp = body
+        .windows(3)
+        .position(|x| x == b" & ")
+        .unwrap_or(body.len());
+    let end = sentence_end(body).unwrap_or(body.len());
+    let chunk = body.get(..comma.min(and).min(amp).min(end))?.trim_ascii();
     let last = chunk.rsplit(|&b| b == b' ').next()?;
     let w = name_len(last);
     (w >= 2 && w == last.len()).then(|| last.to_vec())

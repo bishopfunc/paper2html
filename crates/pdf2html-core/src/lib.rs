@@ -518,6 +518,14 @@ impl Builder<'_> {
                 body,
             });
         }
+        // ラベルのない形式の一覧には、項目の文からそろった形のラベルを付ける（設計書 7 章「参考文献の一覧」）。
+        // 項目の文が要るので、本文を組み立てた後に付ける。
+        if let Some(added) = indices
+            .first()
+            .and_then(|&start| self.doc.references.get_mut(start..))
+        {
+            refs::label_unlabeled(added);
+        }
         Block::References(indices)
     }
 
