@@ -857,9 +857,10 @@ figure:has(> table) table + figcaption {
   font-variant-numeric: tabular-nums;
 }
 
-/* 項目の番号から項目自身へのリンク（shared/dom/reference-card.ts）は、PDF の番号と同じ文字の色のままにし、ホバーで初めてリンクの見た目にする。 */
+/* 項目の番号から項目自身へのリンク（shared/dom/reference-card.ts）は、参考文献のカードを開く入り口なので、
+ * 本文の引用と同じリンクの色にし、下線はホバーとフォーカスで引く（設計書 9 章「表示の状態」の参考文献の一覧、issue #94）。 */
 .article .reference-label a {
-  color: inherit;
+  color: var(--color-accent);
   text-decoration: none;
 }
 
@@ -870,8 +871,8 @@ figure:has(> table) table + figcaption {
 }
 
 /* ラベルの刷られていない項目は、1 行目を左端から始めて 2 行目からを下げる。
- * コアが作ったラベルは、参考文献のカードと「本文の引用へ移動」の入り口なので、項目の先頭にいつも置く。
- * PDF に刷られた文と見分けられるよう、刷られたラベルより小さく淡い字にする（設計書 9 章「表示の状態」の参考文献の一覧）。 */
+ * コアが作ったラベルは、参考文献のカードと「本文の引用へ移動」の入り口なので、刷られたラベルと同じ字で項目の先頭にいつも置く
+ * （設計書 9 章「表示の状態」の参考文献の一覧）。 */
 .references li.reference-hanging {
   padding-left: var(--reference-hang);
   text-indent: calc(-1 * var(--reference-hang));
@@ -880,8 +881,6 @@ figure:has(> table) table + figcaption {
 .reference-hanging > .reference-label {
   min-width: 0;
   margin-right: var(--space-2);
-  color: var(--color-text-muted);
-  font-size: var(--font-size-xs);
   white-space: nowrap;
 }
 
