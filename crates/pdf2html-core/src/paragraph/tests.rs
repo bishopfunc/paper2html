@@ -425,6 +425,19 @@ fn 行の途中にハイフンを含んで現れる語は行末でもハイフ�
     );
 }
 
+// LLaMA（arXiv 2302.13971v1）の概要の `LLaMA-` と `65B` が `LLaMA- 65B` と表示されていた（issue #87、2026-12-07）。
+#[test]
+fn 次の行が数字から始まるならハイフンを残して空白を入れずにつなぐ() {
+    let input = one_column(&[(15, "and LLaMA-"), (0, "65B is competitive.")]);
+    let g = single_group(&input);
+    let order = test_flow::reading_order(&input);
+    let words = hyphenated_words(&input, &order);
+    assert_eq!(
+        inline_texts(&inlines(&input, &g, &[], &[], &words)),
+        vec!["and LLaMA-65B is competitive."]
+    );
+}
+
 #[test]
 fn ハイフンの前が_1_文字か次の行が大文字ならハイフンを除かない() {
     let input = one_column(&[

@@ -894,7 +894,7 @@ struct HyphenSplit {
 }
 
 /// 手順 10 の後半：行 `line` の最後のハイフンを除いて次の行 `next` とつなぐか、ハイフンを残してつなぐか。
-/// ハイフンの前が 2 文字以上の英字で、次の行が小文字から始まるときか、次の行が大文字から始まり、
+/// ハイフンの前が 2 文字以上の英字で、次の行が小文字か数字（ハイフンを残す）から始まるときか、次の行が大文字から始まり、
 /// つないだ語が語の途中に大文字のある語として文書のほかの場所に現れるとき（ハイフンを除く）だけ `Some` を返す。
 ///
 /// ハイフンの前の語は、行の文字列（空白は字形の隙間で入れたもの）でハイフンの直前から前へ英字をたどり、
@@ -947,6 +947,15 @@ fn hyphen_split(
             });
         }
         return None;
+    }
+    if next_text.chars().next().is_some_and(|c| c.is_ascii_digit()) {
+        // `LLaMA-` と `65B` のように、次の行が数字から始まるなら、型番や版の名前の一部なので、
+        // ハイフンを残して空白を入れずにつなぐ（設計書 7 章の 10）。
+        return Some(HyphenSplit {
+            before: before_glyphs,
+            hyphen,
+            remove: false,
+        });
     }
     if !next_text.chars().next().is_some_and(char::is_lowercase) {
         return None;
