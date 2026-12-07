@@ -1235,7 +1235,7 @@ fn cases_の下の行の連なりから離れた別行数式は_cases_にまと�
 
 /// 子が自分より前の箱だけを指す、無作為な箱の木。
 fn arbitrary_tree() -> impl Strategy<Value = Tree> {
-    let node = (0u8..14, any::<u8>(), any::<u16>(), ".{0,6}", any::<u64>());
+    let node = (0u8..15, any::<u8>(), any::<u16>(), ".{0,6}", any::<u64>());
     prop::collection::vec(node, 1..40).prop_map(|specs| {
         let mut nodes: Vec<Node> = Vec::new();
         for (k, (kind, byte, cmd, text, pick)) in specs.into_iter().enumerate() {
@@ -1264,6 +1264,7 @@ fn arbitrary_tree() -> impl Strategy<Value = Tree> {
                     10 => Node::Aligned(vec![child(1), child(2)]),
                     11 => Node::Cases(vec![child(1), child(2)]),
                     12 => Node::Overset(child(1), child(2)),
+                    13 => Node::Mono(text.into_bytes()),
                     _ => Node::AlignMark,
                 }
             };
@@ -1439,6 +1440,43 @@ fn times_の語の句読点とハイフンは_text_の語に入れる() {
     let times = add_times(&mut b);
     put(&mut b, "GPU-h", times, 1000, 1000, 100);
     assert_eq!(b.assemble(false).as_deref(), Ok("\\text{GPU-h}"));
+}
+
+#[test]
+fn 等幅のフォントの語は_texttt_にする() {
+    // LLaMA の `$P(\texttt{completion}|\texttt{context})$`（2026-12-07）。
+    let mut b = B::new();
+    b.input.fonts.push(Font {
+        name: b"CMTT7".to_vec(),
+        flags: 0,
+        math_class: MathClass::None,
+    });
+    let tt = b.input.fonts.len() - 1;
+    b.g("P", CMMI, 1000, 1000, 100);
+    b.g("(", CMR, 1050, 1000, 100);
+    put(&mut b, "word", tt, 1100, 1000, 100);
+    b.g("|", CMSY, 1300, 1000, 100);
+    put(&mut b, "ctx", tt, 1350, 1000, 100);
+    b.g(")", CMR, 1500, 1000, 100);
+    assert_eq!(
+        b.assemble(false).as_deref(),
+        Ok("P(\\texttt{word}|\\texttt{ctx})")
+    );
+}
+
+#[test]
+fn 等幅のフォントの語の前後の空白は_texttt_の中に入れる() {
+    let mut b = B::new();
+    b.input.fonts.push(Font {
+        name: b"CMTT10".to_vec(),
+        flags: 0,
+        math_class: MathClass::None,
+    });
+    let tt = b.input.fonts.len() - 1;
+    b.g("x", CMMI, 1000, 1000, 100);
+    put(&mut b, "if", tt, 1100, 1000, 100);
+    b.g("y", CMMI, 1250, 1000, 100);
+    assert_eq!(b.assemble(false).as_deref(), Ok("x\\texttt{ if }y"));
 }
 
 #[test]
