@@ -164,6 +164,10 @@ export async function expectReferenceCardOnTopAndFromLabel(page: Page, prefix: '
   await item.click();
   await expect(card).toBeHidden();
 
+  // 刷られた番号も、項目の文と同じ字で、本文の引用と同じリンクの色にする。
+  await page.mouse.move(0, 0);
+  await expectLabelLikeLink(page, prefix, '#bib-2');
+
   // 項目の番号のリンクに載せると、その項目のカードが開き、「項目へ移動」は出ない。
   await expect(label).toHaveText('[2]');
   await expect(label).toHaveAttribute('href', '#bib-2');
@@ -217,6 +221,31 @@ export async function expectReferenceCardOnTopAndFromLabel(page: Page, prefix: '
 }
 
 /**
+ * 参考文献の一覧の項目 item の先頭のラベルのリンクが、項目の文と同じ大きさと書体で、本文の引用と同じリンクの色であることを確かめる
+ * （設計書 9 章「表示の状態」の参考文献の一覧、issue #94）。
+ */
+async function expectLabelLikeLink(page: Page, prefix: 'viewer' | 'reader', itemSelector: string): Promise<void> {
+  const article = page.getByTestId(`${prefix}-article`);
+  const style = await article.evaluate((root, sel) => {
+    const li = root.querySelector<HTMLElement>(sel);
+    const link = li?.querySelector<HTMLElement>(':scope > .reference-label a');
+    const cite = root.querySelector<HTMLElement>('p a[href^="#bib-"]');
+    if (!li || !link || !cite) return null;
+    const l = getComputedStyle(li);
+    const a = getComputedStyle(link);
+    return {
+      size: [a.fontSize, l.fontSize],
+      family: [a.fontFamily, l.fontFamily],
+      color: [a.color, getComputedStyle(cite).color],
+    };
+  }, itemSelector);
+  expect(style).not.toBeNull();
+  expect(style?.size[0]).toBe(style?.size[1]);
+  expect(style?.family[0]).toBe(style?.family[1]);
+  expect(style?.color[0]).toBe(style?.color[1]);
+}
+
+/**
  * 番号の刷られていない参考文献の一覧（refs-authoryear.pdf）で、コアが作ったラベルが、マウスを載せなくても項目の先頭に見え、
  * マウスを載せると参考文献のカードが開くことを確かめる（設計書 9 章「表示の状態」の参考文献の一覧、issue #92）。
  * ラベルはカードと「本文の引用へ移動」の入り口なので、項目の外で切れたり透明だったりしてはならない。
@@ -250,6 +279,7 @@ export async function expectGeneratedLabelsVisible(page: Page, prefix: 'viewer' 
     expect(placed.width).toBeGreaterThan(0);
     expect(placed.text).toMatch(/^\[.+\]$/);
   }
+  await expectLabelLikeLink(page, prefix, 'li.reference-hanging');
   const link = items.first().getByTestId(`${prefix}-reference-label-link`);
   await link.hover();
   await expect(page.getByTestId(`${prefix}-reference-card`)).toBeVisible();
