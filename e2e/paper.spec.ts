@@ -294,6 +294,21 @@ test.describe('viewer（2 段組みの論文）', () => {
     }
   });
 
+  test('画像を入れた図の枠は面の色を塗らず、画像をずらした端に薄い線を残さない', async ({ page, viewerUrl }) => {
+    expectPending('figures');
+    await openPaper(page, viewerUrl);
+
+    // 設計書 7 章「描く画素数」。画像を上と左へずらした枠の端に、枠の面の色の帯が見えないことを本物の CSS で確かめる。
+    const img = page.locator('#fig-1 img.region-image');
+    await img.scrollIntoViewIfNeeded();
+    await expect(img).toHaveCount(1, { timeout: 15_000 });
+    const background = await img.evaluate((el) => {
+      const frame = el.parentElement;
+      return frame === null ? null : getComputedStyle(frame).backgroundColor;
+    });
+    expect(background).toBe('rgba(0, 0, 0, 0)');
+  });
+
   test('booktabs の表を、見出しの行とデータの行をもつ HTML の表として表示する', async ({ page, viewerUrl }) => {
     expectPending('tables');
     await openPaper(page, viewerUrl);
