@@ -475,6 +475,69 @@ fn 大きさの分かる_cmex_の括弧は対になっても大きさを決め�
 }
 
 #[test]
+fn 大きさの分かる_cmex_の括弧の前に隙間があれば対を_mathinner_で囲む() {
+    // DPO の式 (7) の `\log\sigma\left( … \right)`：σ と大きい `(` の間に、TeX の Inner の原子の前の細い空白がある。
+    let mut b = B::new();
+    b.g("a", CMMI, 1000, 1000, 100);
+    b.g("\u{10}", CMEX, 1070, 960, 100);
+    b.g("b", CMMI, 1120, 1000, 100);
+    b.g("\u{11}", CMEX, 1170, 960, 100);
+    assert_eq!(
+        b.assemble(true).as_deref(),
+        Ok("a\\mathinner{\\Bigl(b\\Bigr)}")
+    );
+}
+
+#[test]
+fn 大きさの分かる_cmex_の括弧の後に隙間があれば対を_mathinner_で囲む() {
+    let mut b = B::new();
+    b.g("\u{10}", CMEX, 1000, 960, 100);
+    b.g("b", CMMI, 1050, 1000, 100);
+    b.g("\u{11}", CMEX, 1100, 960, 100);
+    b.g("a", CMMI, 1170, 1000, 100);
+    assert_eq!(
+        b.assemble(true).as_deref(),
+        Ok("\\mathinner{\\Bigl(b\\Bigr)}a")
+    );
+}
+
+#[test]
+fn 大きさの分かる_cmex_の括弧の前後に隙間がなければ_mathinner_で囲まない() {
+    // `f\bigl(x\bigr)` のように書いた式は、普通の記号と区切りの間に空白がない。
+    let mut b = B::new();
+    b.g("a", CMMI, 1000, 1000, 100);
+    b.g("\u{10}", CMEX, 1055, 960, 100);
+    b.g("b", CMMI, 1105, 1000, 100);
+    b.g("\u{11}", CMEX, 1155, 960, 100);
+    b.g("c", CMMI, 1210, 1000, 100);
+    assert_eq!(b.assemble(true).as_deref(), Ok("a\\Bigl(b\\Bigr)c"));
+}
+
+#[test]
+fn 大きさの分かる_cmex_の括弧の隣が演算の記号なら隙間があっても_mathinner_で囲まない() {
+    // 演算の記号の前後には、区切りが Open と Close の原子でも Inner の原子でも同じ空白が入り、隙間から見分けられない。
+    let mut b = B::new();
+    b.g("\u{10}", CMEX, 1000, 960, 100);
+    b.g("b", CMMI, 1050, 1000, 100);
+    b.g("\u{11}", CMEX, 1100, 960, 100);
+    b.g("+", CMR, 1170, 1000, 100);
+    b.g("c", CMMI, 1240, 1000, 100);
+    assert_eq!(b.assemble(true).as_deref(), Ok("\\Bigl(b\\Bigr) + c"));
+}
+
+#[test]
+fn 大きさの分かる_cmex_の括弧の片側に隙間がなければ他方に隙間があっても_mathinner_で囲まない() {
+    // `a\bigl(b\bigr)\,c` のように、左の普通の記号と区切りが接していれば、元の TeX は `\left` ではない。
+    let mut b = B::new();
+    b.g("a", CMMI, 1000, 1000, 100);
+    b.g("\u{10}", CMEX, 1055, 960, 100);
+    b.g("b", CMMI, 1105, 1000, 100);
+    b.g("\u{11}", CMEX, 1155, 960, 100);
+    b.g("c", CMMI, 1230, 1000, 100);
+    assert_eq!(b.assemble(true).as_deref(), Ok("a\\Bigl(b\\Bigr)c"));
+}
+
+#[test]
 fn 大きさの分からない_cmex_の波括弧が対になれば_left_と_right_にする() {
     // ToUnicode のある PDF では、CMEX の `{` と `}` は U+007B と U+007D で、大きさが分からない。
     let mut b = B::new();
