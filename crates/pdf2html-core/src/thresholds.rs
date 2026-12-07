@@ -191,7 +191,9 @@ pub const CASES_COLUMN_GAP: Ratio = Ratio::new(4, 5);
 
 /// 図の外接矩形に足す行の断片の隙間：本文のフォントサイズの 1.0 倍以内（提案）。
 pub const FIGURE_LABEL_GAP: Ratio = Ratio::new(1, 1);
-/// 図の要素を切る矩形の縦の端を、キャプションと仕切りの行の外接矩形から離す量：本文のフォントサイズの 0.1 倍。
+/// 図の要素を切る矩形の縦の端を、キャプションと仕切りの行の外接矩形から離す量：本文のフォントサイズの 0.1 倍
+/// （Attention、LLaMA、DPO の論文の PDF で決めた値、2026-12-07。設計書 7 章「図の範囲」）。
+/// この帯の中にだけある要素（図の下端の横線など）は図に入らない。
 pub const FIGURE_CLIP_TEXT_MARGIN: Ratio = Ratio::new(1, 10);
 /// 図の外接矩形に行の断片を足す回数：2 回まで（2 回目は 1 回目に足した断片まで含めた矩形から測る）。
 pub const FIGURE_LABEL_PASSES: usize = 2;
