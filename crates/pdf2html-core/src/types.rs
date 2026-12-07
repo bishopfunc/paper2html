@@ -546,6 +546,8 @@ pub enum Inline {
         bold: bool,
         /// 斜体か。
         italic: bool,
+        /// 等幅のフォントの字形か（[`crate::authors::mono_font`]）。メール、URL、コードを等幅で出すため。
+        mono: bool,
     },
     /// インライン数式（`Document::math` の中の位置）。
     Math(usize),
@@ -644,11 +646,42 @@ pub struct FigureItem {
     pub alt: Vec<u8>,
 }
 
+/// 表のセルの中身の横のそろえ方（設計書 7 章「HTML の表にする条件」の 7）。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CellAlign {
+    /// 左にそろえる。
+    #[default]
+    Left,
+    /// 中央にそろえる。
+    Center,
+    /// 右にそろえる。
+    Right,
+}
+
+/// 表のセルの周りに引く罫線（設計書 7 章「HTML の表にする条件」の 9）。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CellRules {
+    /// 左の縦の罫線。
+    pub left: bool,
+    /// 右の縦の罫線。
+    pub right: bool,
+    /// 下の、表の幅に届かない水平の罫線（`\cmidrule`）。
+    pub below: bool,
+    /// 下の罫線が、同じ行のほかのセルの下にも続くか（両端を短くしない）。
+    pub below_joined: bool,
+}
+
 /// HTML の表のセル。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TableCell {
     /// 1 以上で、表の列の数以下。
     pub colspan: u32,
+    /// 1 以上で、このセルの行から表の最後の行までの行の数以下。
+    pub rowspan: u32,
+    /// 横のそろえ方。
+    pub align: CellAlign,
+    /// セルの周りの罫線。
+    pub rules: CellRules,
     /// セルの中身。
     pub content: Vec<Inline>,
 }
@@ -658,6 +691,10 @@ pub struct TableCell {
 pub struct TableRow {
     /// 見出しの行（`<thead>`）か。
     pub header: bool,
+    /// 前の行との間に、表の幅いっぱいの罫線があるか。
+    pub rule_above: bool,
+    /// その罫線が太い（0.6 pt 以上）か。
+    pub heavy_rule_above: bool,
     /// セル。
     pub cells: Vec<TableCell>,
 }
@@ -669,8 +706,14 @@ pub struct TableItem {
     pub id: Option<Id>,
     /// キャプション。
     pub caption: Vec<Inline>,
+    /// PDF でキャプションが表の下にあるか（キャプションを表の後ろに書く）。
+    pub caption_below: bool,
     /// 列の数。
     pub columns: u32,
+    /// PDF で行の間隔が詰まっている（行のベースラインの差がフォントサイズの 1.17 倍未満）か。
+    pub compact: bool,
+    /// PDF で表の最初と最後の幅いっぱいの罫線が細い（0.6 pt 未満）か。
+    pub thin_frame: bool,
     /// 行。見出しの行（`header` が真）は先頭にまとめる。
     pub rows: Vec<TableRow>,
 }
@@ -680,6 +723,10 @@ pub struct TableItem {
 pub struct DraftTableRow {
     /// 見出しの行（`<thead>`）か。見出しの行は先頭にまとめる。
     pub header: bool,
+    /// 前の行との間に、表の幅いっぱいの罫線があるか。
+    pub rule_above: bool,
+    /// その罫線が太い（0.6 pt 以上）か。
+    pub heavy_rule_above: bool,
     /// セル。
     pub cells: Vec<DraftTableCell>,
 }
@@ -689,6 +736,12 @@ pub struct DraftTableRow {
 pub struct DraftTableCell {
     /// 1 以上で、表の列の数以下。
     pub colspan: u32,
+    /// 1 以上で、このセルの行から表の最後の行までの行の数以下。
+    pub rowspan: u32,
+    /// 横のそろえ方。
+    pub align: CellAlign,
+    /// セルの周りの罫線。
+    pub rules: CellRules,
     /// セルの中の字形の行（空のセルでは行が空）。
     pub group: LineGroup,
 }
@@ -700,6 +753,10 @@ pub enum TableContent {
     Cells {
         /// 列の数。
         columns: u32,
+        /// PDF で行の間隔が詰まっているか（[`TableItem::compact`]）。
+        compact: bool,
+        /// PDF で表の上下の罫線が細いか（[`TableItem::thin_frame`]）。
+        thin_frame: bool,
         /// 行。セルの中身は、`lib.rs` の流れで [`crate::math::find_inline`]、[`crate::math::assemble`]、
         /// [`crate::paragraph::inlines`] を通して [`Inline`] にする。
         rows: Vec<DraftTableRow>,
@@ -715,6 +772,8 @@ pub struct Reference {
     pub id: Id,
     /// ラベル（`[12]` など。ラベルのない形式では空）。
     pub label: Vec<u8>,
+    /// ラベルが PDF に刷られておらず、コアが作ったものか（[`crate::refs::label_unlabeled`]）。
+    pub label_generated: bool,
     /// 本文。
     pub body: Vec<Inline>,
 }

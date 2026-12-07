@@ -20,12 +20,13 @@
 //! | 7 | [`figures::remove_region_glyphs`] | 同 7 | 図・表・参考文献 |
 //! | 8 | [`tables::build_table`]（図と表は段落より先に Document に入れる。キャプションと表のセルのインライン数式も、ここで 11 の関数で組み立てる） | 7 章「HTML の表にする条件」 | 図・表・参考文献 |
 //! | 9 | [`paragraph::group_blocks`]（中で [`math::find_display`]） | 同 8、9、7 章「別行数式とインライン数式」 | コアの文字の流れ、数式 |
-//! | 10 | [`headings::detect`]、[`headings::front_matter`]、[`headings::assign_ids`] | 7 章「目次と見出し」 | コアの文字の流れ |
+//! | 10 | [`headings::join_wrapped`]、[`headings::detect`]、[`headings::front_matter`]、[`headings::assign_ids`] | 7 章「目次と見出し」 | コアの文字の流れ |
 //! | 10a | [`refs::find_references`]（参考文献の節の行を項目に分ける。項目の本文も 11 の関数で組み立てる。見出しと最後の項目の間の図と表は、見出しの直前の節の末尾に移す） | 7 章「参考文献の一覧」 | 図・表・参考文献 |
 //! | 11 | [`math::find_inline`]、[`math::assemble`]、[`paragraph::inlines`]（段落ごと） | 7 章「数式の TeX 化」、「段組みと読み順の復元」の 10 | 数式、コアの文字の流れ |
 //! | 11a | [`math::find_marks`]（段落ごと。右肩の記号を [`paragraph::inlines`] に渡す） | 7 章「右肩の記号とリンク」 | コアの文字の流れ |
+//! | 11b | [`qed::ends_with_proof_box`]（段落ごと。線で描いた証明の終わりの □ を、段落の終わりの文字にする） | 7 章「段組みと読み順の復元」の 11 | コアの文字の流れ |
 //! | 12 | [`notes::link`]、[`refs::link`] | 7 章「脚注」「参考文献と相互参照のリンク」 | コアの文字の流れ、図・表・参考文献 |
-//! | 13 | [`html::render_document`]、[`output::build`] | 5 章「変換の出力」「HTML のエスケープと許可するタグ」 | 土台 |
+//! | 13 | [`authors::grid`]、[`html::render_authors`]、[`html::render_document`]、[`output::build`] | 5 章「変換の出力」「HTML のエスケープと許可するタグ」 | 土台 |
 //!
 //! しきい値は [`thresholds`]、上限は [`limits`] に集める（設計書 4 章「コアの書き方」）。
 //!
@@ -37,6 +38,7 @@
 //!   Aeneas が扱える書き方にする（設計書 4 章「コアの書き方」、15 章 U14）。
 //!   ほかのモジュールは普通の safe Rust で書いてよい。
 
+pub mod authors;
 pub mod figures;
 pub mod headings;
 pub mod html;
@@ -48,6 +50,7 @@ pub mod notes;
 pub mod order;
 pub mod output;
 pub mod paragraph;
+pub mod qed;
 pub mod refs;
 pub mod tables;
 pub mod thresholds;
@@ -227,17 +230,23 @@ pub fn convert(input: &Input) -> Result<ConvertOutput, ConvertError> {
         figure_block.push(b.push_figure(FigureKind::Figure, IdKind::Figure, region));
     }
     let mut table_block = Vec::with_capacity(table_regions.len());
-    // HTML の表のセルの行。字の大きさ（ConvertOutput の font_sizes）を決めるのに使う。
-    let mut table_lines: Vec<types::Line> = Vec::new();
+    // HTML の表ごとの、セルの行のフォントサイズ。字の大きさ（ConvertOutput の font_sizes）を決めるのに使う。
+    let mut table_sizes: Vec<i32> = Vec::new();
     for (k, region) in table_regions.iter().enumerate() {
         let block = match tables::build_table(input, region, body_size) {
-            TableContent::Cells { columns, rows } => {
-                for row in &rows {
-                    for cell in &row.cells {
-                        table_lines.extend(cell.group.lines.iter().cloned());
-                    }
-                }
-                b.push_table(region, columns, rows)
+            TableContent::Cells {
+                columns,
+                compact,
+                thin_frame,
+                rows,
+            } => {
+                let cell_lines: Vec<&types::Line> = rows
+                    .iter()
+                    .flat_map(|row| row.cells.iter())
+                    .flat_map(|cell| cell.group.lines.iter())
+                    .collect();
+                table_sizes.extend(lines::dominant_line_size(&cell_lines));
+                b.push_table(region, columns, (compact, thin_frame), rows)
             }
             TableContent::Image => {
                 // 画像にする表の範囲の字形だけを、除いた字形として数える（設計書 5 章「コアの型」）。
@@ -250,6 +259,7 @@ pub fn convert(input: &Input) -> Result<ConvertOutput, ConvertError> {
     }
 
     let drafts = paragraph::group_blocks(input, &order, &figure_regions, &table_regions, body_size);
+    let drafts = headings::join_wrapped(input, drafts, body_size);
     let headings_found = headings::detect(input, &drafts, body_size);
     let front = headings::front_matter(input, &drafts, &headings_found, body_size);
 
@@ -378,7 +388,19 @@ pub fn convert(input: &Input) -> Result<ConvertOutput, ConvertError> {
             continue;
         }
         let block = match draft {
-            DraftBlock::Lines(g) => Block::Paragraph(b.inline_content(g)),
+            DraftBlock::Lines(g) => {
+                let mut content = b.inline_content(g);
+                // 線で描いた証明の終わりの □ は字形がないので、段落の終わりに文字として足す（設計書 7 章「段組みと読み順の復元」の 11）。
+                if qed::ends_with_proof_box(input, g) {
+                    content.push(Inline::Text {
+                        text: " □".as_bytes().to_vec(),
+                        bold: false,
+                        italic: false,
+                        mono: false,
+                    });
+                }
+                Block::Paragraph(content)
+            }
             DraftBlock::Footnote(_) => continue,
             DraftBlock::DisplayMath(span) => b.push_display_math(span),
             DraftBlock::Figure(k) => match figure_block.get(*k) {
@@ -404,14 +426,24 @@ pub fn convert(input: &Input) -> Result<ConvertOutput, ConvertError> {
     notes::link(&mut doc, !front.title.is_empty());
     refs::link(&mut doc);
 
-    let html = html::render_document(&doc);
+    // 著者の欄の格子を本文の HTML の先頭に置く（設計書 7 章「題名、著者、概要」の著者の格子）。
+    let author_lines: Vec<&types::Line> = front
+        .authors
+        .iter()
+        .filter_map(|&i| match drafts.get(i) {
+            Some(DraftBlock::Lines(g)) => Some(g.lines.iter()),
+            _ => None,
+        })
+        .flatten()
+        .collect();
+    let mut html = html::render_authors(&authors::grid(input, &author_lines));
+    html.extend(html::render_document(&doc));
     let caption_lines: Vec<&types::Line> =
         all_regions.iter().flat_map(|r| r.caption.iter()).collect();
-    let table_line_refs: Vec<&types::Line> = table_lines.iter().collect();
     let font_sizes = output::FontSizes {
         body: body_size,
         caption: lines::dominant_line_size(&caption_lines),
-        table: lines::dominant_line_size(&table_line_refs),
+        table: tables::common_size(&table_sizes),
     };
     output::build(&doc, html, font_sizes)
 }
@@ -439,6 +471,31 @@ impl Builder<'_> {
             .collect();
         let marks = math::find_marks(self.input, group, self.body_size);
         paragraph::inlines(self.input, group, &refs, &marks, &self.words)
+    }
+
+    /// 表のセルの中身。2 行以上のセル（折り返した見出しをまとめたセル）は、行ごとに組み立てて改行（`\n`）でつなぐ。
+    /// viewer はセルの改行をそのまま改行として表示する（設計書 7 章「HTML の表にする条件」の 5）。
+    fn cell_content(&mut self, group: &types::LineGroup) -> Vec<Inline> {
+        if group.lines.len() < 2 {
+            return self.inline_content(group);
+        }
+        let mut out = Vec::new();
+        for (k, line) in group.lines.iter().enumerate() {
+            if k > 0 {
+                out.push(Inline::Text {
+                    text: b"\n".to_vec(),
+                    bold: false,
+                    italic: false,
+                    mono: false,
+                });
+            }
+            let one = types::LineGroup {
+                page: group.page,
+                lines: vec![line.clone()],
+            };
+            out.extend(self.inline_content(&one));
+        }
+        out
     }
 
     /// 脚注を `doc.footnotes` に足し、その位置を返す。ID は [`notes::link`] が付け直す。
@@ -515,6 +572,7 @@ impl Builder<'_> {
             self.doc.references.push(Reference {
                 id: item.id.clone(),
                 label: item.label.clone(),
+                label_generated: false,
                 body,
             });
         }
@@ -533,6 +591,7 @@ impl Builder<'_> {
         &mut self,
         region: &Region,
         columns: u32,
+        (compact, thin_frame): (bool, bool),
         rows: Vec<types::DraftTableRow>,
     ) -> Block {
         let (caption, _) = self.caption(region);
@@ -542,11 +601,16 @@ impl Builder<'_> {
             for cell in row.cells {
                 cells.push(TableCell {
                     colspan: cell.colspan,
-                    content: self.inline_content(&cell.group),
+                    rowspan: cell.rowspan,
+                    align: cell.align,
+                    rules: cell.rules,
+                    content: self.cell_content(&cell.group),
                 });
             }
             out_rows.push(TableRow {
                 header: row.header,
+                rule_above: row.rule_above,
+                heavy_rule_above: row.heavy_rule_above,
                 cells,
             });
         }
@@ -557,7 +621,10 @@ impl Builder<'_> {
                 .as_ref()
                 .and_then(|n| number_id(IdKind::Table, n)),
             caption,
+            caption_below: tables::caption_below(region),
             columns,
+            compact,
+            thin_frame,
             rows: out_rows,
         });
         Block::Table(index)

@@ -2,7 +2,7 @@
 // 著者名の右肩の記号から題名の脚注へのリンク（設計書 7 章「右肩の記号とリンク」、9 章「表示の状態」の題名の見出し）。
 
 import { afterEach, describe, expect, it } from 'vitest';
-import { AUTHOR_NOTE_LINK_CLASS, linkAuthorMarks, markPositions, titleNoteMarks } from '../src/shared/dom/author-notes.ts';
+import { AUTHOR_NOTE_LINK_CLASS, linkAuthorMarks, markPositions, placeAuthorGrid, titleNoteMarks } from '../src/shared/dom/author-notes.ts';
 
 const ARTICLE = `
 <div class="title-notes">
@@ -67,5 +67,54 @@ describe('linkAuthorMarks', () => {
     article.replaceChildren();
     linkAuthorMarks(el, article);
     expect(el.querySelector('a')).toBeNull();
+  });
+});
+
+describe('placeAuthorGrid', () => {
+  const GRID =
+    '<div class="authors"><div class="author-row"><div class="author"><span class="author-line"><b>Ann</b><sup>∗†</sup></span> ' +
+    '<span class="author-line"><span class="mono">ann1@x.org</span></span></div></div></div>';
+
+  it('本文の先頭の著者の格子を著者の欄に移し、上付きの記号を題名の脚注へのリンクにし、返した関数で元に戻す', () => {
+    document.body.innerHTML = `<div id="authors">Ann∗†, ann1@x.org</div><article id="article">${GRID}${ARTICLE}</article>`;
+    const el = document.getElementById('authors') as HTMLElement;
+    const article = document.getElementById('article') as HTMLElement;
+    expect(placeAuthorGrid(el, article)).toBe(true);
+    expect(article.firstElementChild?.classList.contains('title-notes')).toBe(true);
+    expect(el.querySelector(':scope > .authors')).not.toBeNull();
+    const undo = linkAuthorMarks(el, article);
+    const links = Array.from(el.querySelectorAll<HTMLAnchorElement>(`sup > a.${AUTHOR_NOTE_LINK_CLASS}`));
+    expect(links.map((a) => [a.textContent, a.getAttribute('href')])).toEqual([
+      ['∗', '#fn-1'],
+      ['†', '#fn-2'],
+    ]);
+    expect(el.textContent).toBe('Ann∗† ann1@x.org');
+    undo();
+    expect(el.querySelector('a')).toBeNull();
+    expect(el.querySelector('sup')?.textContent).toBe('∗†');
+  });
+
+  // 格子では右肩の数字が `sup` の中の文字のノードだけになり、直前に英字がない（PR #91 の Codex のレビュー）。
+  it('格子の上付きの中の数字の記号も題名の脚注へのリンクにし、上付きの外の数字はリンクにしない', () => {
+    const grid =
+      '<div class="authors"><div class="author-row"><div class="author"><span class="author-line"><b>Ann</b><sup>1,∗</sup></span> ' +
+      '<span class="author-line">Lab 1</span></div></div></div>';
+    document.body.innerHTML = `<div id="authors">Ann</div><article id="article">${grid}${ARTICLE}</article>`;
+    const el = document.getElementById('authors') as HTMLElement;
+    const article = document.getElementById('article') as HTMLElement;
+    expect(placeAuthorGrid(el, article)).toBe(true);
+    linkAuthorMarks(el, article);
+    const links = Array.from(el.querySelectorAll<HTMLAnchorElement>(`a.${AUTHOR_NOTE_LINK_CLASS}`));
+    expect(links.map((a) => [a.parentElement?.tagName, a.textContent, a.getAttribute('href')])).toEqual([
+      ['SUP', '1', '#fn-4'],
+      ['SUP', '∗', '#fn-1'],
+    ]);
+  });
+
+  it('本文の先頭が著者の格子でなければ、著者の欄に触らない', () => {
+    document.body.innerHTML = `<div id="authors">Ann</div><article id="article">${ARTICLE}${GRID}</article>`;
+    const el = document.getElementById('authors') as HTMLElement;
+    expect(placeAuthorGrid(el, document.getElementById('article') as HTMLElement)).toBe(false);
+    expect(el.textContent).toBe('Ann');
   });
 });

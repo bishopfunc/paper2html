@@ -437,6 +437,115 @@ fn 両方の段に段の幅の_4_分の_1_以上入り込み隣に本文のな�
     }
 }
 
+#[test]
+fn 段の境の候補に_1_pt_以内だけ入り込む行は候補を横切らない() {
+    // LLaMA（arXiv 2302.13971v1）の 3 ページ目で、右の段のキャプションの行が候補の右端より 2/64 pt 左から始まり、
+    // 左の段の行と 1 つの全幅の帯に入って交互に並んだ（2026-12-07）。
+    let gap = XRange {
+        start: 291 * PT,
+        end: 305 * PT,
+    };
+    let line = |x: i32, right: i32| Rect {
+        x,
+        y: 0,
+        w: right - x,
+        h: PT,
+    };
+    assert!(!gap.crosses(&line(305 * PT - 2, 526 * PT)));
+    assert!(!gap.crosses(&line(70 * PT, 291 * PT + PT)));
+    assert!(gap.crosses(&line(305 * PT - PT - 1, 526 * PT)));
+    assert!(gap.crosses(&line(70 * PT, 526 * PT)));
+}
+
+#[test]
+fn 段の幅より少し広い表の罫線が段間に入り込んでも全幅の帯にしない() {
+    // LLaMA（arXiv 2302.13971v1）の 10 ページの表 13：左の段の表の罫線が段間に 2.6 pt 入り込み、
+    // 同じ高さの右の段の最初の行が表の見出しの行と 1 つの全幅の帯に入った（2026-12-07）。
+    let mut d = Doc::new();
+    d.page(595, 842);
+    two_columns(&mut d, 100, 6, "");
+    // 左の段（50〜280 pt）の表の罫線を 290 pt まで引き、1 行目の行の中心（97.5 pt）にかかる高さに置く。
+    d.rule(50, 97, 240);
+    let input = d.build();
+    let order = test_flow::reading_order(&input);
+    assert_eq!(
+        first_words(column_texts(&input, &order)),
+        vec![
+            (1..=6).map(|r| format!("L{r}")).collect::<Vec<_>>(),
+            (1..=6).map(|r| format!("R{r}")).collect(),
+        ]
+    );
+}
+
+/// 1 段のページ（幅 612 pt、本文 108〜503 pt）の右に寄せた図（wrapfigure）と表（wraptable）。
+/// DPO（arXiv 2305.18290v3）の 27 ページと 10 ページの配置を写したもの（2026-12-07）。
+/// 図の左の本文の行は 108〜268 pt、図と表は 277〜504 pt。下の段落の行は 378 pt までの短い行で、
+/// ページの x のヒストグラムでは覆う行が最も少ない区間が図の右にでき、段の境の候補が見つからない（DPO の 27 ページと同じ）。
+fn wrap_figure_page(image: bool) -> Input {
+    let mut d = Doc::new();
+    d.page(612, 792);
+    for r in 0..3 {
+        d.text(&format!("{:x<79}", format!("a{r}")), 108, 100 + r * 11);
+    }
+    if image {
+        d.image(277, 135, 227, 120);
+    } else {
+        // 表の罫線（上、見出しの下、下）とセルの行。
+        d.rule(277, 135, 227)
+            .rule(277, 150, 227)
+            .rule(277, 255, 227);
+        for r in 0..8 {
+            d.text("cell 1 2 3", 290, 165 + r * 11);
+        }
+    }
+    for r in 0..12 {
+        d.text(&format!("{:x<32}", format!("w{r}")), 108, 145 + r * 11);
+    }
+    d.text("Figure 1: A wrapped float.", 277, 265);
+    d.text("Its second caption line.", 277, 276);
+    for r in 0..3 {
+        d.text(&format!("{:x<54}", format!("b{r}")), 108, 290 + r * 11);
+    }
+    d.build()
+}
+
+#[test]
+fn 一段のページの右に寄せた図と表は横の本文と図の側の段に分ける() {
+    for image in [true, false] {
+        let input = wrap_figure_page(image);
+        let order = test_flow::reading_order(&input);
+        let texts = first_words(column_texts(&input, &order));
+        assert_eq!(texts.len(), 4, "image: {image}: {texts:?}");
+        assert_eq!(texts[0], vec!["a0", "a1", "a2"]);
+        assert_eq!(texts[1].len(), 12, "image: {image}: {texts:?}");
+        assert!(texts[1].iter().all(|t| t.starts_with('w')));
+        let caption = texts[2].iter().position(|t| t.starts_with("Figure 1"));
+        assert!(caption.is_some(), "image: {image}: {:?}", texts[2]);
+        assert_eq!(texts[3], vec!["b0", "b1", "b2"]);
+        assert!(order.columns[0].full_width);
+        assert!(!order.columns[1].full_width);
+        assert!(!order.columns[2].full_width);
+    }
+}
+
+#[test]
+fn 横に本文が_5_行に満たない図は回り込みにしない() {
+    let mut d = Doc::new();
+    d.page(612, 792);
+    for r in 0..3 {
+        d.text(&format!("a{r}{:x<77}", ""), 108, 100 + r * 11);
+    }
+    d.image(276, 135, 228, 40);
+    for r in 0..3 {
+        d.text(&format!("w{r}{:x<30}", ""), 108, 145 + r * 11);
+    }
+    d.text("Figure 1: A float.", 276, 185);
+    let input = d.build();
+    let order = test_flow::reading_order(&input);
+    assert_eq!(order.columns.len(), 1);
+    assert!(order.columns[0].full_width);
+}
+
 proptest! {
     // 設計書 14 章「読み順と段落」：帯と段に分けても、断片の字形を落とさず重ねない。
     #[test]

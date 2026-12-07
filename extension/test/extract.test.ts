@@ -88,6 +88,16 @@ describe('glyphTextKind', () => {
     expect(glyphTextKind('fi')).toBe('base');
     expect(glyphTextKind('𝐱')).toBe('base');
   });
+
+  it('C0 の制御文字の空白だけの文字列は、文字コードをそのまま文字にした字形として base にする', () => {
+    // CMEX10 の大きい } は 0x09、⟨ と ⟩ は 0x0A と 0x0B で、pdf.js はタブと改行として返す（DPO の論文の PDF、2026-12-07）。
+    expect(glyphTextKind('\t')).toBe('base');
+    expect(glyphTextKind('\n')).toBe('base');
+    expect(glyphTextKind('\u000b')).toBe('base');
+    expect(glyphTextKind('\f')).toBe('base');
+    expect(glyphTextKind('\r')).toBe('base');
+    expect(glyphTextKind(' \t')).toBe('space');
+  });
 });
 
 describe('truncateGlyphText', () => {

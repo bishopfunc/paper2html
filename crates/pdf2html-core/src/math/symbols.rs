@@ -478,6 +478,11 @@ pub fn unicode_large_op(c: char) -> Option<&'static [u8]> {
     UNICODE_OPS.iter().find(|(a, _)| *a == c).map(|(_, n)| *n)
 }
 
+/// 大きな演算子（`\sum`、`\int` など）のコマンドの名前か。
+pub fn is_large_op_name(s: &[u8]) -> bool {
+    CMEX_OPS.iter().any(|(_, n)| *n == s) || UNICODE_OPS.iter().any(|(_, n)| *n == s)
+}
+
 /// 補正表と対応表で、字形を TeX にする（設計書 7 章「TeX の組み立て」の 10）。
 ///
 /// 英字の続き（`\text{…}`、`\mathrm{…}`、演算子の名前）と、数式の字形とした本文の斜体の英字は、
@@ -495,10 +500,14 @@ pub fn lookup(kind: FontKind, text: &[u8]) -> Sym {
     match kind {
         FontKind::LargeSymbol => return lookup_cmex(c),
         FontKind::Symbol { cmsy: true } if c.is_ascii() => {
-            return if c.is_ascii_uppercase() {
-                Sym::Styled(b"mathcal", c as u8)
-            } else {
-                Sym::Fail
+            // `|`、`{`、`}` は、CMSY の `mid`（0x6A）、`braceleft`（0x66）、`braceright`（0x67）の字形の名前から
+            // pdf.js が求めた文字で、文字コードそのものの値ではない（DPO の PDF で実測、2026-12-07）。
+            // 文字コードそのものの値なら CMSY の 0x7B〜0x7D（¶、♣ など）にあたり、数式にはまず出ない。
+            return match c {
+                'A'..='Z' => Sym::Styled(b"mathcal", c as u8),
+                '|' => Sym::Char(b'|'),
+                '{' | '}' => Sym::Escaped(c as u8),
+                _ => Sym::Fail,
             };
         }
         FontKind::Blackboard if c.is_ascii_alphabetic() => {
@@ -568,6 +577,21 @@ fn lookup_cmex(c: char) -> Sym {
         return Sym::Radical;
     }
     Sym::Fail
+}
+
+/// CMEX の大きさを決めた区切りの字形の、ベースラインから下端までの深さ（フォントサイズの 10 分の 1 を単位にした値）。
+/// cmex10 の字形の高さと深さの和（`\bigl` 1.2、`\Bigl` 1.8、`\biggl` 2.4、`\Biggl` 3.0 em）で、高さは 0.04 em しかないので
+/// 和を深さとみなす（Knuth の Computer Modern の CMEX の表）。
+/// 文字コードから大きさの分かる字形（補正表の [`CMEX_DELIMS`] にある文字）だけを返し、ToUnicode の `{`、`⟨` などは `None` を返す。
+pub fn cmex_delim_depth_tenths(c: char) -> Option<i64> {
+    let b = u8::try_from(u32::from(c)).ok()?;
+    let (_, _, _, size) = CMEX_DELIMS.iter().find(|(k, _, _, _)| *k == b)?;
+    Some(match size {
+        DelimSize::Big1 => 12,
+        DelimSize::Big2 => 18,
+        DelimSize::Big3 => 24,
+        DelimSize::Big4 => 30,
+    })
 }
 
 /// 区切りの大きさのコマンド（左か）。

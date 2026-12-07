@@ -325,25 +325,66 @@ body {
   text-align: center;
 }
 
+/* 論文の題名は、PDF の題名と同じく本文のセリフ体の太字にする（設計書 9 章「表示の状態」の題名の見出し）。大きさはトークンのまま。 */
 .doc-title {
   margin: 0 0 var(--space-3);
-  font-family: var(--font-heading);
+  font-family: var(--font-body);
   font-size: var(--font-size-doc-title);
   font-style: normal;
-  font-weight: var(--font-weight-regular);
+  font-weight: var(--font-weight-heading);
   line-height: var(--line-height-tight);
   overflow-wrap: anywhere;
   text-wrap: balance;
 }
 
+/* 著者の欄の字は本文の字と同じ大きさにする（PDF の著者の欄は本文と同じか少し大きい字で組まれる）。 */
 .doc-authors {
   margin: 0;
+  font-size: var(--paper-font-size, var(--font-size-body));
+  line-height: var(--line-height-tight);
   overflow-wrap: anywhere;
 }
 
+/* 著者の欄の格子（コアの div.authors を shared/dom/author-notes.ts が移したもの）。
+ * 段ごとにセルを中央にそろえて横に並べ、セルの中の行（名前、所属、メール）は縦に積んで中央にそろえる。 */
+.authors {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.author-row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--space-2) var(--space-5);
+}
+
+.author {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  min-width: 0;
+}
+
+.author-line {
+  display: block;
+}
+
+.authors sup {
+  font-size: 0.7em;
+  line-height: 0;
+}
+
+.mono {
+  font-family: var(--font-mono);
+  font-size: 0.9em;
+}
+
 /* 著者名の右肩の記号から題名の脚注へのリンク（shared/dom/author-notes.ts。設計書 9 章「表示の状態」の題名の見出し）。 */
+/* 記号は PDF と同じ文字の色のままにし、ホバーとフォーカスで初めてリンクの色にする。 */
 .doc-authors a {
-  color: var(--color-accent);
+  color: inherit;
   text-decoration: none;
   transition: color var(--duration) var(--ease-out);
 }
@@ -457,11 +498,20 @@ body {
   margin-top: var(--space-1);
 }
 
-/* 題名の脚注は、題名の見出しのすぐ下に、概要と同じ幅で淡い色にして左にそろえる。 */
+/* 題名の脚注は、題名の見出しのすぐ下に、概要と同じ幅で淡い色にして左にそろえる。
+ * PDF の脚注の欄と同じく、最初の脚注の上に短い線を引く。 */
 .title-notes {
   max-width: var(--abstract-max);
   margin: 0 auto var(--space-5);
   color: var(--color-text-muted);
+}
+
+.title-notes > .footnote:first-child::before {
+  display: block;
+  width: var(--footnote-rule-width);
+  margin-bottom: var(--space-1);
+  border-top: var(--border-width) solid var(--color-border-strong);
+  content: '';
 }
 
 /* 本文の脚注は、淡い面の角の丸い囲みにして本文と分ける。 */
@@ -580,6 +630,19 @@ figure {
   background: var(--color-surface);
 }
 
+/* 図の画像は枠の左上に寄せ、shared/dom/pixel-grid.ts が left と top で画面の画素の格子に合わせる（設計書 7 章「描く画素数」）。
+ * 描いた画像の片方の辺は枠より 1〜2 px 短いことがあり、中央に置くと端数が出て、細い線がぼやけるため。 */
+.figure-frame > .region-image {
+  position: relative;
+  object-position: left top;
+}
+
+/* 画像を入れた枠は、枠の面の色を塗らない。
+ * 画像を上と左へ 1 画素より小さくずらすと、枠の下端と右端に画像の覆わない細い帯が残り、枠の面の色が PDF にない薄い線に見えるため。 */
+.figure-frame:has(> .region-image) {
+  background: transparent;
+}
+
 .is-failed {
   display: flex;
   align-items: center;
@@ -603,70 +666,239 @@ figure {
 
 /* キャプションの字は、PDF のキャプションの字の本文に対する比にする（設計書 9 章「字と図の大きさ」）。
  * 比は shared/dom/paper-sizes.ts が --paper-caption-ratio に入れる。em は figure の字（本文の字）を指す。 */
+/* LaTeX の \caption と同じく、1 行に収まるキャプションは中央に、2 行以上なら両端にそろえて最後の行を左に置く（設計書 9 章「図」）。
+ * 幅を中身の幅に縮め（fit-content）、列より狭ければ左右の auto の余白で中央に置く。2 行以上になれば幅は列いっぱいになる。
+ * 行の数は表示の幅で決まるので、画面の幅が変わっても、そろえ方がそれに従う。 */
 figcaption {
+  width: fit-content;
   margin-top: var(--space-2);
+  margin-inline: auto;
   font-size: calc(var(--paper-caption-ratio, 0.9375) * 1em);
   line-height: var(--line-height-body);
   text-align: justify;
-  /* 1 行に収まる短いキャプションは中央の図の下で中央に、複数行なら最後の行だけを中央にそろえる。 */
-  text-align-last: center;
 }
 
 /* ---- 表 ---- */
 
-/* 表の figure は、キャプションが表の上に来る（コアの html.rs）。広い表は figure の中で横に流す。 */
+/* 表の figure のキャプションは、PDF と同じく表の上か下に来る（コアの html.rs）。広い表は figure の中で横に流す。 */
 figure:has(> table) {
   overflow-x: auto;
+  /* 横に流すための overflow で、表の上下の罫線（border-collapse で表の外に半分はみ出す）が切れないようにする。 */
+  padding-block: 2px;
 }
 
 figure:has(> table) figcaption {
-  margin: 0 0 var(--space-2);
+  margin-block: 0 var(--space-2);
 }
 
-/* 縦の線を引かず、上下の太い線と見出しの行の下の細い線の 3 本だけにする（booktabs の組み方）。 */
+figure:has(> table) table + figcaption {
+  margin-block: var(--space-2) 0;
+}
+
+/* 上下の太い線と、PDF で引いた罫線だけを引く。行の間の表の幅いっぱいの罫線は rule-above、
+ * 一部の列だけの罫線（\cmidrule）は rule-below、縦の罫線は rule-left と rule-right（コアの html.rs）。
+ * 行の高さと列の間は、PDF の表（LaTeX の \tabcolsep は字の 0.55 倍ほど）に近づける。 */
 .article table {
   margin: 0 auto;
   border-collapse: collapse;
-  border-top: var(--rule-heavy) solid var(--color-rule);
-  border-bottom: var(--rule-heavy) solid var(--color-rule);
+  border-top: var(--table-rule-heavy) solid var(--color-rule);
+  border-bottom: var(--table-rule-heavy) solid var(--color-rule);
   /* PDF の表の字の本文に対する比（設計書 9 章「字と図の大きさ」）。em は figure の字（本文の字）を指す。 */
   font-size: calc(var(--paper-table-ratio, 0.875) * 1em);
   font-variant-numeric: tabular-nums;
-  line-height: var(--line-height-tight);
+  line-height: 1.2;
 }
 
+/* セルの中では折り返さず、コアが入れた改行（折り返した見出しをまとめたセル）だけで行を分ける。
+ * 画面の幅で折り返すと、行の高さと列の並びが PDF と変わるため。 */
 .article th,
 .article td {
-  padding: var(--space-1) var(--space-3);
+  padding: 0.08em 0.5em;
   text-align: left;
   vertical-align: top;
+  white-space: pre;
 }
 
-.article thead th {
+/* 見出しの字の太さは、PDF の字形のまま（太字は中身の b）にする。
+ * 行の数の違う見出しのセルは、PDF の \multirow と同じく縦の中央にそろえる。 */
+.article th {
+  font-weight: inherit;
+  vertical-align: middle;
+}
+
+.article th.align-center,
+.article td.align-center {
+  text-align: center;
+}
+
+.article th.align-right,
+.article td.align-right {
+  text-align: right;
+}
+
+/* 縦に結合したセル（\multirow のまとまりの名前）は、PDF と同じく縦の中央に置く。 */
+.article th[rowspan],
+.article td[rowspan] {
+  vertical-align: middle;
+}
+
+.article tr.rule-above > th,
+.article tr.rule-above > td {
+  padding-top: 0.25em;
+  border-top: var(--border-width) solid var(--color-rule);
+}
+
+.article thead tr:first-child > th,
+.article tbody tr:first-child > td,
+.article tbody tr:first-child > th {
+  padding-top: 0.25em;
+}
+
+.article thead tr:last-child > th,
+.article tbody tr:last-child > td,
+.article tbody tr:last-child > th {
+  padding-bottom: 0.25em;
+}
+
+.article th.rule-left,
+.article td.rule-left {
+  border-left: var(--border-width) solid var(--color-rule);
+}
+
+.article th.rule-right,
+.article td.rule-right {
+  border-right: var(--border-width) solid var(--color-rule);
+}
+
+/* \cmidrule(lr) と同じく、両端を少し短くした線にする。隣り合う列の罫線がつながって見えないようにするため。
+ * 1 本の罫線が 2 つ以上のセルの下を通るとき（rule-below-joined）は、続いた線にする。 */
+.article th.rule-below,
+.article td.rule-below {
+  background-image: linear-gradient(var(--color-rule), var(--color-rule));
+  background-position: bottom center;
+  background-repeat: no-repeat;
+  background-size: calc(100% - 0.5em) var(--border-width);
+}
+
+.article th.rule-below-joined,
+.article td.rule-below-joined {
   border-bottom: var(--border-width) solid var(--color-rule);
-  font-weight: var(--font-weight-strong);
 }
 
-.article tbody tr:first-child td,
-.article tbody tr:first-child th {
-  padding-top: var(--space-2);
+/* booktabs は \cmidrule の上下にも空きを入れるので、2 段の見出しの段の間を少し空ける。
+ * 行の間隔を詰めた表（table-compact）の padding より優先する。 */
+.article table th.rule-below,
+.article table th.rule-below-joined,
+.article table.table-compact th.rule-below,
+.article table.table-compact th.rule-below-joined {
+  padding-bottom: 0.2em;
+}
+
+.article table thead tr + tr > th,
+.article table.table-compact thead tr + tr > th {
+  padding-top: 0.2em;
+}
+
+.article tr.rule-above-heavy > th,
+.article tr.rule-above-heavy > td {
+  border-top-width: var(--table-rule-heavy);
+}
+
+.article table.frame-thin {
+  border-top-width: var(--border-width);
+  border-bottom-width: var(--border-width);
+}
+
+/* PDF で行の間隔が詰まった表（コアの table-compact。LaTeX の \hline だけの表など）は、行の間と罫線の前後の空きを詰める。 */
+.article table.table-compact {
+  line-height: 1.05;
+}
+
+.article table.table-compact th,
+.article table.table-compact td {
+  padding-block: 0.02em;
+}
+
+.article table.table-compact tr.rule-above > th,
+.article table.table-compact tr.rule-above > td,
+.article table.table-compact thead tr:first-child > th,
+.article table.table-compact tbody tr:first-child > td,
+.article table.table-compact tbody tr:first-child > th {
+  padding-top: 0.08em;
+}
+
+.article table.table-compact thead tr:last-child > th,
+.article table.table-compact tbody tr:last-child > td,
+.article table.table-compact tbody tr:last-child > th {
+  padding-bottom: 0.08em;
 }
 
 /* ---- 参考文献 ---- */
 
+/* 参考文献の字は、キャプションと同じく PDF のキャプションの字の本文に対する比にする（PDF の参考文献は本文より少し小さい字で組まれる）。
+ * 項目は PDF と同じくぶら下げで組む（設計書 9 章「表示の状態」の参考文献の一覧）。 */
 .references {
   padding-left: 0;
   list-style: none;
-  font-size: var(--font-size-caption);
+  font-size: calc(var(--paper-caption-ratio, 0.9375) * 1em);
 }
 
+/* 刷られたラベル（[12]）の項目は、ラベルを左に出し、2 行目からをラベルの幅だけ下げる。 */
 .references li {
   margin-bottom: var(--space-2);
+  padding-left: var(--reference-label-width);
+  text-indent: calc(-1 * var(--reference-label-width));
 }
 
 .reference-label {
-  margin-right: var(--space-2);
+  display: inline-block;
+  min-width: var(--reference-label-width);
+  text-indent: 0;
   font-variant-numeric: tabular-nums;
+}
+
+/* 項目の番号から項目自身へのリンク（shared/dom/reference-card.ts）は、PDF の番号と同じ文字の色のままにし、ホバーで初めてリンクの見た目にする。 */
+.article .reference-label a {
+  color: inherit;
+  text-decoration: none;
+}
+
+.article .reference-label a:hover,
+.article .reference-label a:focus-visible {
+  color: var(--color-accent-strong);
+  text-decoration: underline;
+}
+
+/* ラベルの刷られていない項目は、1 行目を左端から始めて 2 行目からを下げる。
+ * コアが作ったラベルは、項目にマウスを載せるかフォーカスしたときだけ、項目の左の余白に小さく出す。
+ * 広い画面では左の余白に目次が並ぶので、いつも出すと目次の文字に重なるため。 */
+.references li.reference-hanging {
+  position: relative;
+  padding-left: var(--reference-hang);
+  text-indent: calc(-1 * var(--reference-hang));
+}
+
+.reference-hanging > .reference-label {
+  position: absolute;
+  top: 0;
+  right: 100%;
+  z-index: 1;
+  min-width: 0;
+  margin-right: var(--space-2);
+  padding: 0 var(--space-1);
+  border-radius: var(--radius);
+  background: var(--color-surface);
+  color: var(--color-text-muted);
+  font-size: var(--font-size-xs);
+  line-height: var(--line-height-body);
+  white-space: nowrap;
+  opacity: 0;
+  transition: opacity var(--duration) var(--ease-out);
+}
+
+.reference-hanging:hover > .reference-label,
+.reference-hanging:focus-within > .reference-label {
+  opacity: 1;
 }
 
 /* ---- 動きを減らす設定 ---- */
@@ -680,7 +912,8 @@ figure:has(> table) figcaption {
   .button,
   .copy-tex,
   .toc-link,
-  .article a {
+  .article a,
+  .reference-hanging > .reference-label {
     transition: none;
   }
 }
@@ -696,14 +929,25 @@ figure:has(> table) figcaption {
     padding: var(--space-4) var(--space-3) var(--space-5);
   }
 
-  /* 狭い列では両端そろえで語の間が開きすぎるので、左にそろえる。キャプションの最後の行も中央にしない。 */
+  /* 狭い列では両端そろえで語の間が開きすぎるので、左にそろえる。1 行のキャプションも中央にしない。 */
   .article p,
   figcaption {
     text-align: left;
-    text-align-last: auto;
+  }
+
+  figcaption {
+    width: auto;
   }
 
   .equation {
     flex-wrap: wrap;
+  }
+
+  /* 狭い画面では左の余白がないので、作ったラベルも項目の先頭にいつも置く。 */
+  .reference-hanging > .reference-label {
+    position: static;
+    margin-right: var(--space-2);
+    padding: 0;
+    opacity: 1;
   }
 }

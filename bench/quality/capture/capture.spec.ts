@@ -161,10 +161,13 @@ function writeJson(path: string, value: unknown): void {
 }
 
 /**
- * 撮影の間だけ viewer の操作のボタン（式の「TeX をコピー」など）を隠す。
- * 論文の中身ではないのに、数式のインクの外接矩形と形の比較に入ってしまうため。場所は残し、組み方は変えない。
+ * 撮影の間だけ viewer の操作のボタン（式の「TeX をコピー」など）と上部のバーを隠す。
+ * ボタンは、論文の中身ではないのに、数式のインクの外接矩形と形の比較に入ってしまうため。
+ * 上部のバーは sticky で、ページの上端に寄せて撮った要素に重なり、題名の一部が要素の画像に写るため
+ * （2026-12-07 に llama の math-inline-swiglu で、1 行の段落の画像が上部のバーの「…odels」だけになった）。
+ * どちらも場所は残し、組み方は変えない。
  */
-const SCREENSHOT_STYLE = 'button { visibility: hidden !important; }';
+const SCREENSHOT_STYLE = 'button, .topbar { visibility: hidden !important; }';
 
 async function captureCase(page: Page, c: Case): Promise<RenderInfo> {
   const dir = caseDir(env.out, c.id);

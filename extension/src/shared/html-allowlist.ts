@@ -43,6 +43,22 @@ export const ALLOWED_CLASSES: ReadonlySet<string> = new Set([
   'footnote',
   'footnote-mark',
   'footnote-ref',
+  'authors',
+  'author-row',
+  'author',
+  'author-line',
+  'mono',
+  'reference-hanging',
+  'rule-above',
+  'align-center',
+  'align-right',
+  'table-compact',
+  'rule-left',
+  'rule-right',
+  'rule-below',
+  'rule-below-joined',
+  'frame-thin',
+  'rule-above-heavy',
 ]);
 
 export const ALLOWED_TEST_IDS: ReadonlySet<string> = new Set([
@@ -62,14 +78,16 @@ export const SECTION_ID = /^sec-[a-z0-9-]+$/;
 const DECIMAL = /^(?:0|[1-9][0-9]{0,9})$/;
 const RATIO = /^[1-9][0-9]{0,9}\/[1-9][0-9]{0,9}$/;
 
-/** 属性の名前と値が許可リストの中にあるか。colspan の上限（列の数）は呼び出し側が確かめる。 */
+/** 属性の名前と値が許可リストの中にあるか。colspan と rowspan の上限（列と行の数）は呼び出し側が確かめる。 */
 export function isAllowedAttribute(name: string, value: string): boolean {
   switch (name) {
     case 'id':
       return CORE_ID.test(value);
     case 'class':
-      return ALLOWED_CLASSES.has(value);
+      // コアは 1 つの要素に、許可リストのクラス名を空白 1 つで区切って並べることがある（表のセル）。
+      return value.split(' ').every((c) => ALLOWED_CLASSES.has(c));
     case 'colspan':
+    case 'rowspan':
       return DECIMAL.test(value) && Number(value) >= 1;
     case 'data-math':
     case 'data-figure':

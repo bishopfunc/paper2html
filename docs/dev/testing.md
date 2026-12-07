@@ -72,7 +72,7 @@ E2E の表示の崩れの検査は、どの PDF にも当てはまる条件（�
   `run.json` に VLM のモデルと rubric の版が残るので、比べる 2 回のモデルと版が同じかを確かめる。
 - **CI**：コア、拡張のコード、ベンチマーク自身と、表示を変えうる依存を変える PR と、手動の実行（`workflow_dispatch`）では、CI（`.github/workflows/quality-bench.yml`）が 2 つのジョブで流す。
   流す条件の正本は、そのワークフローの `paths` と `if` である。
-  - `quality-bench`：GitHub のランナー（ubuntu-latest）で `--no-vlm` で流し、報告を artifact の `quality-bench-report` に残す。
+  - `quality-bench`：GitHub のランナー（ubuntu-latest）で、3 本のベンチマーク（attention、llama、dpo）を `--no-vlm` で順に流し、報告を artifact の `quality-bench-report` に残す。
   - `quality-bench-vlm`：PR の作者の Mac のセルフホストのランナーで agy の VLM まで流し、報告を artifact の `quality-bench-report-vlm` に残す。
     同じジョブで、見た目のベンチマークの前に変換の速さのベンチマーク（`npm run bench -- --out`）も流し、その表を同じ報告と PR のコメントに載せる。
     時間は同じ機械どうしでないと比べられず、GitHub の共有のランナーは実行ごとに速さがぶれるためである。
@@ -86,7 +86,7 @@ E2E の表示の崩れの検査は、どの PDF にも当てはまる条件（�
   変更の前後は同じ機械で比べる（CI なら同じワークフローの main と PR の実行、手元なら同じ PC での 2 回）。
 - **`npm run check` との関係**：`npm run check` はこのベンチマークを流さない。
   uv と login 済みの VLM の CLI（既定は agy）が要り、論文の取得も要るので、変更のたびに流す層には入れない。
-  引数の検査と、総合の点、報告、VLM の出力の読み取りの単体テスト（`bench/quality/test/options.test.ts`、`bench/quality/test/report.test.ts`）と、BENCHMARK.md のケースの表と attention.json の突き合わせ（`bench/quality/test/benchmark-doc.test.ts`）は `npm run check` の Vitest が流す。
+  引数の検査と、総合の点、報告、VLM の出力の読み取りの単体テスト（`bench/quality/test/options.test.ts`、`bench/quality/test/report.test.ts`）と、各ベンチマークの文書（BENCHMARK.md など）のケースの表と `benchmarks/*.json` の突き合わせ（`bench/quality/test/benchmark-doc.test.ts`）は `npm run check` の Vitest が流す。
   採点のスクリプトの単体テスト（`bench/quality/rule/test_score.py`）は uv が要るので、`npm run check` に入れず、[bench/docs/quality.md](../../bench/docs/quality.md) の手順で流す。
 
 ## 書き方

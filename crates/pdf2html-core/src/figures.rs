@@ -485,6 +485,7 @@ impl<'a> PageCtx<'a> {
                 width > 0
                     && mode_size(input, l) == Some(self.body_size)
                     && thresholds::BODY_LINE_WIDTH.ge(i64::from(l.bbox.w), i64::from(width))
+                    && !has_column_gap(input, l)
             })
             .collect();
         let spacing = median_spacing(col);
@@ -526,7 +527,7 @@ impl<'a> PageCtx<'a> {
             i = j.max(i + 1);
         }
         for (k, line) in col.iter().enumerate() {
-            let heading = heading_like(input, line, self.body_size);
+            let heading = heading_like(input, line, self.body_size, left);
             self.lines.push(LineInfo {
                 line,
                 barrier: body.get(k).copied().unwrap_or(false) || heading,
@@ -552,24 +553,53 @@ impl<'a> PageCtx<'a> {
             };
             let size = mode_size(input, start);
             let mut members = vec![k];
+            let mut last = k;
             let mut j = k + 1;
-            while let (Some(prev), Some(next)) = (col.get(j - 1), col.get(j)) {
+            // 本文を横に回り込ませた表や図（`wraptable`）のキャプションは、回り込んだ本文の行と交互に並ぶ。
+            // キャプションの始まりの行と横に重ならない行は飛ばし、飛ばしたあとは、キャプションと横に重なる行の
+            // 行間と、キャプションの始まりの行の左端で続きを決める（設計書 7 章「図の範囲」）。
+            let beside =
+                |l: &Line| l.bbox.right() <= start.bbox.x || l.bbox.x >= start.bbox.right();
+            let overlapping: Vec<Line> = col.iter().filter(|l| !beside(l)).cloned().collect();
+            let wrapped_spacing = median_spacing(&overlapping);
+            let mut skipped = false;
+            while let (Some(prev), Some(next)) = (col.get(last), col.get(j)) {
+                if beside(next) {
+                    skipped = true;
+                    j += 1;
+                    continue;
+                }
                 // 行と次の行の間に水平の Rule があれば止める（表の見出しの行をキャプションに入れないため）。
                 let ruled = rules.iter().any(|r| {
                     let cy = center_y(r);
                     cy > prev.baseline && cy < next.bbox.y && r.x < right && r.right() > left
                 });
-                if !close(prev, next)
+                let (near, indent) = if skipped {
+                    let gap = i64::from(next.baseline) - i64::from(prev.baseline);
+                    let near = wrapped_spacing.is_some_and(|s| {
+                        gap > 0 && thresholds::PARAGRAPH_LINE_SPACING.le(gap, i64::from(s))
+                    });
+                    let indent = thresholds::PARAGRAPH_INDENT.ge(
+                        i64::from(next.bbox.x) - i64::from(start.bbox.x),
+                        i64::from(next.size),
+                    );
+                    (near, indent)
+                } else {
+                    (close(prev, next), indented(next))
+                };
+                if !near
                     || ruled
-                    || indented(next)
+                    || indent
                     || mode_size(input, next) != size
                     || caption_start(input, next).is_some()
                 {
                     break;
                 }
                 members.push(j);
+                last = j;
                 j += 1;
             }
+            let j = last + 1;
             let ci = self.captions.len();
             let mut rect = start.bbox;
             for &m in &members {
@@ -642,6 +672,7 @@ impl<'a> PageCtx<'a> {
         let cap = self.captions.get(ci)?;
         let (lo, hi) = self.search_range(ci, dir)?;
         let barriers = || self.barriers(cap.span_left, cap.span_right, ci);
+        let margin = thresholds::FIGURE_CLIP_TEXT_MARGIN.of(self.body_size);
         let (mut top, mut bottom) = match dir {
             // 範囲の端を決めた行（縦の中心が `lo` か `hi` の行）の外接矩形の端まで。
             Direction::Above => (
@@ -650,13 +681,13 @@ impl<'a> PageCtx<'a> {
                     .map(Rect::bottom)
                     .max()
                     .unwrap_or(0),
-                cap.rect.y,
+                clip_coord(i64::from(cap.rect.y) - margin),
             ),
             Direction::Below => (
                 cap.rect.bottom(),
                 barriers()
                     .filter(|b| center_y(b) == hi)
-                    .map(|b| b.y)
+                    .map(|b| clip_coord(i64::from(b.y) - margin))
                     .min()
                     .unwrap_or(self.height),
             ),
@@ -764,6 +795,30 @@ pub(crate) fn mode_size(input: &Input, line: &Line) -> Option<Coord> {
     best.map(|(s, _)| s)
 }
 
+/// 行の字形の間に、表の列の境とみなす隙間（フォントサイズの 1.0 倍を超える隙間）があるか。
+/// 本文のフォントサイズで段の幅いっぱいに組んだ表の行を、本文の段落の行に数えないために使う（設計書 7 章「表の範囲」）。
+/// 両端揃えの本文の語の間は、フォントサイズの 1.0 倍まで広がらない。
+pub(crate) fn has_column_gap(input: &Input, line: &Line) -> bool {
+    let mut right: Option<Coord> = None;
+    for &gi in &line.glyphs {
+        let Some(g) = input.glyphs.get(gi) else {
+            continue;
+        };
+        if input.glyph_text(gi).iter().all(|&b| b == b' ') {
+            continue;
+        }
+        if let Some(r) = right {
+            let gap = i64::from(g.x) - i64::from(r);
+            if !thresholds::BODY_LINE_MAX_GAP.le(gap, i64::from(g.size)) {
+                return true;
+            }
+        }
+        let end = g.x.saturating_add(g.w);
+        right = Some(right.map_or(end, |r| r.max(end)));
+    }
+    false
+}
+
 /// 段の行のベースラインの差（正のもの）の中央値。差がなければ `None`。
 fn median_spacing(col: &[Line]) -> Option<Coord> {
     let mut d: Vec<Coord> = col
@@ -792,7 +847,12 @@ const HEADING_NAMES: [&[u8]; 8] = [
 
 /// 見出しの判定より前に使う、見出しらしい行か（設計書 7 章「図の範囲」）。
 /// 太字か本文より 1 pt 以上大きい行で、番号の形か名前の一覧に合うもの。
-fn heading_like(input: &Input, line: &Line, body_size: Coord) -> bool {
+/// または、すべて太字で本文より 1 pt 以上大きく、段の左端 `left` から字下げせずに始まる行。
+///
+/// 後者は、付録の `Attention Visualizations` のような番号のない見出しのすぐ下の図で、
+/// 見出しを図の範囲に取り込まないため（Transformer の論文の 13 ページ、2026-12-07）。
+/// 段の左端から始まる条件を置くのは、グラフの上の中央に寄せた太字の題を仕切りの行にしないためである。
+fn heading_like(input: &Input, line: &Line, body_size: Coord, left: Coord) -> bool {
     // 空白だけの字形は太字の判定から外す（[`bold_head_then_regular`] と同じ）。
     let mut visible = line
         .glyphs
@@ -803,6 +863,13 @@ fn heading_like(input: &Input, line: &Line, body_size: Coord) -> bool {
         && visible.all(|&gi| input.glyph_font(gi).is_some_and(|f| f.bold()));
     let bigger = mode_size(input, line)
         .is_some_and(|s| s.saturating_sub(body_size) >= thresholds::HEADING_SIZE_DIFF);
+    let flush_left = !thresholds::PARAGRAPH_INDENT.ge(
+        i64::from(line.bbox.x) - i64::from(left),
+        i64::from(line.size),
+    );
+    if all_bold && bigger && flush_left {
+        return true;
+    }
     if !(all_bold || bigger) {
         return false;
     }
@@ -1079,6 +1146,11 @@ fn rect_gap(a: &Rect, b: &Rect) -> i64 {
         .max(i64::from(a.y) - i64::from(b.bottom()))
         .max(0);
     dx.max(dy)
+}
+
+/// `i64` の座標を `Coord` に収める（範囲の外なら端の値にする）。
+fn clip_coord(v: i64) -> Coord {
+    Coord::try_from(v).unwrap_or(if v < 0 { Coord::MIN } else { Coord::MAX })
 }
 
 /// 矩形 `r` を矩形 `clip` に切る。重ならなければ `None`。

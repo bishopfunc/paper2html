@@ -5,8 +5,8 @@
 use super::*;
 use crate::figures::test_page::PageBuilder;
 use crate::types::{
-    ExcludedCounts, FigureItem, FigureKind, Heading, MathItem, MathSpan, Reference, Region,
-    Section, TableCell, TableItem, TableRow,
+    CellAlign, CellRules, ExcludedCounts, FigureItem, FigureKind, Heading, MathItem, MathSpan,
+    Reference, Region, Section, TableCell, TableItem, TableRow,
 };
 
 fn id(kind: IdKind, rest: &str) -> Id {
@@ -229,6 +229,7 @@ fn text(s: &str) -> Inline {
         text: s.as_bytes().to_vec(),
         bold: false,
         italic: false,
+        mono: false,
     }
 }
 
@@ -260,6 +261,7 @@ fn reference(n: usize, label: &str, body: &str) -> Reference {
     Reference {
         id: Id::numbered(IdKind::Bib, b"", n),
         label: label.as_bytes().to_vec(),
+        label_generated: false,
         body: vec![text(body)],
     }
 }
@@ -364,6 +366,28 @@ fn 著者と年の引用はちょうど_1_つの項目に当たったときだ�
     );
 }
 
+// LLaMA の `(Shannon, 1948, 1951)` の 2 つ目の年がリンクにならなかった（2026-12-07）。
+#[test]
+fn 著者と年の引用に続く年も同じ姓の項目へのリンクにする() {
+    let refs = vec![
+        reference(1, "", "Claude E Shannon. 1948. A mathematical theory."),
+        reference(2, "", "Claude E Shannon. 1951. Prediction and entropy."),
+    ];
+    let mut doc = doc_with("models (Shannon, 1948, 1951, 1999). Then", refs);
+    link(&mut doc);
+    let b = |n: &str| id(IdKind::Bib, n);
+    assert_eq!(
+        paragraph(&doc),
+        &vec![
+            text("models ("),
+            link_to("Shannon, 1948", b("1")),
+            text(", "),
+            link_to("1951", b("2")),
+            text(", 1999). Then"),
+        ]
+    );
+}
+
 /// 節 4.2、図 3、表 2、式 3 を持つ文書。
 fn cross_doc(paragraph: &str) -> Document {
     let mut doc = empty_doc();
@@ -383,11 +407,19 @@ fn cross_doc(paragraph: &str) -> Document {
     doc.tables.push(TableItem {
         id: Some(id(IdKind::Table, "2")),
         caption: Vec::new(),
+        caption_below: false,
+        compact: false,
+        thin_frame: false,
         columns: 1,
         rows: vec![TableRow {
             header: false,
+            rule_above: false,
+            heavy_rule_above: false,
             cells: vec![TableCell {
                 colspan: 1,
+                rowspan: 1,
+                align: CellAlign::Left,
+                rules: CellRules::default(),
                 content: vec![text("see Eq. (3)")],
             }],
         }],
@@ -720,6 +752,8 @@ fn ラベルのない一覧ではすべての項目を著者と年の同じ形�
             "[Brown et al., 2020]",
         ]
     );
+    // 作ったラベルは、刷られたラベルと分けて示す（HTML の `reference-hanging`）。
+    assert!(refs.iter().all(|r| r.label_generated));
 }
 
 // fixtures/tex/refs-authoryear.tex の書式（姓を先に書く）。同じ姓と年の項目は同じラベルになる。
@@ -756,6 +790,7 @@ fn 姓か年の取れない項目が_1_つでもあれば一覧のすべてを�
     ]);
     label_unlabeled(&mut refs);
     assert_eq!(labels(&refs), vec!["[1]", "[2]", "[3]"]);
+    assert!(refs.iter().all(|r| r.label_generated));
 }
 
 #[test]
@@ -766,6 +801,7 @@ fn 刷られたラベルのある一覧のラベルは変えない() {
     ];
     label_unlabeled(&mut refs);
     assert_eq!(labels(&refs), vec!["[1]", "[2]"]);
+    assert!(refs.iter().all(|r| !r.label_generated));
 }
 
 // ACL の書式の著者が 1 人の項目は、最初の `,` が誌名の後ろにある。文の終わりで切らないと姓が取れず、

@@ -197,6 +197,36 @@ def test_セルの中で折り返した行は前の行にまとめる() -> None:
     assert score.row_ratio_score(len(rows), 6) < 1.0
 
 
+def test_左端の列だけが空の行は表の行に数え縦の中央のまとまりの名前は数えない() -> None:
+    # 見出し 1 行と、左端の列の空な 4 行の真ん中に名前（multirow）を置いたまとまりの表。
+    words = [w(60, 0, 90, 10, "a"), w(110, 0, 150, 10, "b")]
+    for i, y in enumerate((15, 30, 45, 60)):
+        words += [w(60, y, 90, y + 10, f"s{i}"), w(110, y, 150, y + 10, "1")]
+    words.append(w(10, 38, 40, 48, "Name"))
+    words += [w(10, 75, 40, 85, "Other"), w(60, 75, 90, 85, "s"), w(110, 75, 150, 85, "2")]
+    rows = score.merge_continuation_rows(score.cluster_rows(words))
+    assert len(rows) == 6
+
+
+def test_まとまりの名前を最初の行に置いた表では名前の行を表の行に数える() -> None:
+    words = [w(10, 0, 40, 10, "Model"), w(60, 0, 90, 10, "a"), w(110, 0, 150, 10, "b")]
+    for k, y in enumerate((15, 45)):
+        words.append(w(10, y, 40, y + 10, f"G{k}"))
+        for i, yy in enumerate((y + 10, y + 20)):
+            words += [w(60, yy, 90, yy + 10, f"s{i}"), w(110, yy, 150, yy + 10, "1")]
+    rows = score.merge_continuation_rows(score.cluster_rows(words))
+    assert len(rows) == 7
+
+
+def test_表の_PDF_側の文字列はキャプションを本体と同じ側の位置に置く() -> None:
+    rows = [[w(0, 0, 10, 10, "A"), w(20, 0, 30, 10, "1")], [w(0, 20, 10, 30, "B"), w(20, 20, 30, 30, "2")]]
+    below = [w(0, 50, 40, 60, "Table"), w(45, 50, 50, 60, "1:")]
+    above = [w(0, -30, 40, -20, "Table"), w(45, -30, 50, -20, "1:")]
+    assert score.table_pdf_text("Table 1:", below, rows) == "A 1\nB 2\nTable 1:"
+    assert score.table_pdf_text("Table 1:", above, rows) == "Table 1:\nA 1\nB 2"
+    assert score.table_pdf_text("", [], rows) == "A 1\nB 2"
+
+
 def test_表示の表の語からキャプションの語を除く() -> None:
     cap = [w(0, 0, 40, 10, "Table"), w(45, 0, 50, 10, "1"), w(50, 0, 53, 10, ":"), w(58, 0, 90, 10, "Results")]
     body = [w(0, 20, 30, 30, "A"), w(40, 20, 60, 30, "B")]
@@ -264,6 +294,49 @@ def test_式の番号を除いた本体の外接矩形で縦横比を比べる()
     assert score.body_bbox(plain) == score.ink_bbox(plain)
 
 
+def test_いちばん右の語が式の番号ならその語の位置のインクを除く() -> None:
+    # 背の高い式（インクの高さ 40 px）で、本体と番号の隙間が 60 px（高さの 2 倍に届かない）。ADR-0025。
+    img = np.full((60, 460), 255, np.uint8)
+    img[10:50, 10:350] = 0
+    img[20:40, 410:440] = 0
+    assert score.body_bbox(img) == score.ink_bbox(img)
+    words = [w(10, 10, 350, 50, "x"), w(410, 20, 440, 40, "(7)")]
+    assert score.math_body_bbox(img, words) == (10, 10, 350, 50)
+    # 番号でない語は除かない。語がなければ body_bbox に戻す。
+    assert score.math_body_bbox(img, [w(410, 20, 440, 40, "x")]) == score.body_bbox(img)
+    assert score.math_body_bbox(img, []) == score.body_bbox(img)
+
+
+def _strokes(width: int, xs: list[int]) -> np.ndarray:
+    """高さ 24 px の画像に、幅 2 px、高さ 16 px の縦の線を xs の位置に描く（字形の代わり）。"""
+    img = np.full((24, width), 255, np.uint8)
+    for x in xs:
+        img[4:20, x : x + 2] = 0
+    return img
+
+
+def test_shape_sim_は字の間の空きの少しずつの違いでは下がらず字の欠けで下がる() -> None:
+    # PDF の字の間隔は 12 px、表示は 13 px（KaTeX と TeX の空きの違いの代わり）。全体で 1 回の ssim では右ほどずれる。ADR-0025。
+    pdf = _strokes(400, [10 + 12 * k for k in range(30)])
+    ren = _strokes(430, [10 + 13 * k for k in range(30)])
+    pa, ra = score.ink_bbox(pdf), score.ink_bbox(ren)
+    assert pa is not None and ra is not None
+    near = score.math_shape_sim(pdf, ren, pa, ra)
+    prepped = score.crop_ink_scaled(pdf, ren, pa, ra)
+    assert prepped is not None
+    assert near > 0.8
+    assert near > score.ssim(prepped[0], prepped[1])
+    # 後ろ半分の字が欠けた表示は、大きく下がる。
+    half = _strokes(430, [10 + 13 * k for k in range(15)])
+    hb = score.ink_bbox(half)
+    assert hb is not None
+    assert score.math_shape_sim(pdf, half, pa, hb) < 0.6
+
+
+def test_記号の列では_mid_の文字を縦線とみなす() -> None:
+    assert score.symbol_text("π(y ∣ x)") == score.symbol_text("π(y | x)")
+
+
 def test_平行移動した画像は位置合わせで元に戻る() -> None:
     img = np.full((100, 120), 255, np.uint8)
     img[30:50, 20:90] = 0
@@ -272,6 +345,35 @@ def test_平行移動した画像は位置合わせで元に戻る() -> None:
     aligned, dx, dy = score.align_translation(img, moved)
     assert dx == pytest.approx(-6, abs=0.5) and dy == pytest.approx(-4, abs=0.5)
     assert score.ssim(img, aligned) > 0.95
+
+
+def _thin_lines(w: int, h: int) -> np.ndarray:
+    img = np.full((h, w), 255, np.uint8)
+    for x in range(2, w - 2, 5):
+        img[2 : h - 2, x] = 0  # 1 px の縦線
+    return img
+
+
+def test_外接矩形が_1_px_違うだけの等倍の図は伸ばさずに比べる() -> None:
+    # ADR-0026：表示は PDF と同じ倍率で描かれ、縁の淡い画素で外接矩形が 1 px 広がることがある。
+    pdf = _thin_lines(300, 80)
+    ren = np.full((80, 301), 255, np.uint8)
+    ren[:, :300] = pdf
+    ren[40, 300] = 150  # 右の縁の淡い画素
+    stretched, _, _ = score.align_translation(pdf, score.resize_to(ren, 300, 80))
+    al, _, _, sx, sy = score.align_raster(pdf, ren)
+    assert score.ssim(pdf, al) > 0.95
+    assert score.ssim(pdf, al) > score.ssim(pdf, stretched)
+    assert (sx, sy) == (1.0, 1.0)
+
+
+def test_大きさの違う図は外接矩形の比で伸ばして比べる() -> None:
+    pdf = np.full((100, 200), 255, np.uint8)
+    pdf[20:80, 20:180] = 0
+    ren = score.resize_to(pdf, 400, 200)
+    al, _, _, sx, sy = score.align_raster(pdf, ren)
+    assert score.ssim(pdf, al) > 0.95
+    assert (sx, sy) == (2.0, 2.0)
 
 
 def test_片方だけにある塊は差の枠になる() -> None:

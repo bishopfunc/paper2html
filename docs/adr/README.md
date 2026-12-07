@@ -59,7 +59,7 @@ ADR（Architecture Decision Record）には、決めたことと、その理由�
 | [0002](0002-pdfjs-extract-rust-layout.md) | PDF の読み込みは pdf.js が、段組みの解析から HTML の組み立てまでは Rust/WASM が受け持つ | 承認 |
 | [0003](0003-toolbar-action-and-minimal-permissions.md) | ツールバーのアイコンを起点にし、Chrome Web Store に出せる最小の権限にする | 承認（ADR-0007 が補う） |
 | [0004](0004-math-to-tex-with-katex.md) | 数式は字形の位置とフォントから TeX を組み立て、KaTeX で描く | 承認 |
-| [0005](0005-image-size-optimization.md) | 画像は表示の大きさに合わせて縮め、WebP にして埋め込む | 承認 |
+| [0005](0005-image-size-optimization.md) | 画像は表示の大きさに合わせて縮め、WebP にして埋め込む | 承認（devicePixelRatio が 2 より小さい画面での幅を ADR-0027 が置き換える） |
 | [0006](0006-verifiable-core-with-h5i.md) | Rust のコアを Aeneas が扱える書き方にし、h5i で性質を証明する | 提案 |
 | [0007](0007-file-urls-via-optional-permission.md) | file:// の PDF は、optional_host_permissions の file:///* を viewer のボタンで求めてから読む | 承認（ADR-0003 を補う） |
 | [0008](0008-reader-page-on-github-pages.md) | 変換した論文を、GitHub Pages の表示用のページにブラウザの中で渡して開けるようにする | 承認（ADR-0001 を補う。起点を ADR-0009 が、URL を ADR-0012 が置き換える） |
@@ -70,7 +70,7 @@ ADR（Architecture Decision Record）には、決めたことと、その理由�
 | [0013](0013-sizes-like-pdf-at-125-percent.md) | 本文、図、表、数式、キャプションを、Chrome で PDF を 125% で見たときの大きさにする | 承認（倍率を ADR-0014 が置き換える） |
 | [0014](0014-sizes-like-pdf-at-150-percent.md) | 本文、図、表、数式、キャプションの基準の倍率を、PDF を 150% で見たときにする | 承認（倍率を ADR-0023 が置き換える） |
 | [0015](0015-search-reference-on-google-scholar.md) | 参考文献のカードから、利用者が押したときだけ、項目の文で Google Scholar を検索する | 承認（ADR-0001 を補う） |
-| [0016](0016-quality-benchmark.md) | 見た目の忠実さを、実在の論文の切り抜きと viewer の表示をケースごとに並べ、ルールの点と VLM の点で採点して測る | 承認（PDF を描く dpi を ADR-0023 が置き換える） |
+| [0016](0016-quality-benchmark.md) | 見た目の忠実さを、実在の論文の切り抜きと viewer の表示をケースごとに並べ、ルールの点と VLM の点で採点して測る | 承認（PDF を描く dpi を ADR-0023 が置き換え、図の比べ方を ADR-0026 が補う） |
 | [0017](0017-speed-per-paper-and-papers-cache.md) | 変換の速さは実在の論文 2 本の 1 本ごとの総合で示し、論文の PDF はリポジトリの外のキャッシュに置く | 承認（ADR-0016 の PDF の置き場を置き換える） |
 | [0018](0018-papers-in-private-repo.md) | ベンチマークの論文の PDF を非公開のリポジトリに置き、キャッシュにないときはそこから取得する | 置き換え（ADR-0019） |
 | [0019](0019-papers-from-public-urls.md) | ベンチマークの論文の PDF は公開の URL からだけ取得し、非公開のリポジトリを使わない | 承認（ADR-0018 を置き換える） |
@@ -78,5 +78,9 @@ ADR（Architecture Decision Record）には、決めたことと、その理由�
 | [0021](0021-fetch-pdf-in-clicked-tab.md) | アイコンを押したタブの中で PDF を取得するため、`scripting` の権限を足す | 承認（ADR-0003 の権限に `scripting` を足す） |
 | [0022](0022-extract-work-stealing.md) | ページごとの抽出で、手の空いた Worker がほかの Worker のまだ始めていないページを引き取る | 承認（ADR-0011 のかたまりの割り振りに足す） |
 | [0023](0023-sizes-like-pdf-at-125-percent-again.md) | 本文、図、表、数式、キャプションの基準の倍率を、PDF を 125% で見たときに戻す | 承認（ADR-0014 の倍率を置き換える） |
+| [0024](0024-table-rubric-caption-order-and-group-rows.md) | HTML の表のルールの採点で、キャプションを PDF の位置に置き、左端の列だけが空の行を表の行に数える | 承認（ADR-0016 の rubric を版 3 にする） |
+| [0025](0025-math-shape-by-local-tiles.md) | 別行数式の形の点を、区画ごとにずらして比べる形にし、式の番号を語の位置で除く | 提案（ADR-0016 の `math` の採点を変える） |
+| [0026](0026-raster-ssim-same-scale.md) | 見た目のベンチマークの図の `ssim` は、外接矩形の比で伸ばす場合と等倍の場合の大きいほうをとる | 承認（ADR-0016 の図の比べ方を補う） |
+| [0027](0027-render-figures-at-least-2x.md) | 図と画像にする表と数式は、devicePixelRatio が 2 より小さい画面でも表示の幅の 2 倍の画素数で描く | 承認（ADR-0005 のラスター画像の幅を置き換える） |
 
 新しい ADR は [0000-template.md](0000-template.md) を写して作る。

@@ -62,6 +62,76 @@ fn フォントサイズの最頻値が変わったら段落を分ける() {
     );
 }
 
+#[test]
+fn 下付きの字形が半分を占める段落の最後の行も前の行と同じ段落にまとめる() {
+    // Transformer の論文の PDF の `… a linear function of` に続く `PE_{pos}.` の行（2026-12-07）。
+    let mut d = Doc::new();
+    d.page(400, 600);
+    d.text("can be represented as a linear function of", 50, 100);
+    d.styled("PE", 50 * PT, 112 * PT, 10 * PT, ITALIC);
+    d.styled("pos", 60 * PT, 112 * PT + 3 * PT / 2, 7 * PT, ITALIC);
+    d.styled(".", 71 * PT, 112 * PT, 10 * PT, REGULAR);
+    d.text("Next paragraph starts", 65, 124);
+    let input = d.build();
+    assert_eq!(
+        block_texts(&input, &test_flow::blocks(&input)),
+        vec![
+            "can be represented as a linear function of PEpos.",
+            "Next paragraph starts"
+        ]
+    );
+}
+
+#[test]
+fn 小さく組んだ数式と本文の大きさの句点だけの段落の最後の行も前の行と同じ段落にまとめる() {
+    // LLaMA の論文の PDF の `… as context:` に続く、`\scriptsize` の数式と句点の行（2026-12-07）。
+    let mut d = Doc::new();
+    d.page(400, 600);
+    d.text("the completion given Answer: as context:", 50, 100);
+    d.styled("P(completion|context)", 50 * PT, 112 * PT, 7 * PT, ITALIC);
+    d.styled(".", 125 * PT, 112 * PT, 10 * PT, REGULAR);
+    d.text("Next paragraph starts", 65, 124);
+    let input = d.build();
+    assert_eq!(
+        block_texts(&input, &test_flow::blocks(&input)),
+        vec![
+            "the completion given Answer: as context: P(completion|context).",
+            "Next paragraph starts"
+        ]
+    );
+}
+
+#[test]
+fn 本文より大きい括弧を含む行も前後の行と同じ段落にまとめる() {
+    // 大きい括弧の行では、0.85 倍より小さい字形を除くと本文の字形が除かれるので、除く前の最頻値でも比べる。
+    let mut d = Doc::new();
+    d.page(400, 600);
+    d.text("first body line", 50, 100);
+    d.styled("(", 50 * PT, 112 * PT, 14 * PT, REGULAR);
+    d.text("middle body", 58, 112);
+    d.styled(")", 115 * PT, 112 * PT, 14 * PT, REGULAR);
+    d.text("last body line", 50, 124);
+    let input = d.build();
+    assert_eq!(
+        block_texts(&input, &test_flow::blocks(&input)),
+        vec!["first body line (middle body) last body line"]
+    );
+}
+
+#[test]
+fn 本文より小さい字形だけの行は字下げがなくても段落を分ける() {
+    let mut d = Doc::new();
+    d.page(400, 600);
+    d.text("body line one", 50, 100);
+    d.styled("small note line", 50 * PT, 111 * PT, 8 * PT, REGULAR);
+    d.styled("small note again", 50 * PT, 121 * PT, 8 * PT, REGULAR);
+    let input = d.build();
+    assert_eq!(
+        block_texts(&input, &test_flow::blocks(&input)),
+        vec!["body line one", "small note line small note again"]
+    );
+}
+
 /// 2 段組みのページを `pages` ページ作る。各段の行は `rows(page, side)` が返す。
 fn two_column_pages(pages: usize, rows: impl Fn(usize, usize) -> Vec<(i32, String)>) -> Input {
     let mut d = Doc::new();
@@ -146,6 +216,40 @@ fn 大文字で始まる次の段の段落とはつながない() {
     });
     let texts = block_texts(&input, &test_flow::blocks(&input));
     assert_eq!(texts.len(), 2);
+}
+
+#[test]
+fn 段の最後の段落が読点で終われば数字で始まる次の段の段落とつなぐ() {
+    // 著者と年の引用が段の境で割れた形（LLaMA の論文の PDF の `(Smith et al.,` と `2022), Gopher`）。
+    let input = two_column_pages(1, |_, side| {
+        if side == 0 {
+            let mut rows: Vec<(i32, String)> = (0..5).map(|r| (0, format!("left{r} "))).collect();
+            rows.push((0, format!("{:x<45},", "end ")));
+            rows
+        } else {
+            (0..6).map(|r| (0, format!("{}{r} ", 2020 + r))).collect()
+        }
+    });
+    let texts = block_texts(&input, &test_flow::blocks(&input));
+    assert_eq!(texts.len(), 1, "{texts:?}");
+    assert!(texts[0].contains("x, 20200 "));
+}
+
+#[test]
+fn 段の最後の段落が読点で終わっても字下げで始まる次の段の段落とはつながない() {
+    let input = two_column_pages(1, |_, side| {
+        if side == 0 {
+            let mut rows: Vec<(i32, String)> = (0..5).map(|r| (0, format!("left{r} "))).collect();
+            rows.push((0, format!("{:x<45},", "end ")));
+            rows
+        } else {
+            (0..6)
+                .map(|r| (if r == 0 { 15 } else { 0 }, format!("Right{r} ")))
+                .collect()
+        }
+    });
+    let texts = block_texts(&input, &test_flow::blocks(&input));
+    assert_eq!(texts.len(), 2, "{texts:?}");
 }
 
 #[test]
@@ -266,10 +370,16 @@ fn 段のないページが続くときも図はページの順に置く() {
 fn inline_texts(out: &[Inline]) -> Vec<String> {
     out.iter()
         .map(|i| match i {
-            Inline::Text { text, bold, italic } => format!(
-                "{}{}{}",
+            Inline::Text {
+                text,
+                bold,
+                italic,
+                mono,
+            } => format!(
+                "{}{}{}{}",
                 if *bold { "b:" } else { "" },
                 if *italic { "i:" } else { "" },
+                if *mono { "m:" } else { "" },
                 String::from_utf8_lossy(text)
             ),
             Inline::Math(k) => format!("[math {k}]"),
@@ -315,6 +425,19 @@ fn 行の途中にハイフンを含んで現れる語は行末でもハイフ�
     );
 }
 
+// LLaMA（arXiv 2302.13971v1）の概要の `LLaMA-` と `65B` が `LLaMA- 65B` と表示されていた（issue #87、2026-12-07）。
+#[test]
+fn 次の行が数字から始まるならハイフンを残して空白を入れずにつなぐ() {
+    let input = one_column(&[(15, "and LLaMA-"), (0, "65B is competitive.")]);
+    let g = single_group(&input);
+    let order = test_flow::reading_order(&input);
+    let words = hyphenated_words(&input, &order);
+    assert_eq!(
+        inline_texts(&inlines(&input, &g, &[], &[], &words)),
+        vec!["and LLaMA-65B is competitive."]
+    );
+}
+
 #[test]
 fn ハイフンの前が_1_文字か次の行が大文字ならハイフンを除かない() {
     let input = one_column(&[
@@ -328,6 +451,22 @@ fn ハイフンの前が_1_文字か次の行が大文字ならハイフンを�
     assert_eq!(
         inline_texts(&inlines(&input, &g, &[], &[], &words)),
         vec!["the x- axis and the Euler- Lagrange form."]
+    );
+}
+
+#[test]
+fn 次の行が大文字でもつないだ語が語の途中に大文字のある語としてほかに現れるならハイフンを除く() {
+    let input = one_column(&[
+        (15, "Sam McCandlish and Sam Mc-"),
+        (0, "Candlish and the Euler-"),
+        (0, "Lagrange form."),
+    ]);
+    let g = single_group(&input);
+    let order = test_flow::reading_order(&input);
+    let words = hyphenated_words(&input, &order);
+    assert_eq!(
+        inline_texts(&inlines(&input, &g, &[], &[], &words)),
+        vec!["Sam McCandlish and Sam McCandlish and the Euler- Lagrange form."]
     );
 }
 
@@ -353,6 +492,26 @@ fn 太字と斜体の組が変わるところで文字列を分ける() {
     assert_eq!(
         inline_texts(&inlines(&input, &g, &[], &[], &HyphenWords::default())),
         vec!["b:Bold ", "plain ", "i:it"]
+    );
+}
+
+#[test]
+fn 等幅のフォントの字形の続きを等幅の文字列に分ける() {
+    let mut d = Doc::new();
+    d.page(400, 600);
+    d.styled("Mail:", 50 * PT, 100 * PT, 10 * PT, REGULAR);
+    // 4 番目の Font を等幅（CMTT10）にする。
+    d.styled("a@b.org", 80 * PT, 100 * PT, 10 * PT, 3);
+    d.styled("now", 120 * PT, 100 * PT, 10 * PT, REGULAR);
+    let mut input = d.build();
+    input.fonts.push(crate::types::Font {
+        name: b"CMTT10".to_vec(),
+        ..crate::types::Font::default()
+    });
+    let g = single_group(&input);
+    assert_eq!(
+        inline_texts(&inlines(&input, &g, &[], &[], &HyphenWords::default())),
+        vec!["Mail: ", "m:a@b.org ", "now"]
     );
 }
 
@@ -733,4 +892,232 @@ fn 脚注が_1_つで記号だけの行が別の段落の候補になっても�
     let input = page_with_notes(&[("∗", 6, "Equal work.")]);
     let texts = block_texts(&input, &test_flow::blocks(&input));
     assert_eq!(texts[1..], ["[note ∗] Equal work.".to_string()]);
+}
+
+/// 1 段のページに、左端 50 pt、行間 12 pt で、`(太字の部分, 太字でない部分)` の行を置く。
+fn styled_rows(rows: &[(&str, &str)]) -> Input {
+    let mut d = Doc::new();
+    d.page(400, 600);
+    for (r, (bold, plain)) in rows.iter().enumerate() {
+        let y = (100 + r as i32 * 12) * PT;
+        let n = bold.chars().count() as i32;
+        d.styled(bold, 50 * PT, y, 10 * PT, BOLD);
+        // 太字の部分の後ろに 1 字分空けて続ける。
+        let gap = if n > 0 { n + 1 } else { 0 };
+        d.styled(plain, 50 * PT + gap * 5 * PT, y, 10 * PT, REGULAR);
+    }
+    d.build()
+}
+
+#[test]
+fn 段落の頭の太字の見出しが_1_行目の半分を超えても続く行と同じ段落にまとめる() {
+    // LLaMA の論文の PDF の `English CommonCrawl [67%]. We preprocess` の形。
+    let input = styled_rows(&[
+        ("English CommonCrawl [67%].", "We prep"),
+        ("", "five CommonCrawl dumps, from 2017"),
+        ("", "to 2020, with the CCNet pipeline."),
+    ]);
+    assert_eq!(
+        block_texts(&input, &test_flow::blocks(&input)),
+        vec![
+            "English CommonCrawl [67%]. We prep five CommonCrawl dumps, from 2017 to 2020, with the CCNet pipeline."
+        ]
+    );
+}
+
+#[test]
+fn 太字だけの行の後ろの太字でない行は別の段落にする() {
+    let input = styled_rows(&[
+        ("Bold heading", ""),
+        ("", "body line one"),
+        ("", "body line two"),
+    ]);
+    assert_eq!(
+        block_texts(&input, &test_flow::blocks(&input)),
+        vec!["Bold heading", "body line one body line two"]
+    );
+}
+
+#[test]
+fn 右肩に太字でない記号の付いた太字の行も太字の行として次の太字でない行と分ける() {
+    // Transformer の論文の PDF の著者の欄の `Łukasz Kaiser∗` と、その下の所属の行。
+    let mut d = Doc::new();
+    d.page(400, 600);
+    d.styled("Lukasz Kaiser", 50 * PT, 100 * PT, 10 * PT, BOLD);
+    d.styled("*", 50 * PT + 13 * 5 * PT, 97 * PT, 7 * PT, REGULAR);
+    d.text("Google Brain", 50, 112);
+    let input = d.build();
+    assert_eq!(
+        block_texts(&input, &test_flow::blocks(&input)),
+        vec!["Lukasz Kaiser*", "Google Brain"]
+    );
+}
+
+#[test]
+fn 文末で終わる行の次の行が段落の頭の太字の見出しで始まれば段落を分ける() {
+    // DPO の論文の PDF の `Definition 1.`。行間は前の段落と同じ。
+    let input = styled_rows(&[
+        ("", "We begin with by defining an"),
+        ("", "equivalence relation between rewards."),
+        ("Definition 1.", "We say that two reward"),
+        ("", "functions are equivalent iff they"),
+        ("", "differ by a function of x."),
+    ]);
+    assert_eq!(
+        block_texts(&input, &test_flow::blocks(&input)),
+        vec![
+            "We begin with by defining an equivalence relation between rewards.",
+            "Definition 1. We say that two reward functions are equivalent iff they differ by a function of x."
+        ]
+    );
+}
+
+#[test]
+fn 文末で終わらない行の次の行が太字の語で始まっても段落を分けない() {
+    let input = styled_rows(&[
+        ("", "the results are shown in"),
+        ("Table 1.", "and they are good"),
+        ("", "enough for us."),
+    ]);
+    assert_eq!(
+        block_texts(&input, &test_flow::blocks(&input)),
+        vec!["the results are shown in Table 1. and they are good enough for us."]
+    );
+}
+
+#[test]
+fn 行間が中央値の_1_25_倍を超え行の外接矩形の間も空いていれば段落を分ける() {
+    // NeurIPS の `\parskip` の段落の間（行間の 1.5 倍）と、定理の前後の空き（約 1.35 倍）。
+    let mut d = Doc::new();
+    d.page(400, 600);
+    for (k, y) in [100, 112, 124, 140, 152, 164, 182, 194].iter().enumerate() {
+        d.text(&format!("line {k}"), 50, *y);
+    }
+    let input = d.build();
+    assert_eq!(
+        block_texts(&input, &test_flow::blocks(&input)),
+        vec![
+            "line 0 line 1 line 2",
+            "line 3 line 4 line 5",
+            "line 6 line 7"
+        ]
+    );
+}
+
+#[test]
+fn 背の高いインライン数式で行間が広がっても行の外接矩形の間が狭ければ同じ段落にまとめる() {
+    let mut d = Doc::new();
+    d.page(400, 600);
+    for (k, y) in [100, 112, 124, 139, 151, 163].iter().enumerate() {
+        d.text(&format!("line {k}"), 50, *y);
+    }
+    let mut input = d.build();
+    // 4 行目（ベースライン 139 pt）の字形 `3` を、分数のように上に背の高い字形にする。
+    // 上端は 125 pt で、前の行の下端（124 + 2 pt）との間は空かない。
+    let tall = (0..input.glyphs.len())
+        .find(|&gi| input.glyphs[gi].y == 139 * PT && input.glyph_text(gi) == b"3")
+        .expect("字形 3");
+    input.glyphs[tall].h = 14 * PT;
+    assert_eq!(
+        block_texts(&input, &test_flow::blocks(&input)),
+        vec!["line 0 line 1 line 2 line 3 line 4 line 5"]
+    );
+}
+
+#[test]
+fn 本文の行より左から始まる分数の分母は本文の行に入れる() {
+    // LLaMA の論文の PDF の `2/3 4d`：分子 `2` と分母 `3`（7 pt）が本文の `4d`（10 pt）より左にある。
+    let mut d = Doc::new();
+    d.page(400, 600);
+    d.text("We use a dimension of", 50, 100);
+    d.styled("2", 50 * PT, 108 * PT + PT / 2, 7 * PT, REGULAR);
+    d.styled("3", 50 * PT, 116 * PT, 7 * PT, REGULAR);
+    d.text("4d instead of 4d.", 54, 112);
+    d.text("Next sentence here.", 50, 124);
+    let input = d.build();
+    let texts = block_texts(&input, &test_flow::blocks(&input));
+    assert_eq!(texts.len(), 1, "{texts:?}");
+    assert!(texts[0].contains('3'), "{texts:?}");
+}
+
+#[test]
+fn 本文の行の右肩と右下に重ねた添字だけの行は本文の行に入れる() {
+    // DPO の論文の PDF の `{…}_{i=1}^N`：閉じ括弧が抜けて、添字が本文の行と別の断片になる。
+    let mut d = Doc::new();
+    d.page(400, 600);
+    d.text("Assume a static dataset of", 50, 100);
+    d.text("comparisons D = x, y, z", 50, 112);
+    d.styled("N", 173 * PT, 108 * PT, 7 * PT, REGULAR);
+    d.styled("i=1", 173 * PT, 115 * PT, 7 * PT, REGULAR);
+    d.text("sampled from p, we", 186, 112);
+    d.text("can parametrize a reward model.", 50, 124);
+    let input = d.build();
+    let texts = block_texts(&input, &test_flow::blocks(&input));
+    assert_eq!(texts.len(), 1, "{texts:?}");
+    assert!(
+        texts[0].contains('N') && texts[0].contains("i=1"),
+        "{texts:?}"
+    );
+}
+
+#[test]
+fn 添字だけの行を入れた先の行がさらに添字だけの行でも字形を失わない() {
+    // 5 pt の行（1）は 7 pt の行（2）にだけ重なり、7 pt の行は 10 pt の本文の行（3）に重なる。
+    // 1 を 2 に入れた後で 2 を 3 に入れると、2 に入れた 1 の字形が消えていた（レビューの指摘、2026-12-07）。
+    let mut d = Doc::new();
+    d.page(400, 600);
+    d.text("Alpha beta gamma", 50, 100);
+    d.styled("a", 60 * PT, 106 * PT, 5 * PT, REGULAR);
+    d.styled("b", 62 * PT, 110 * PT, 7 * PT, REGULAR);
+    d.text("Delta epsilon", 50, 112);
+    let input = d.build();
+    let n = input.glyphs.len();
+    let small = (0..n)
+        .filter(|&gi| input.glyphs[gi].size < 10 * PT)
+        .collect::<Vec<_>>();
+    let body0: Vec<usize> = (0..n)
+        .filter(|&gi| input.glyphs[gi].y == 100 * PT)
+        .collect();
+    let body3: Vec<usize> = (0..n)
+        .filter(|&gi| input.glyphs[gi].y == 112 * PT)
+        .collect();
+    let mk = |g: Vec<usize>| crate::lines::make_line(&input, 0, g).expect("行");
+    let lines = vec![mk(body0), mk(vec![small[0]]), mk(vec![small[1]]), mk(body3)];
+    let (out, absorbed) = attach_script_lines(&input, &lines, &[false; 4], 10 * PT);
+    let mut seen: Vec<usize> = out
+        .iter()
+        .zip(&absorbed)
+        .filter(|&(_, &a)| !a)
+        .flat_map(|(l, _)| l.glyphs.iter().copied())
+        .collect();
+    seen.sort_unstable();
+    assert_eq!(seen, (0..n).collect::<Vec<_>>());
+}
+
+#[test]
+fn 段の最後の段落が読点で終わっても箇条書きの記号で始まる次の段の段落とはつながない() {
+    // `;` で終わる項目の次の項目が、字下げなしで次の段の頭に来る形（レビューの指摘、2026-12-07）。
+    let input = two_column_pages(1, |_, side| {
+        if side == 0 {
+            let mut rows: Vec<(i32, String)> = (0..5).map(|r| (0, format!("left{r} "))).collect();
+            rows.push((0, format!("{:x<45};", "end ")));
+            rows
+        } else {
+            (0..6)
+                .map(|r| {
+                    (
+                        0,
+                        if r == 0 {
+                            "• Item one".to_string()
+                        } else {
+                            format!("item{r} ")
+                        },
+                    )
+                })
+                .collect()
+        }
+    });
+    let texts = block_texts(&input, &test_flow::blocks(&input));
+    assert!(texts.len() >= 2, "{texts:?}");
+    assert!(texts[0].ends_with(';'), "{texts:?}");
 }

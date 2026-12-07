@@ -81,18 +81,20 @@ pub fn detect(input: &Input, blocks: &[DraftBlock], body_size: i32) -> Vec<Optio
     let mut last: BTreeMap<NumberKind, Vec<u32>> = BTreeMap::new();
     for (i, block) in blocks.iter().enumerate() {
         // 段の下端の脚注は飛ばして次のブロックを見る。段の最後の行の見出しの後ろに、その段の脚注が来るため。
-        let next_is_lines = matches!(
-            blocks
-                .get(i + 1..)
-                .and_then(|rest| rest.iter().find(|b| !matches!(b, DraftBlock::Footnote(_)))),
-            Some(DraftBlock::Lines(_))
-        );
+        let next = blocks
+            .get(i + 1..)
+            .and_then(|rest| rest.iter().find(|b| !matches!(b, DraftBlock::Footnote(_))));
+        let next_is_lines = matches!(next, Some(DraftBlock::Lines(_)));
+        let next_is_float = matches!(next, Some(DraftBlock::Figure(_) | DraftBlock::Table(_)));
         let cand = match block {
-            DraftBlock::Lines(g) if next_is_lines && !title.contains(&i) && !above.contains(&i) => {
+            DraftBlock::Lines(g) if !title.contains(&i) && !above.contains(&i) => {
                 candidate(input, g, body_size, after_refs)
             }
             _ => None,
         };
+        // 次のブロックは段落か見出しに限る。ただし番号のある見出しは、次が図か表でもよい。
+        // LLaMA の付録の `B MMLU` の節は表だけで、見出しの次のブロックが表になり、見出しにならなかったため（2026-12-07）。
+        let cand = cand.filter(|c| next_is_lines || (next_is_float && c.number.is_some()));
         let cand = cand.filter(|c| match &c.number {
             // 番号が直前の同じ種類の見出しの番号から飛んで戻るもの（`3`、`4` のあとの `2`）は除く。
             Some(n) => last.get(&n.kind).is_none_or(|prev| n.key > *prev),
@@ -123,6 +125,81 @@ pub fn detect(input: &Input, blocks: &[DraftBlock], body_size: i32) -> Vec<Optio
         }
     }
     assign_levels(cands)
+}
+
+/// 番号の後ろの文字の左端にそろえて折り返した見出しの 2 行目のブロックを、1 行目のブロックにつなぐ
+/// （設計書 7 章「見出しの候補」）。
+///
+/// - 入力：検査済みの `input`、[`crate::paragraph::group_blocks`] の出力 `blocks`、本文のフォントサイズ。
+/// - 出力：つないだブロックの列。つながなかったブロックは、元の順のまま残す。
+///
+/// 2 行目は 1 行目の左端（番号の左端）より右から始まるので、段落にまとめる手順 8 では字下げとみなされ、別のブロックになる。
+/// LLaMA の `3.6 Massive Multitask Language` と `Understanding` が 2 つの `<h3>` になっていたため（2026-12-07）。
+/// つなぐのは、1 行のブロックどうしで、次をすべて満たすときだけにする。
+/// - 前のブロックの行が番号の形で始まり、太字か本文より大きい。
+/// - 次のブロックの行が同じページ、同じフォントサイズ、同じ太字かどうかで、番号の形で始まらない。
+/// - 次の行のベースラインが、前の行よりフォントサイズの 1.5 倍以内だけ下にある。
+/// - 次の行の左端が、前の行の番号の後ろの最初の字形の左端から、フォントサイズの 0.5 倍より近い。
+pub fn join_wrapped(input: &Input, blocks: Vec<DraftBlock>, body_size: i32) -> Vec<DraftBlock> {
+    let mut out: Vec<DraftBlock> = Vec::with_capacity(blocks.len());
+    for block in blocks {
+        if let (Some(DraftBlock::Lines(prev)), DraftBlock::Lines(next)) = (out.last_mut(), &block)
+            && let ([a], [b]) = (prev.lines.as_slice(), next.lines.as_slice())
+            && wraps_heading(input, a, b, body_size)
+        {
+            prev.lines.push(b.clone());
+            continue;
+        }
+        out.push(block);
+    }
+    out
+}
+
+/// 行 `b` が、番号のある見出しの行 `a` の折り返しの続きか（[`join_wrapped`] の条件）。
+fn wraps_heading(
+    input: &Input,
+    a: &crate::types::Line,
+    b: &crate::types::Line,
+    body_size: i32,
+) -> bool {
+    let text_of =
+        |l: &crate::types::Line| String::from_utf8(lines::line_text(input, l)).unwrap_or_default();
+    let (ta, tb) = (text_of(a), text_of(b));
+    let numbered = |t: &str| parse_number(t.trim(), false).or_else(|| parse_number(t.trim(), true));
+    if numbered(&ta).is_none() || numbered(&tb).is_some() {
+        return false;
+    }
+    let size = lines::size_mode(input, a);
+    let bold = paragraph::mostly_bold(input, a);
+    if !(bold || size > body_size)
+        || a.page != b.page
+        || lines::size_mode(input, b) != size
+        || paragraph::mostly_bold(input, b) != bold
+    {
+        return false;
+    }
+    let delta = i64::from(b.baseline) - i64::from(a.baseline);
+    if delta <= 0 || !thresholds::PARAGRAPH_LINE_SPACING.le(delta, i64::from(size)) {
+        return false;
+    }
+    // 番号の後ろの最初の字形：番号の字形のあとで、最初に空白の空く字形。
+    let mut prev_right: Option<Coord> = None;
+    let mut text_left: Option<Coord> = None;
+    for &gi in &a.glyphs {
+        let Some(g) = input.glyphs.get(gi) else {
+            continue;
+        };
+        if prev_right.is_some_and(|r| lines::needs_space(r, g)) {
+            text_left = Some(g.x);
+            break;
+        }
+        prev_right = Some(g.x.saturating_add(g.w));
+    }
+    let Some(left) = text_left else {
+        return false;
+    };
+    let shift = (i64::from(b.bbox.x) - i64::from(left)).abs();
+    !thresholds::PARAGRAPH_INDENT.ge(shift, i64::from(size))
 }
 
 /// ブロックの最初の行が 1 ページ目にあるか。段落の候補でなければ `false`。
@@ -225,12 +302,15 @@ fn candidate(
     }
     let raw = paragraph::group_text(input, group);
     let text = core::str::from_utf8(&raw).ok()?.trim();
-    if text.is_empty() || text.ends_with(['.', '?', '!', ':']) {
+    if text.is_empty() || text.ends_with(['.', '!', ':']) {
         return None;
     }
+    // `?` で終わる行は、番号のある見出しだけを候補にする（下の parse_number の分岐）。
+    // DPO の `6.1 How well can DPO optimize the RLHF objective?` のような問いの形の小節の見出しを段落にしないため（2026-12-07）。
+    let question = text.ends_with('?');
     let style = block_style(input, group);
     let name = name_of(text);
-    if name.is_some() {
+    if name.is_some() && !question {
         return Some(Candidate {
             style,
             number: None,
@@ -250,6 +330,9 @@ fn candidate(
                 name: None,
             });
         }
+        return None;
+    }
+    if question {
         return None;
     }
     // 番号のある見出しの番号だけが太字の形（`3.` に続く太字でない見出し）を除かないよう、番号を読んだあとで確かめる。
@@ -589,8 +672,19 @@ pub fn front_matter(
                 .and_then(Option::as_ref)
                 .is_some_and(|h| h.number.is_some())
         });
+        // 見出しの直前のメタ情報の札のブロック（acmart の ACM Reference Format）は飛ばす。
+        // 概要と札の間の空きで 2 つのブロックに分かれると、札のブロックが概要になり、概要が著者に入るため。
+        let before = |f: usize| {
+            let mut p = f.checked_sub(1)?;
+            while p > after_title
+                && matches!(blocks.get(p), Some(DraftBlock::Lines(g)) if starts_with_front_label(input, g))
+            {
+                p -= 1;
+            }
+            Some(p)
+        };
         if let Some(f) = first_numbered
-            && let Some(p) = f.checked_sub(1)
+            && let Some(p) = before(f)
             && p >= after_title
             && !fm.title.is_empty()
             && !is_heading(p)

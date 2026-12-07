@@ -47,7 +47,7 @@ function sample(name: string): string {
   if (name === 'left' || name === 'right') return '\\left( a \\right)';
   if (SIZED.has(name)) return `\\${name}(`;
   if (name === 'begin' || name === 'end') return '\\begin{aligned} a &= b \\\\ {}[0, 1] &= c \\end{aligned}';
-  if (name === 'text') return '\\text{a b}';
+  if (name === 'text' || name === 'texttt') return `\\${name}{a b}`;
   if (name.startsWith('text')) return `\\text{\\${name}{}}`;
   if (UPPER_ARG.has(name)) return `\\${name}{R}`;
   if (ONE_ARG.has(name)) return `\\${name}{x}`;

@@ -88,12 +88,28 @@ pub const FURNITURE_STACK_SPACING: Ratio = Ratio::new(3, 2);
 pub const FULL_WIDTH_ELEMENT_REACH: Ratio = Ratio::new(1, 4);
 /// 段落にまとめる行間：段の行間の中央値の 1.5 倍以下（手順 8）。
 pub const PARAGRAPH_LINE_SPACING: Ratio = Ratio::new(3, 2);
+/// 段落の間の空きとみなす行間：段の行間の中央値の 1.25 倍を超える（手順 8、[`PARAGRAPH_SKIP_BLANK`] と組で使う）。
+pub const PARAGRAPH_SKIP: Ratio = Ratio::new(5, 4);
+/// 段落の間の空きとみなす、前の行の外接矩形の下端と次の行の上端の間：段の行間の中央値の 0.2 倍以上（手順 8）。
+pub const PARAGRAPH_SKIP_BLANK: Ratio = Ratio::new(1, 5);
 /// 字下げとみなす左端のずれ：フォントサイズの 0.5 倍以上（手順 8）。
 pub const PARAGRAPH_INDENT: Ratio = Ratio::new(1, 2);
+/// 回り込みの範囲にする、要素の横の本文の側の幅：帯の幅の 4 分の 1 以上（7 章「段組みと読み順の復元」の 4、初期値）。
+pub const WRAP_TEXT_MIN_WIDTH: Ratio = Ratio::new(1, 4);
+/// 回り込みの範囲を、要素の側の断片（キャプション、表のセル）へ広げるときの縦の空き：本文のフォントサイズの 2 倍以内（同上、初期値）。
+pub const WRAP_CAPTION_GAP: Ratio = Ratio::new(2, 1);
 /// 本文の段落とみなす行の幅：段の幅の 90% 以上（7 章「図の範囲」「表の範囲」、提案）。
 pub const BODY_LINE_WIDTH: Ratio = Ratio::new(90, 100);
 /// 本文の段落とみなす、幅の広い行の続く数：2 行以上（同上、提案）。
 pub const BODY_LINE_MIN_RUN: usize = 2;
+/// 証明の終わりの □ の辺の端をそろえる誤差：0.5 pt 以内（手順 11）。
+pub const PROOF_BOX_ALIGN: Coord = PT / 2;
+/// 証明の終わりの □ の外寸の下限：行のフォントサイズの 0.4 倍（手順 11）。
+pub const PROOF_BOX_MIN: Ratio = Ratio::new(4, 10);
+/// 証明の終わりの □ の外寸の上限：行のフォントサイズの 1 倍（手順 11）。amsthm の `\openbox` は 0.675〜0.68 em。
+pub const PROOF_BOX_MAX: Ratio = Ratio::new(1, 1);
+/// 証明の終わりの □ の下端と行のベースラインの差：行のフォントサイズの 0.2 倍以内（手順 11）。
+pub const PROOF_BOX_BASELINE: Ratio = Ratio::new(2, 10);
 
 // --- 7 章「目次と見出し」 ---
 
@@ -121,6 +137,10 @@ pub const MATH_NEIGHBOR_GAP: Ratio = Ratio::new(1, 2);
 pub const MATH_EXPAND_GAP: Ratio = Ratio::new(6, 10);
 /// 別行数式の左右の余白：段の幅の 10% 以上。
 pub const DISPLAY_MARGIN: Ratio = Ratio::new(10, 100);
+/// 中央揃えでない 1 本の行を別行数式とみなす、前後の行とのベースラインの間隔：本文の行の間隔の 1.5 倍以上。
+pub const DISPLAY_ISOLATION: Ratio = Ratio::new(3, 2);
+/// 中央揃えでない 1 本の行を別行数式とみなす、行の幅：段の幅の半分以上。
+pub const DISPLAY_WIDE_LINE: Ratio = Ratio::new(1, 2);
 /// 式の番号の前の隙間：本文のフォントサイズの 1.0 倍を超える。
 pub const EQUATION_NUMBER_GAP: Ratio = Ratio::new(1, 1);
 /// 別行数式にまとめる行の縦の隙間：本文のフォントサイズの 0.5 倍以内（提案）。
@@ -171,6 +191,10 @@ pub const CASES_COLUMN_GAP: Ratio = Ratio::new(4, 5);
 
 /// 図の外接矩形に足す行の断片の隙間：本文のフォントサイズの 1.0 倍以内（提案）。
 pub const FIGURE_LABEL_GAP: Ratio = Ratio::new(1, 1);
+/// 図の要素を切る矩形の縦の端を、キャプションと仕切りの行の外接矩形から離す量：本文のフォントサイズの 0.1 倍
+/// （Attention、LLaMA、DPO の論文の PDF で決めた値、2026-12-07。設計書 7 章「図の範囲」）。
+/// この帯の中にだけある要素（図の下端の横線など）は図に入らない。
+pub const FIGURE_CLIP_TEXT_MARGIN: Ratio = Ratio::new(1, 10);
 /// 図の外接矩形に行の断片を足す回数：2 回まで（2 回目は 1 回目に足した断片まで含めた矩形から測る）。
 pub const FIGURE_LABEL_PASSES: usize = 2;
 /// キャプションのない図にする画像の大きさ：本文のフォントサイズの 3 倍以上（提案）。
@@ -179,7 +203,32 @@ pub const UNCAPTIONED_IMAGE_MIN: Ratio = Ratio::new(3, 1);
 pub const IMAGE_FIT_TOLERANCE: Ratio = Ratio::new(1, 2);
 /// 表の範囲に使う横長の Rule：表の範囲の幅の 80% 以上（提案）。
 pub const TABLE_WIDE_RULE: Ratio = Ratio::new(80, 100);
-/// 表の列の境とみなす隙間：フォントサイズの 1.0 倍を超える。
-pub const TABLE_COLUMN_GAP: Ratio = Ratio::new(1, 1);
+/// 表の列の境とみなす隙間：フォントサイズの 0.5 倍を超える（7 章「HTML の表にする条件」の 2、3）。
+/// 表のセルの語の間は両端揃えで広がらず、フォントサイズの 1/4〜1/3 ほどになる。
+pub const TABLE_COLUMN_GAP: Ratio = Ratio::new(1, 2);
+/// 表のセルの語の境とみなす隙間：フォントサイズの 1/5 以上（7 章「HTML の表にする条件」の 3）。
+/// 語の中の字形の間は 0 に近く、語の間はフォントサイズの 1/4 ほどになる。
+pub const TABLE_WORD_GAP: Ratio = Ratio::new(1, 5);
+/// 行の間隔の詰まっていない表：行のベースラインの差がフォントサイズの 1.17 倍以上（7 章「HTML の表にする条件」の 8）。
+/// LaTeX の表は行の間隔がフォントサイズの 1.2 倍ほどで、`\hline` だけの表や小さな字の表は 1.1 倍ほどになる。
+pub const TABLE_LOOSE_ROW_PITCH: Ratio = Ratio::new(117, 100);
+/// 太い罫線とみなす Rule の太さ：0.6 pt 以上（7 章「HTML の表にする条件」の 9）。
+/// booktabs の `\toprule` は 0.8 pt ほど、`\midrule` と `\hline` は 0.4〜0.55 pt ほどになる。
+pub const TABLE_HEAVY_RULE: Coord = 38;
+/// 本文の段落の行に数えない、字形の間の隙間：フォントサイズの 1.0 倍を超える（7 章「表の範囲」）。
+pub const BODY_LINE_MAX_GAP: Ratio = Ratio::new(1, 1);
+/// 表のセルが列の端か中心にそろうとみなす差：セルのフォントサイズの 0.5 倍以内（7 章「HTML の表にする条件」の 7）。
+pub const TABLE_ALIGN_TOLERANCE: Ratio = Ratio::new(1, 2);
 /// 表の列の境とみなす行の割合：8 割以上。
 pub const TABLE_COLUMN_ROW_SHARE: Ratio = Ratio::new(8, 10);
+
+// --- 7 章「題名、著者、概要」の著者の格子 ---
+
+/// 著者の行を断片（セル）に分ける字形の間の隙間：フォントサイズの 1 倍以上。
+pub const AUTHOR_CELL_GAP: Ratio = Ratio::new(1, 1);
+/// 著者の行を同じ段にするベースラインの差：フォントサイズの 1.6 倍以下。
+pub const AUTHOR_BAND_SPACING: Ratio = Ratio::new(8, 5);
+/// 著者の欄の上付きとみなす字形のフォントサイズ：行のフォントサイズの 0.8 倍以下。
+pub const AUTHOR_SUP_SIZE: Ratio = Ratio::new(4, 5);
+/// 著者の欄の上付きとみなすベースラインの上がり：行のフォントサイズの 0.1 倍以上。
+pub const AUTHOR_SUP_RAISE: Ratio = Ratio::new(1, 10);

@@ -27,9 +27,13 @@ fn page_of(blocks: &[(i32, usize, &str)]) -> Input {
 
 /// 見出しの一覧（深さ、番号、文字列）。
 fn headings_of(input: &Input) -> Vec<(u8, String, String)> {
-    let blocks = test_flow::blocks(input);
     let body = crate::lines::body_font_size(input);
-    detect(input, &blocks, body)
+    let blocks = join_wrapped(input, test_flow::blocks(input), body);
+    headings_from(input, &blocks, body)
+}
+
+fn headings_from(input: &Input, blocks: &[DraftBlock], body: i32) -> Vec<(u8, String, String)> {
+    detect(input, blocks, body)
         .into_iter()
         .flatten()
         .map(|h| {
@@ -155,6 +159,95 @@ fn 文末記号で終わる行と次のブロックが段落でない行は見�
         (14, BOLD, "Last line"),
     ]);
     assert_eq!(headings_of(&input), vec![]);
+}
+
+#[test]
+fn 疑問符で終わる行は番号のある見出しだけを見出しにする() {
+    let input = page_of(&[
+        (12, BOLD, "6.1 How well can it work?"),
+        BODY,
+        (12, BOLD, "Why does it work?"),
+        BODY,
+        BODY,
+    ]);
+    assert_eq!(
+        headings_of(&input),
+        vec![h(2, "6.1", "How well can it work?")]
+    );
+}
+
+#[test]
+fn 番号のある見出しは次のブロックが表か図でも見出しにする() {
+    let input = page_of(&[
+        (14, BOLD, "1 Introduction"),
+        BODY,
+        (14, BOLD, "2 Tables Only"),
+        (14, BOLD, "Not Numbered"),
+        BODY,
+        BODY,
+    ]);
+    let body = crate::lines::body_font_size(&input);
+    let mut blocks = test_flow::blocks(&input);
+    // `2 Tables Only` と `Not Numbered` の後ろに表と図を差し込む（どちらも次のブロックが段落でない）。
+    let at = |blocks: &[DraftBlock], text: &str| {
+        test_flow::block_texts(&input, blocks)
+            .iter()
+            .position(|t| t == text)
+            .unwrap_or(usize::MAX)
+    };
+    let k = at(&blocks, "2 Tables Only");
+    blocks.insert(k + 1, DraftBlock::Table(0));
+    let k = at(&blocks, "Not Numbered");
+    blocks.insert(k + 1, DraftBlock::Figure(0));
+    assert_eq!(
+        headings_from(&input, &blocks, body),
+        vec![h(1, "1", "Introduction"), h(1, "2", "Tables Only")]
+    );
+}
+
+/// 番号のある 12 pt の太字の見出しを 2 行に折り返したページ。2 行目の左端は `left` pt、行間は 14 pt。
+fn wrapped_heading_page(left: i32, second: &str) -> Input {
+    let mut d = Doc::new();
+    d.page(400, 900);
+    d.styled("Test Paper Title", 50 * PT, 30 * PT, 20 * PT, REGULAR);
+    for k in 0..3 {
+        d.styled(BODY.2, 50 * PT, (60 + 12 * k) * PT, 10 * PT, REGULAR);
+    }
+    // `3.6 ` の 4 文字ぶん（1 文字 6 pt）右から見出しの文字列が始まる。
+    d.styled(
+        "3.6 Massive Multitask Language",
+        50 * PT,
+        120 * PT,
+        12 * PT,
+        BOLD,
+    );
+    d.styled(second, left * PT, 134 * PT, 12 * PT, BOLD);
+    for k in 0..3 {
+        d.styled(BODY.2, 50 * PT, (160 + 12 * k) * PT, 10 * PT, REGULAR);
+    }
+    d.build()
+}
+
+#[test]
+fn 番号の後ろの文字にそろえて折り返した見出しの_2_行目を_1_つの見出しにつなぐ() {
+    let input = wrapped_heading_page(74, "Understanding");
+    assert_eq!(
+        headings_of(&input),
+        vec![h(2, "3.6", "Massive Multitask Language Understanding")]
+    );
+}
+
+#[test]
+fn 番号の後ろの文字にそろわない次の行は見出しにつながない() {
+    // 2 行目が番号の左端（50 pt）から始まるなら、手順 8 で 1 つの段落になるので、ここではもっと右に置いて確かめる。
+    let input = wrapped_heading_page(110, "Understanding");
+    let found = headings_of(&input);
+    assert!(
+        found
+            .iter()
+            .all(|(_, _, t)| t != "Massive Multitask Language Understanding"),
+        "{found:?}"
+    );
 }
 
 #[test]

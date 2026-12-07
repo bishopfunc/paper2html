@@ -38,16 +38,27 @@ describe('buildArticle', () => {
   it('図の枠の縦横の比を data-ratio から決め、幅を図の範囲の幅（px）までにする', () => {
     const article = buildArticle(fakeOutput(), document, () => undefined);
     const frame = article?.targets[0]?.frame;
-    expect(frame?.style.aspectRatio).toBe('19200 / 9600');
+    // 縦横の比は、最大の幅とそれに data-ratio の比を掛けて四捨五入した高さ（CSS px の整数）の比にする（設計書 7 章「描く画素数」）。
+    expect(frame?.style.aspectRatio).toBe('500 / 250');
     // 19200 / 64 pt = 300 pt。PDF を 125% で見たときの 1 pt = 1.25 × 96/72 px で 500 px（設計書 9 章「字と図の大きさ」）
     expect(frame?.style.maxWidth).toBe('500px');
+  });
+
+  it('図の範囲の幅（px）に端数があれば、枠の最大の幅を整数に切り捨て、高さを四捨五入した整数にする', () => {
+    // 19300 / 64 pt を 1 pt = 5/3 px で直すと 502.6 px。高さは 502 × 9600 / 19300 = 249.7 で 250 px。
+    const html =
+      '<figure id="fig-1"><div class="figure-frame" data-figure="0" data-ratio="19300/9600" data-testid="viewer-figure"></div></figure>';
+    const article = buildArticle(fakeOutput({ html, figures: [fakeFigure(0, { w: 19300 })] }), document, () => undefined);
+    const frame = article?.targets[0]?.frame;
+    expect(frame?.style.maxWidth).toBe('502px');
+    expect(frame?.style.aspectRatio).toBe('502 / 250');
   });
 
   it('data-ratio がなければ、図の範囲の幅と高さから縦横の比を決める', () => {
     const html =
       '<figure id="fig-1"><div class="figure-frame" data-figure="0" data-testid="viewer-figure"></div></figure>';
-    const article = buildArticle(fakeOutput({ html }), document, () => undefined);
-    expect(article?.targets[0]?.frame.style.aspectRatio).toBe('19200 / 9600');
+    const article = buildArticle(fakeOutput({ html, figures: [fakeFigure(0, { h: 4800 })] }), document, () => undefined);
+    expect(article?.targets[0]?.frame.style.aspectRatio).toBe('500 / 125');
   });
 
   it('図の範囲の幅か高さが 0 以下なら、0 px の枠にせず「図を描けませんでした。」にする', () => {

@@ -466,12 +466,98 @@ fn 太字のフォントの英字は_mathbf_にする() {
 }
 
 #[test]
-fn cmex_の括弧が対になれば_left_と_right_にする() {
+fn 大きさの分かる_cmex_の括弧は対になっても大きさを決めた区切りにする() {
     let mut b = B::new();
     b.g("\u{10}", CMEX, 1000, 960, 100);
     b.g("a", CMMI, 1070, 1000, 100);
     b.g("\u{11}", CMEX, 1130, 960, 100);
-    assert_eq!(b.assemble(true).as_deref(), Ok("\\left( a \\right)"));
+    assert_eq!(b.assemble(true).as_deref(), Ok("\\Bigl(a\\Bigr)"));
+}
+
+#[test]
+fn 大きさの分かる_cmex_の括弧の前に隙間があれば対を_mathinner_で囲む() {
+    // DPO の式 (7) の `\log\sigma\left( … \right)`：σ と大きい `(` の間に、TeX の Inner の原子の前の細い空白がある。
+    let mut b = B::new();
+    b.g("a", CMMI, 1000, 1000, 100);
+    b.g("\u{10}", CMEX, 1070, 960, 100);
+    b.g("b", CMMI, 1120, 1000, 100);
+    b.g("\u{11}", CMEX, 1170, 960, 100);
+    assert_eq!(
+        b.assemble(true).as_deref(),
+        Ok("a\\mathinner{\\Bigl(b\\Bigr)}")
+    );
+}
+
+#[test]
+fn 大きさの分かる_cmex_の括弧の後に隙間があれば対を_mathinner_で囲む() {
+    let mut b = B::new();
+    b.g("\u{10}", CMEX, 1000, 960, 100);
+    b.g("b", CMMI, 1050, 1000, 100);
+    b.g("\u{11}", CMEX, 1100, 960, 100);
+    b.g("a", CMMI, 1170, 1000, 100);
+    assert_eq!(
+        b.assemble(true).as_deref(),
+        Ok("\\mathinner{\\Bigl(b\\Bigr)}a")
+    );
+}
+
+#[test]
+fn 大きさの分かる_cmex_の括弧の前後に隙間がなければ_mathinner_で囲まない() {
+    // `f\bigl(x\bigr)` のように書いた式は、普通の記号と区切りの間に空白がない。
+    let mut b = B::new();
+    b.g("a", CMMI, 1000, 1000, 100);
+    b.g("\u{10}", CMEX, 1055, 960, 100);
+    b.g("b", CMMI, 1105, 1000, 100);
+    b.g("\u{11}", CMEX, 1155, 960, 100);
+    b.g("c", CMMI, 1210, 1000, 100);
+    assert_eq!(b.assemble(true).as_deref(), Ok("a\\Bigl(b\\Bigr)c"));
+}
+
+#[test]
+fn 大きさの分かる_cmex_の括弧の隣が演算の記号なら隙間があっても_mathinner_で囲まない() {
+    // 演算の記号の前後には、区切りが Open と Close の原子でも Inner の原子でも同じ空白が入り、隙間から見分けられない。
+    let mut b = B::new();
+    b.g("\u{10}", CMEX, 1000, 960, 100);
+    b.g("b", CMMI, 1050, 1000, 100);
+    b.g("\u{11}", CMEX, 1100, 960, 100);
+    b.g("+", CMR, 1170, 1000, 100);
+    b.g("c", CMMI, 1240, 1000, 100);
+    assert_eq!(b.assemble(true).as_deref(), Ok("\\Bigl(b\\Bigr) + c"));
+}
+
+#[test]
+fn 大きさの分かる_cmex_の括弧の片側に隙間がなければ他方に隙間があっても_mathinner_で囲まない() {
+    // `a\bigl(b\bigr)\,c` のように、左の普通の記号と区切りが接していれば、元の TeX は `\left` ではない。
+    let mut b = B::new();
+    b.g("a", CMMI, 1000, 1000, 100);
+    b.g("\u{10}", CMEX, 1055, 960, 100);
+    b.g("b", CMMI, 1105, 1000, 100);
+    b.g("\u{11}", CMEX, 1155, 960, 100);
+    b.g("c", CMMI, 1230, 1000, 100);
+    assert_eq!(b.assemble(true).as_deref(), Ok("a\\Bigl(b\\Bigr)c"));
+}
+
+#[test]
+fn 大きさの分からない_cmex_の波括弧が対になれば_left_と_right_にする() {
+    // ToUnicode のある PDF では、CMEX の `{` と `}` は U+007B と U+007D で、大きさが分からない。
+    let mut b = B::new();
+    b.g("{", CMEX, 1000, 960, 100);
+    b.g("a", CMMI, 1070, 1000, 100);
+    b.g("}", CMEX, 1130, 960, 100);
+    assert_eq!(b.assemble(true).as_deref(), Ok("\\left\\{a \\right\\}"));
+}
+
+#[test]
+fn 制御文字の空白になった_cmex_の閉じ波括弧を空白として捨てず区切りにする() {
+    // CMEX10 の 0x08 と 0x09 は pdf.js が文字コードのまま返す（DPO の論文の PDF の `{…}_{i=1}^N`、2026-12-07）。
+    let mut b = B::new();
+    b.g("\u{8}", CMEX, 1000, 960, 100);
+    b.g("a", CMMI, 1070, 1000, 100);
+    b.g("\t", CMEX, 1130, 960, 100);
+    // 0x08 と 0x09 は文字コードから大きさの分かる区切りなので、対になっても PDF と同じ大きさの区切りにする
+    // （設計書 7 章「TeX の組み立て」の 9）。
+    assert_eq!(b.assemble(false).as_deref(), Ok("\\bigl\\{a\\bigr\\}"));
+    assert_eq!(b.inline_texts().len(), 1);
 }
 
 #[test]
@@ -1146,6 +1232,33 @@ fn 本文の行の対のない_cmex_の左の区切りは下の別行数式を�
 }
 
 #[test]
+fn 本文の行の対になった_cmex_の区切りは上の別行数式を本文の行にまとめない() {
+    // 中央の別行数式 `x = y` の 1 em 以内の下に、対になった `\bigl\{ a \bigr\}`（CMEX）を含む本文の行を置く
+    // （DPO の論文の PDF の式 (1) と、その下の `D = {…}_{i=1}^N` の行、2026-12-07）。
+    let mut b = B::new();
+    b.g("x", CMMI, 2950, 900, 100);
+    b.g("=", CMR, 3030, 900, 100);
+    b.g("y", CMMI, 3130, 900, 100);
+    let s1 = b.input.glyphs.len();
+    for (k, c) in "Assumingadatasetof".chars().enumerate() {
+        b.g(&c.to_string(), CMR, 1340 + k as i32 * 50, 1050, 100);
+    }
+    b.g("{", CMEX, 2900, 1010, 100);
+    b.g("a", CMMI, 2980, 1050, 100);
+    b.g("}", CMEX, 3060, 1010, 100);
+    for (k, c) in "sampledfromthemodel".chars().enumerate() {
+        b.g(&c.to_string(), CMR, 3200 + k as i32 * 50, 1050, 100);
+    }
+    let e = b.input.glyphs.len();
+    let mk =
+        |r: std::ops::Range<usize>| crate::lines::make_line(&b.input, 0, r.collect()).expect("行");
+    let lines = vec![mk(0..s1), mk(s1..e)];
+    let found = find_display_in_column(&b.input, &lines, d(1340), d(4750), d(100));
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].lines, vec![0]);
+}
+
+#[test]
 fn cases_の下の行の連なりから離れた別行数式は_cases_にまとめない() {
     // f = \{ と 2 行 2 列の中身の下、cases の 2 行目から 1 em より離れたところに、区切りより右から始まる別行数式 g = 2 を置く。
     // g = 2 の上端は、区切りの縦の範囲（ベースラインの下へ 3 em）から 1 em 以内にある。
@@ -1185,7 +1298,7 @@ fn cases_の下の行の連なりから離れた別行数式は_cases_にまと�
 
 /// 子が自分より前の箱だけを指す、無作為な箱の木。
 fn arbitrary_tree() -> impl Strategy<Value = Tree> {
-    let node = (0u8..14, any::<u8>(), any::<u16>(), ".{0,6}", any::<u64>());
+    let node = (0u8..15, any::<u8>(), any::<u16>(), ".{0,6}", any::<u64>());
     prop::collection::vec(node, 1..40).prop_map(|specs| {
         let mut nodes: Vec<Node> = Vec::new();
         for (k, (kind, byte, cmd, text, pick)) in specs.into_iter().enumerate() {
@@ -1214,6 +1327,7 @@ fn arbitrary_tree() -> impl Strategy<Value = Tree> {
                     10 => Node::Aligned(vec![child(1), child(2)]),
                     11 => Node::Cases(vec![child(1), child(2)]),
                     12 => Node::Overset(child(1), child(2)),
+                    13 => Node::Mono(text.into_bytes()),
                     _ => Node::AlignMark,
                 }
             };
@@ -1263,4 +1377,347 @@ proptest! {
             }
         }
     }
+}
+
+// --- DPO、LLaMA、Attention の数式（2026-12-07） ---
+
+/// 本文の立体の Times のフォント（`B::new` のフォントの列の後ろに足す）。
+fn add_times(b: &mut B) -> usize {
+    b.input.fonts.push(Font {
+        name: b"NimbusRomNo9L-Regu".to_vec(),
+        flags: 0,
+        math_class: MathClass::None,
+    });
+    b.input.fonts.len() - 1
+}
+
+/// `text` の各文字を、`font` の字形として x から幅（フォントサイズの 0.5 倍）ずつ詰めて置く。
+fn put(b: &mut B, text: &str, font: usize, x: i32, y: i32, size: i32) {
+    for (k, c) in text.chars().enumerate() {
+        b.g(&c.to_string(), font, x + k as i32 * size / 2, y, size);
+    }
+}
+
+#[test]
+fn cmsy_の縦線と波括弧は文字にする() {
+    // DPO の PDF では、CMSY の 0x6A（mid）が `|` として返る。
+    let mut b = B::new();
+    b.g("y", CMMI, 1000, 1000, 100);
+    b.g("|", CMSY, 1050, 1000, 100);
+    b.g("x", CMMI, 1100, 1000, 100);
+    assert_eq!(b.assemble(false).as_deref(), Ok("y|x"));
+    let mut b = B::new();
+    b.g("{", CMSY, 1000, 1000, 100);
+    b.g("x", CMMI, 1050, 1000, 100);
+    b.g("}", CMSY, 1100, 1000, 100);
+    assert_eq!(b.assemble(false).as_deref(), Ok("\\{x\\}"));
+}
+
+#[test]
+fn 左右に空きのある縦線は_mid_にする() {
+    // y と | の間、| と x の間を 3 pt 空ける（フォントサイズの 0.15 倍を超える）。
+    let mut b = B::new();
+    b.g("y", CMMI, 1000, 1000, 100);
+    b.g("|", CMSY, 1080, 1000, 100);
+    b.g("x", CMMI, 1160, 1000, 100);
+    assert_eq!(b.assemble(false).as_deref(), Ok("y \\mid x"));
+}
+
+#[test]
+fn 隙間なく続く縦線は外側の空きで_mid_にする() {
+    // KL の `p \mid\mid q`：2 本の縦線の間は空かず、外側だけが空く。
+    let mut b = B::new();
+    b.g("p", CMMI, 1000, 1000, 100);
+    b.g("|", CMSY, 1080, 1000, 100);
+    b.g("|", CMSY, 1130, 1000, 100);
+    b.g("q", CMMI, 1210, 1000, 100);
+    let tex = b.assemble(false).expect("組み立てられる");
+    assert_eq!(tex.matches("\\mid").count(), 2, "{tex}");
+}
+
+#[test]
+fn 横に並んだ_cmex_の波括弧の部品を_underbrace_にし下の字を説明にする() {
+    // plain TeX の \upbracefill の部品（| { z }）を a + b の下に置き、その下に小さい k を置く。
+    let mut b = B::new();
+    b.g("a", CMMI, 1000, 1000, 100);
+    b.g("+", CMR, 1050, 1000, 100);
+    b.g("b", CMMI, 1100, 1000, 100);
+    for (k, c) in ["|", "{", "z", "}"].iter().enumerate() {
+        b.g(c, CMEX, 1000 + k as i32 * 50, 1060, 100);
+    }
+    b.g("k", CMMI, 1080, 1140, 70);
+    assert_eq!(b.assemble(true).as_deref(), Ok("\\underbrace{a + b}_{k}"));
+}
+
+#[test]
+fn 上に並んだ_cmex_の波括弧の部品を_overbrace_にし上の字を説明にする() {
+    let mut b = B::new();
+    b.g("k", CMMI, 1080, 860, 70);
+    for (k, c) in ["z", "}", "|", "{"].iter().enumerate() {
+        b.g(c, CMEX, 1000 + k as i32 * 50, 900, 100);
+    }
+    b.g("a", CMMI, 1000, 1000, 100);
+    b.g("+", CMR, 1050, 1000, 100);
+    b.g("b", CMMI, 1100, 1000, 100);
+    assert_eq!(b.assemble(true).as_deref(), Ok("\\overbrace{a + b}^{k}"));
+}
+
+#[test]
+fn 背の高い区切りが_1_本の行にしかかからなければ行ごとに組み_左端でそろえる() {
+    // 1 行目は x = だけで、2 行目に \biggl[（cmex10 の 0x14、深さ 2.4 em）と a。
+    let mut b = B::new();
+    b.g("x", CMMI, 1000, 1000, 100);
+    b.g("=", CMR, 1080, 1000, 100);
+    b.g("\u{14}", CMEX, 1000, 1150, 100);
+    b.g("a", CMMI, 1080, 1200, 100);
+    b.g("\u{15}", CMEX, 1140, 1150, 100);
+    assert_eq!(
+        b.assemble(true).as_deref(),
+        Ok("\\begin{aligned} &x = \\\\ &\\biggl[a\\biggr] \\end{aligned}")
+    );
+}
+
+#[test]
+fn 本文の語の右下の添字だけのインライン数式は空の基準の添字にする() {
+    // LLaMA の `tCO$_2$eq`：Times の CO の右下に 7 pt の 2 を 1.5 pt 下げて置く。
+    let mut b = B::new();
+    let times = add_times(&mut b);
+    put(&mut b, "CO", times, 1000, 1000, 100);
+    b.g("2", CMR, 1100, 1015, 70);
+    put(&mut b, "eq", times, 1135, 1000, 100);
+    let spans = find_inline(&b.input, &b.group(), d(100));
+    assert_eq!(spans.len(), 1);
+    let tex =
+        assemble(&b.input, &spans[0], false, d(100)).map(|t| String::from_utf8(t).expect("UTF-8"));
+    assert_eq!(tex.as_deref(), Ok("{}_{2}"));
+}
+
+#[test]
+fn times_の語の句読点とハイフンは_text_の語に入れる() {
+    let mut b = B::new();
+    let times = add_times(&mut b);
+    put(&mut b, "Thm.", times, 1000, 1000, 100);
+    b.g("1", CMR, 1250, 1000, 100);
+    assert_eq!(b.assemble(false).as_deref(), Ok("\\text{Thm. }1"));
+    let mut b = B::new();
+    let times = add_times(&mut b);
+    put(&mut b, "GPU-h", times, 1000, 1000, 100);
+    assert_eq!(b.assemble(false).as_deref(), Ok("\\text{GPU-h}"));
+}
+
+#[test]
+fn 等幅のフォントの語は_texttt_にする() {
+    // LLaMA の `$P(\texttt{completion}|\texttt{context})$`（2026-12-07）。
+    let mut b = B::new();
+    b.input.fonts.push(Font {
+        name: b"CMTT7".to_vec(),
+        flags: 0,
+        math_class: MathClass::None,
+    });
+    let tt = b.input.fonts.len() - 1;
+    b.g("P", CMMI, 1000, 1000, 100);
+    b.g("(", CMR, 1050, 1000, 100);
+    put(&mut b, "word", tt, 1100, 1000, 100);
+    b.g("|", CMSY, 1300, 1000, 100);
+    put(&mut b, "ctx", tt, 1350, 1000, 100);
+    b.g(")", CMR, 1500, 1000, 100);
+    assert_eq!(
+        b.assemble(false).as_deref(),
+        Ok("P(\\texttt{word}|\\texttt{ctx})")
+    );
+}
+
+#[test]
+fn 等幅のフォントの語の前後の空白は_texttt_の中に入れる() {
+    let mut b = B::new();
+    b.input.fonts.push(Font {
+        name: b"CMTT10".to_vec(),
+        flags: 0,
+        math_class: MathClass::None,
+    });
+    let tt = b.input.fonts.len() - 1;
+    b.g("x", CMMI, 1000, 1000, 100);
+    put(&mut b, "if", tt, 1100, 1000, 100);
+    b.g("y", CMMI, 1250, 1000, 100);
+    assert_eq!(b.assemble(false).as_deref(), Ok("x\\texttt{ if }y"));
+}
+
+#[test]
+fn 数式の字形に隙間なくはさまれた語はインライン数式に入れる() {
+    // LLaMA の `of $P(\texttt{word}|\texttt{ctx})$`。
+    let mut b = B::new();
+    let times = add_times(&mut b);
+    put(&mut b, "of", times, 900, 1000, 100);
+    b.g("P", CMMI, 1050, 1000, 100);
+    b.g("(", CMR, 1100, 1000, 100);
+    put(&mut b, "word", times, 1150, 1000, 100);
+    b.g("|", CMSY, 1350, 1000, 100);
+    put(&mut b, "ctx", times, 1400, 1000, 100);
+    b.g(")", CMR, 1550, 1000, 100);
+    assert_eq!(b.inline_texts(), vec!["P(word|ctx)".to_string()]);
+}
+
+/// 字形の番号の範囲ごとに 1 本の行を作る。
+fn rows_of(b: &B, rows: &[std::ops::Range<usize>]) -> Vec<Line> {
+    rows.iter()
+        .map(|r| crate::lines::make_line(&b.input, 0, r.clone().collect()).expect("行"))
+        .collect()
+}
+
+#[test]
+fn 本文が_times_の段では_cmr_の語の多い中央の行を別行数式にする() {
+    // Attention の `\mathrm{Concat}(x) = y`：CMR の英字が 6 字、数式の斜体が 2 字。段は 134〜475 pt。
+    let mut b = B::new();
+    let times = add_times(&mut b);
+    put(
+        &mut b,
+        "Thetextbeforetheequationisherenow",
+        times,
+        1340,
+        900,
+        100,
+    );
+    let start = b.input.glyphs.len();
+    put(&mut b, "Concat(", CMR, 2700, 1100, 100);
+    b.g("x", CMMI, 3050, 1100, 100);
+    b.g(")", CMR, 3100, 1100, 100);
+    b.g("=", CMR, 3200, 1100, 100);
+    b.g("y", CMMI, 3300, 1100, 100);
+    let end = b.input.glyphs.len();
+    let lines = rows_of(&b, &[0..start, start..end]);
+    let found = find_display_in_column(&b.input, &lines, d(1340), d(4750), d(100));
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].lines, vec![1]);
+}
+
+#[test]
+fn 横に並んだ波括弧のある候補は中央揃えでなくても別行数式にし説明の行もまとめる() {
+    // DPO の 4 章の勾配の式：段の左に寄せた a + b の下に波括弧の部品、その下に説明の英字。
+    let mut b = B::new();
+    let times = add_times(&mut b);
+    put(
+        &mut b,
+        "Thetextbeforetheequationisherenow",
+        times,
+        1340,
+        900,
+        100,
+    );
+    let body = b.input.glyphs.len();
+    b.g("a", CMMI, 1400, 1100, 100);
+    b.g("+", CMR, 1450, 1100, 100);
+    b.g("b", CMMI, 1500, 1100, 100);
+    let pieces = b.input.glyphs.len();
+    for (k, c) in ["|", "{", "z", "}"].iter().enumerate() {
+        b.g(c, CMEX, 1400 + k as i32 * 50, 1160, 100);
+    }
+    let note = b.input.glyphs.len();
+    put(&mut b, "note", times, 1460, 1240, 70);
+    let end = b.input.glyphs.len();
+    let lines = rows_of(&b, &[0..body, body..pieces, pieces..note, note..end]);
+    let found = find_display_in_column(&b.input, &lines, d(1340), d(4750), d(100));
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].lines, vec![1, 2, 3]);
+}
+
+#[test]
+fn 大きさの分かる区切りの縦の範囲の外の行は区切りの行とまとめない() {
+    // DPO の式 (4) の下の本文の行の `\Bigl( 1 \Bigr)` の断片（ベースライン 106 pt、深さ 1.8 em）が、
+    // 7 pt 上にある番号付きの別行数式の行（ベースライン 90 pt）の字形を、区切りの内側の x の範囲に持つ。
+    let mut b = B::new();
+    b.g("Z", CMMI, 2900, 900, 100);
+    b.g("=", CMR, 2980, 900, 100);
+    b.g("1", CMR, 3080, 900, 100);
+    put(&mut b, "(4)", CMR, 4500, 900, 100);
+    let lower = b.input.glyphs.len();
+    // 断片は段の中央からずらし、それだけでは別行数式にならないようにする。
+    b.g("\u{10}", CMEX, 2700, 1060, 100);
+    b.g("1", CMR, 2800, 1060, 100);
+    b.g("\u{11}", CMEX, 3150, 1060, 100);
+    let end = b.input.glyphs.len();
+    let lines = rows_of(&b, &[0..lower, lower..end]);
+    let found = find_display_in_column(&b.input, &lines, d(1340), d(4750), d(100));
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].lines, vec![0]);
+}
+
+/// 本文の Times の行を 4 本（間隔 12 pt）並べ、最後に `\text{Whis} = \text{GPU…}` の幅の広い行をベースライン `y` に置く。
+fn wide_relation_line(y: i32) -> (B, Vec<Line>) {
+    let mut b = B::new();
+    let times = add_times(&mut b);
+    let mut rows = Vec::new();
+    for k in 0..4 {
+        let s = b.input.glyphs.len();
+        put(
+            &mut b,
+            "Thetextbeforetheequationisherenowok",
+            times,
+            1340,
+            900 + k * 120,
+            100,
+        );
+        rows.push(s..b.input.glyphs.len());
+    }
+    let s = b.input.glyphs.len();
+    put(&mut b, "Whis", times, 1340, y, 100);
+    b.g("=", CMR, 1600, y, 100);
+    put(&mut b, "GPUpowerconsumptionandPUEok", times, 1700, y, 100);
+    rows.push(s..b.input.glyphs.len());
+    let lines = rows_of(&b, &rows);
+    (b, lines)
+}
+
+#[test]
+fn 前後の行から離れた関係の記号のある幅の広い行は別行数式にする() {
+    // LLaMA の 6 章の Wh の式：段の幅いっぱいの語の多い行が、本文の行の間隔の 2 倍あけて段の最後に置かれる。
+    let (b, lines) = wide_relation_line(1500);
+    let found = find_display_in_column(&b.input, &lines, d(1340), d(4750), d(100));
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].lines, vec![4]);
+    // 本文の行の間隔で続く同じ行は、別行数式にしない。
+    let (b, lines) = wide_relation_line(1380);
+    assert!(find_display_in_column(&b.input, &lines, d(1340), d(4750), d(100)).is_empty());
+}
+
+#[test]
+fn 先頭の演算の記号の後ろが空いていればインライン数式の先頭に空の要素を置く() {
+    // Attention の `length $+ 50$`：+ と 50 の間を 2.5 pt 空ける。
+    let mut b = B::new();
+    let times = add_times(&mut b);
+    put(&mut b, "length", times, 700, 1000, 100);
+    b.g("+", CMR, 1050, 1000, 100);
+    put(&mut b, "50", CMR, 1125, 1000, 100);
+    let spans = find_inline(&b.input, &b.group(), d(100));
+    assert_eq!(spans.len(), 1);
+    let tex =
+        assemble(&b.input, &spans[0], false, d(100)).map(|t| String::from_utf8(t).expect("UTF-8"));
+    assert_eq!(tex.as_deref(), Ok("{} + 50"));
+}
+
+#[test]
+fn 語の並びの途中に関係の記号のある離れた行は別行数式にしない() {
+    // ACM の CCS Concepts の行：`Computing methodologies → Shape analysis` が前後の行から離れて置かれる。
+    let mut b = B::new();
+    let times = add_times(&mut b);
+    let mut rows = Vec::new();
+    for k in 0..4 {
+        let s = b.input.glyphs.len();
+        put(
+            &mut b,
+            "Thetextbeforetheequationisherenowok",
+            times,
+            1340,
+            900 + k * 120,
+            100,
+        );
+        rows.push(s..b.input.glyphs.len());
+    }
+    let s = b.input.glyphs.len();
+    put(&mut b, "Computing", times, 1340, 1500, 100);
+    put(&mut b, "methodologies", times, 1840, 1500, 100);
+    b.g("→", CMSY, 2600, 1500, 100);
+    put(&mut b, "Shapeanalysisandmore", times, 2700, 1500, 100);
+    rows.push(s..b.input.glyphs.len());
+    let lines = rows_of(&b, &rows);
+    assert!(find_display_in_column(&b.input, &lines, d(1340), d(4750), d(100)).is_empty());
 }

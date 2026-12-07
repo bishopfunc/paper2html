@@ -170,6 +170,41 @@ mod tests {
             .replace("&amp;", "&")
     }
 
+    /// HTML の先頭の著者の欄の格子（`div.authors`）を、セルごとの文字列の列と、格子の後ろの HTML に分ける
+    /// （設計書 5 章「変換の出力」、7 章「題名、著者、概要」の著者の格子）。格子がなければ空の列と HTML 全体。
+    fn split_authors(html: &str) -> (Vec<String>, &str) {
+        if !html.starts_with("<div class=\"authors\">") {
+            return (Vec::new(), html);
+        }
+        let mut depth = 0usize;
+        let mut i = 0usize;
+        while i < html.len() {
+            let rest = &html[i..];
+            if rest.starts_with("<div") {
+                depth += 1;
+            } else if rest.starts_with("</div>") {
+                depth -= 1;
+                if depth == 0 {
+                    let end = i + "</div>".len();
+                    let grid = &html[..end];
+                    let cells = grid
+                        .split("<div class=\"author\">")
+                        .skip(1)
+                        .map(|c| {
+                            strip_tags(c)
+                                .split_whitespace()
+                                .collect::<Vec<_>>()
+                                .join(" ")
+                        })
+                        .collect();
+                    return (cells, &html[end..]);
+                }
+            }
+            i += rest.chars().next().map_or(1, char::len_utf8);
+        }
+        (Vec::new(), html)
+    }
+
     /// 段落の最初の 5 語。
     fn first_words(text: &str) -> String {
         text.split_whitespace()
@@ -256,7 +291,9 @@ mod tests {
         assert_eq!(out.title, b"Reading Order in a Single Column".to_vec());
         assert_eq!(out.authors, b"Alice Example Bob Example".to_vec());
         let html = String::from_utf8(out.html.clone()).unwrap_or_default();
-        assert!(html.starts_with(
+        let (cells, rest) = split_authors(&html);
+        assert_eq!(cells, vec!["Alice Example", "Bob Example"]);
+        assert!(rest.starts_with(
             "<section class=\"abstract\"><p data-testid=\"viewer-paragraph\">This fixture checks"
         ));
         let text = all_text(&out);
@@ -321,7 +358,10 @@ mod tests {
         // 2 つのブロックになった著者は「, 」でつなぐ。
         assert_eq!(out.authors, b"Alice Example, Bob Example".to_vec());
         let html = String::from_utf8(out.html.clone()).unwrap_or_default();
-        assert!(html.starts_with("<section class=\"abstract\"><p data-testid=\"viewer-paragraph\">This fixture checks the reading order of a two column paper."));
+        // 著者の欄の格子では、\qquad で空けて並べた 2 人を、横に並ぶ 2 つのセルにする。
+        let (cells, rest) = split_authors(&html);
+        assert_eq!(cells, vec!["Alice Example", "Bob Example"]);
+        assert!(rest.starts_with("<section class=\"abstract\"><p data-testid=\"viewer-paragraph\">This fixture checks the reading order of a two column paper."));
     }
 
     #[test]
@@ -454,6 +494,7 @@ mod tests {
     fn acmart_の見出しのない概要は_ccs_concepts_の手前までにする() {
         let out = run("acm-front", ACM_FRONT);
         let html = String::from_utf8(out.html.clone()).unwrap_or_default();
+        let (_, html) = split_authors(&html);
         assert!(
             html.starts_with("<section class=\"abstract\"><p data-testid=\"viewer-paragraph\">Abstract sentence one begins the abstract."),
             "{}",
@@ -939,6 +980,26 @@ mod tests {
     }
 
     #[test]
+    fn acmart_の見出しのない概要と_acm_reference_format_が分かれても概要を著者に入れない() {
+        // 概要と ACM Reference Format の間の空きで 2 つのブロックに分かれる（設計書 7 章「題名、著者、概要」）。
+        for (name, json) in [("acm-notes", ACM_NOTES), ("acm-float-refs", ACM_FLOAT_REFS)] {
+            let out = run(name, json);
+            assert_eq!(
+                String::from_utf8_lossy(&out.authors),
+                "ALICE EXAMPLE, Example Lab, Nowhere",
+                "{name}"
+            );
+            assert!(
+                abstract_section(&out).starts_with(
+                    "<section class=\"abstract\"><p data-testid=\"viewer-paragraph\">This abstract was written for the fixture."
+                ),
+                "{name}: {}",
+                abstract_section(&out)
+            );
+        }
+    }
+
+    #[test]
     fn acmart_の箇条書きの項目はぶら下げの字下げの行も同じ項目の段落にまとめる() {
         let out = run("acm-notes", ACM_NOTES);
         let items: Vec<String> = paragraphs(&out)
@@ -1068,6 +1129,15 @@ mod tests {
     fn 一ページ目の題名の脚注は記号ごとに分けて本文の前に置き本文の節に入れない() {
         let out = run("footnotes", FOOTNOTES);
         let html = String::from_utf8(out.html.clone()).unwrap_or_default();
+        // 著者の欄の格子は題名の脚注より前に置き、右肩の記号を上付きにする。
+        assert!(html.starts_with("<div class=\"authors\">"));
+        assert!(html.contains("Alice Example<sup>∗</sup>"));
+        let (cells, html) = split_authors(&html);
+        assert_eq!(
+            cells,
+            vec!["Alice Example∗", "Bob Example∗", "Carol Example†"]
+        );
+        let html = html.to_string();
         assert!(html.starts_with("<div class=\"title-notes\">"), "{html}");
         assert_eq!(
             notes_in(&html, "title-notes"),

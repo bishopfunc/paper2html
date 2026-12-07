@@ -59,6 +59,82 @@ struct Open {
     right: Coord,
 }
 
+/// 断片 `o` の字形のうち、字形 `g` の核：後ろから見て、右端と `g` の左端の隙間が 2 つ目の条件の上限以内で、
+/// `g` のフォントサイズがその 0.85 倍より小さい最初の字形（手順 2 の 2 つ目の但し書き）。
+///
+/// 最後の字形だけを見ないのは、`π^*_θ` の `θ` のように、同じ大きさの添字が `∗` の直前に来るためである。
+fn nucleus<'a>(input: &'a Input, o: &Open, g: &Glyph) -> Option<&'a Glyph> {
+    let reach = thresholds::LINE_FRAGMENT_GAP.of(g.size);
+    for &gi in o.glyphs.iter().rev() {
+        let h = input.glyphs.get(gi)?;
+        // x の順に足したので、隙間の上限より左で終わる字形があれば、それより前の字形は核にしない。
+        if i64::from(h.rect().right()) + reach < i64::from(g.x) {
+            return None;
+        }
+        if !thresholds::SCRIPT_SIZE.ge(i64::from(g.size), i64::from(h.size)) {
+            return Some(h);
+        }
+    }
+    None
+}
+
+/// 根号がベースラインから下に垂れる TeX の記号のフォント（cmsy と、同じ字形の寸法の Latin Modern）の名前の先頭。
+/// Adobe の Symbol（StandardSymL）の根号はベースラインの上にあるので含めない。
+const TEX_SYMBOL_FONTS: [&[u8]; 4] = [b"CMSY", b"CMBSY", b"LMMathSymbols", b"lmsy"];
+
+/// 行に入れる字形の縦の範囲。ふつうは字形の外接矩形で、TeX の記号のフォントの根号（`√`）だけは、ベースラインから下へ
+/// フォントサイズ分とする（手順 2 の但し書き）。cmsy10 の根号は高さ 0.04 em、深さ 0.96 em で、ベースラインが根号の上の
+/// 横線の高さにあるが、pdf.js はフォント全体の高さと深さを返すので、インライン数式の `\sqrt{d_k}` の根号が
+/// 1 本上の行に入り、上の行の語に重なって描かれたため（Attention の 3.2.1 節、2026-12-07）。
+/// Adobe の Symbol の根号（AFM の外接矩形は -38〜917）はベースラインに載るので、外接矩形のままにする。
+/// 下へ伸ばすと、下の行に入るため（レビューの指摘、2026-12-07）。
+///
+/// CMEX の大きさを決めた区切り（`\bigl(`〜`\Biggr)`）は、外接矩形の上端から、ベースラインの下へ cmex10 の高さと深さの和までとする
+/// （同じ但し書き）。pdf.js は CMEX のフォント全体の高さと深さ（0.04 em と 0.6 em）を返し、字形の下半分が抜けるので、
+/// インライン数式の `\exp\Bigl(\frac{1}{\beta} r\Bigr)` の括弧と分子の `1` が 1 本上の行の断片になり、段落の先頭に
+/// `(1 )` と描かれたため（DPO の 4 節、2026-12-07）。
+fn line_rect(input: &Input, gi: usize, g: &Glyph) -> Rect {
+    let font = input.glyph_font(gi);
+    let radical = input.glyph_text(gi) == "√".as_bytes()
+        && font.is_some_and(|f| {
+            f.math_class == crate::types::MathClass::Symbol
+                && TEX_SYMBOL_FONTS.iter().any(|p| f.name.starts_with(p))
+        });
+    if radical {
+        return Rect {
+            x: g.x,
+            y: g.y,
+            w: g.w,
+            h: g.size,
+        };
+    }
+    let rect = g.rect();
+    if font.is_some_and(|f| f.math_class == crate::types::MathClass::LargeSymbol)
+        && let Some(tenths) = sized_delim(input.glyph_text(gi))
+    {
+        let bottom = i64::from(g.y) + i64::from(g.size) * tenths / 10;
+        let bottom = Coord::try_from(bottom).unwrap_or(Coord::MAX);
+        if bottom > rect.bottom() {
+            return Rect {
+                h: bottom.saturating_sub(rect.y),
+                ..rect
+            };
+        }
+    }
+    rect
+}
+
+/// 1 文字の字形の文字列が CMEX の大きさを決めた区切りなら、その高さと深さの和（フォントサイズの 10 分の 1 を単位にした値）。
+fn sized_delim(text: &[u8]) -> Option<i64> {
+    let s = core::str::from_utf8(text).ok()?;
+    let mut chars = s.chars();
+    let c = chars.next()?;
+    if chars.next().is_some() {
+        return None;
+    }
+    crate::math::symbols::cmex_delim_depth_tenths(c)
+}
+
 /// 2 つの縦の範囲（上端と下端）の重なり。重ならなければ 0 以下。
 pub fn vertical_overlap(a: &Rect, b: &Rect) -> i64 {
     i64::from(a.bottom().min(b.bottom())) - i64::from(a.y.max(b.y))
@@ -103,7 +179,7 @@ fn fragments(input: &Input, page: usize, mut glyphs: Vec<usize>) -> Vec<Line> {
         let Some(g) = input.glyphs.get(gi) else {
             continue;
         };
-        let rect = g.rect();
+        let rect = line_rect(input, gi, g);
         // x の順に見ているので、右端が遠く左にある断片は、この後の字形も足せない。
         let mut k = 0;
         while k < open.len() {
@@ -121,8 +197,16 @@ fn fragments(input: &Input, page: usize, mut glyphs: Vec<usize>) -> Vec<Line> {
             let Some(base) = input.glyphs.get(o.base) else {
                 continue;
             };
-            let base_rect = base.rect();
-            if !overlaps_enough(&rect, &base_rect) && !script_overlaps(g, base) {
+            // 基準の字形も、行に入れる字形と同じ決め方の縦の範囲で比べる（括弧で始まる断片のため）。
+            let base_rect = line_rect(input, o.base, base);
+            // 添字の添字は、基準の字形ではなく直前の核の字形と重なる（手順 2 の 2 つ目の但し書き）。
+            // 本文の字形のように基準の字形より小さくない字形は、核を探さない（探す手間を添字だけにする）。
+            let last = if thresholds::SCRIPT_SIZE.ge(i64::from(g.size), i64::from(base.size)) {
+                None
+            } else {
+                nucleus(input, o, g).filter(|l| script_overlaps(g, l))
+            };
+            if !overlaps_enough(&rect, &base_rect) && !script_overlaps(g, base) && last.is_none() {
                 continue;
             }
             // 隙間は、断片の基準の字形と足す字形のフォントサイズの小さいほうと比べる。
@@ -131,7 +215,10 @@ fn fragments(input: &Input, page: usize, mut glyphs: Vec<usize>) -> Vec<Line> {
             if gap > thresholds::LINE_FRAGMENT_GAP.of(g.size.min(base.size)) {
                 continue;
             }
-            let overlap = vertical_overlap(&rect, &base_rect);
+            let mut overlap = vertical_overlap(&rect, &base_rect);
+            if let Some(l) = last {
+                overlap = overlap.max(vertical_overlap(&rect, &l.rect()));
+            }
             if best.is_none_or(|(_, b)| overlap > b) {
                 best = Some((k, overlap));
             }
@@ -385,6 +472,114 @@ mod tests {
     }
 
     #[test]
+    fn 記号のフォントの根号はベースラインから下の行に入れる() {
+        // Attention の 3.2.1 節の `\sqrt{d_k}`：根号のベースラインは上の横線の高さ（下の行のベースラインの 8 pt 上）にあり、
+        // 外接矩形（高さ 7 pt、深さ 2 pt）で比べると、11 pt 上の行と重なりが大きくなる。
+        let mut input = empty_page();
+        input.fonts.push(crate::types::Font {
+            name: b"CMSY10".to_vec(),
+            flags: 0,
+            math_class: crate::types::MathClass::Symbol,
+        });
+        word(&mut input, "above", 0, 89 * PT);
+        word(&mut input, "x", 0, 100 * PT);
+        push_glyph(&mut input, "√", 5 * PT, 92 * PT);
+        if let Some(g) = input.glyphs.last_mut() {
+            g.font_id = 1;
+        }
+        word(&mut input, "d", 10 * PT, 100 * PT);
+        finish(&mut input);
+        let (lines, _) = build_page_lines(&input, 0);
+        assert_eq!(texts(&input, &lines), vec!["above", "x√d"]);
+    }
+
+    #[test]
+    fn adobe_の_symbol_の根号は外接矩形のまま行に入れる() {
+        // Adobe の Symbol の根号はベースラインに載る。下へフォントサイズ分伸ばすと、11 pt 下の行と重なりが大きくなる。
+        let mut input = empty_page();
+        input.fonts.push(crate::types::Font {
+            name: b"Symbol".to_vec(),
+            flags: 0,
+            math_class: crate::types::MathClass::Symbol,
+        });
+        word(&mut input, "x", 0, 100 * PT);
+        push_glyph(&mut input, "√", 5 * PT, 100 * PT);
+        if let Some(g) = input.glyphs.last_mut() {
+            g.font_id = 1;
+        }
+        word(&mut input, "d", 10 * PT, 100 * PT);
+        word(&mut input, "below", 0, 111 * PT);
+        finish(&mut input);
+        let (lines, _) = build_page_lines(&input, 0);
+        assert_eq!(texts(&input, &lines), vec!["x√d", "below"]);
+    }
+
+    /// CMEX10 のフォントを足し、その番号を返す。
+    fn push_cmex(input: &mut Input) -> usize {
+        input.fonts.push(crate::types::Font {
+            name: b"CMEX10".to_vec(),
+            flags: 0,
+            math_class: crate::types::MathClass::LargeSymbol,
+        });
+        input.fonts.len() - 1
+    }
+
+    /// CMEX の字形を、pdf.js の返す縦の範囲（高さ 0.04 em、深さ 0.6 em）で置く。
+    fn cmex_glyph(input: &mut Input, font: usize, text: &str, x: i32, y: i32) {
+        push_glyph(input, text, x, y);
+        if let Some(g) = input.glyphs.last_mut() {
+            g.font_id = font;
+            g.w = 6 * PT;
+            g.h = 10 * PT * 4 / 100;
+            g.depth = 6 * PT;
+        }
+    }
+
+    #[test]
+    fn 大きさを決めた_cmex_の括弧と分数の分子はインライン数式の本文の行に入れる() {
+        // DPO の 4 節の `\exp\Bigl(\frac{1}{\beta} r(x, y)\Bigr)`：`\Bigl(` のベースラインは本文のベースラインの 11 pt 上で、
+        // pdf.js の縦の範囲（88.6〜95 pt）は本文の 93〜102 pt と 2 pt しか重ならない。実際の字形は 107 pt まで下へ伸びる。
+        let mut input = empty_page();
+        let cmex = push_cmex(&mut input);
+        word(&mut input, "above", 0, 78 * PT);
+        word(&mut input, "exp", 0, 100 * PT);
+        cmex_glyph(&mut input, cmex, "\u{10}", 16 * PT, 89 * PT);
+        // 分子の `1` と分母の `β`（7 pt）。
+        sized(&mut input, "1", 22 * PT + PT / 2, 96 * PT, 7 * PT);
+        sized(&mut input, "β", 22 * PT + PT / 2, 103 * PT + PT / 2, 7 * PT);
+        word(&mut input, "r", 27 * PT, 100 * PT);
+        cmex_glyph(&mut input, cmex, "\u{11}", 32 * PT, 89 * PT);
+        finish(&mut input);
+        let (lines, _) = build_page_lines(&input, 0);
+        assert_eq!(texts(&input, &lines), vec!["above", "exp\u{10}1βr\u{11}"]);
+    }
+
+    #[test]
+    fn 大きさを決めた_cmex_の括弧で始まる断片にも本文の字形を足す() {
+        // 括弧が断片の基準の字形になっても、縦の範囲を実際の字形の大きさで比べる。
+        let mut input = empty_page();
+        let cmex = push_cmex(&mut input);
+        cmex_glyph(&mut input, cmex, "\u{10}", 0, 89 * PT);
+        word(&mut input, "x", 6 * PT, 100 * PT);
+        cmex_glyph(&mut input, cmex, "\u{11}", 11 * PT, 89 * PT);
+        finish(&mut input);
+        let (lines, _) = build_page_lines(&input, 0);
+        assert_eq!(texts(&input, &lines), vec!["\u{10}x\u{11}"]);
+    }
+
+    #[test]
+    fn 大きさの分からない_cmex_の字形は_pdf_js_の縦の範囲のまま比べる() {
+        // ToUnicode で `{` になった CMEX の字形は、大きさが分からないので、下へ伸ばさない。
+        let mut input = empty_page();
+        let cmex = push_cmex(&mut input);
+        word(&mut input, "x", 0, 100 * PT);
+        cmex_glyph(&mut input, cmex, "{", 6 * PT, 89 * PT);
+        finish(&mut input);
+        let (lines, _) = build_page_lines(&input, 0);
+        assert_eq!(texts(&input, &lines), vec!["{", "x"]);
+    }
+
+    #[test]
     fn 字形の隙間がフォントサイズの_0_15_倍を超えたら空白を入れる() {
         let mut input = empty_page();
         // 10 pt の字形で、幅 5 pt。隙間 1 pt（0.1 倍）では空白を入れず、2 pt（0.2 倍）では入れる。
@@ -414,6 +609,34 @@ mod tests {
         let (lines, outside) = build_page_lines(&input, 0);
         assert_eq!(outside, Vec::<usize>::new());
         assert_eq!(lines.len(), 1);
+    }
+
+    /// フォントサイズ `size` pt の字形を置く（幅は 0.5 倍、高さは 0.7 倍、深さは 0.2 倍）。
+    fn sized(input: &mut Input, text: &str, x: i32, y: i32, size: i32) {
+        push_glyph(input, text, x, y);
+        if let Some(g) = input.glyphs.last_mut() {
+            g.size = size;
+            g.w = size / 2;
+            g.h = size * 7 / 10;
+            g.depth = size / 5;
+        }
+    }
+
+    #[test]
+    fn 添字の添字は上の行の基準の字形とわずかに重なっても直前の字形の行に入れる() {
+        // DPO の論文の PDF の `objectiv∗e`：下の行の分子 `π^*_θ` の `∗`（5 pt）が、上の行の字形とだけわずかに重なる。
+        let mut input = empty_page();
+        // 上の行：ベースライン 101 pt、縦の範囲 94〜103 pt。
+        word(&mut input, "objective", 50 * PT, 101 * PT);
+        // 下の行：`r`（10 pt、107〜116 pt）、分子の `π`（7 pt、105.1〜111.4 pt）、その右肩の `∗`（5 pt、102.5〜107 pt）。
+        sized(&mut input, "r", 60 * PT, 114 * PT, 10 * PT);
+        // `π` の右下の `θ`（5 pt）を、`∗` より少し左に置く。`∗` の核は直前の `θ` ではなく `π`。
+        sized(&mut input, "π", 65 * PT, 110 * PT, 7 * PT);
+        sized(&mut input, "θ", 68 * PT + PT / 4, 112 * PT, 5 * PT);
+        sized(&mut input, "∗", 68 * PT + PT / 2, 106 * PT, 5 * PT);
+        finish(&mut input);
+        let (lines, _) = build_page_lines(&input, 0);
+        assert_eq!(texts(&input, &lines), vec!["objective", "rπθ∗"]);
     }
 
     #[test]

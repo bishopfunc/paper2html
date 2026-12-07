@@ -196,7 +196,8 @@ def parse_cases_arg(s: str | None) -> list[str] | None:
 
 # NFKC が '-'（U+002D）に変えないハイフン（U+2010 HYPHEN、U+2011 NON-BREAKING HYPHEN）を '-' にする表。
 # Unicode の対応表を持つフォントの PDF は、ハイフンをこれらの文字で取り出すことがあり、見た目は同じなので区別しない。
-HYPHENS = str.maketrans({"\u2010": "-", "\u2011": "-"})
+# ハイフンの文字と、同じ記号を表す文字の統一。KaTeX は `\mid` を U+2223（∣）と書き、PDF の文字は U+007C（|）になる（ADR-0025）。
+HYPHENS = str.maketrans({"\u2010": "-", "\u2011": "-", "\u2223": "|"})
 
 
 def nfkc(s: str) -> str:
@@ -397,6 +398,24 @@ def diff_tokens(pdf: list[Token], render: list[Token]) -> list[DiffJson]:
     return out
 
 
+def table_pdf_text(caption: str, caption_words: list[WordJson], body_rows: list[list[WordJson]]) -> str:
+    """HTML の表と比べる PDF 側の文字列。本体は行ごとに左から読み、キャプションは PDF の位置（本体の上か下）に置く。
+
+    キャプションの語の縦の中心の平均が、本体の語の縦の中心の平均より下なら、キャプションを本体の後ろにつなぐ。
+    表示はキャプションを PDF と同じ側に置くので、いつも前につなぐと、順序の違いだけで文字列の一致の比が下がるため（ADR-0024）。
+    """
+    body = "\n".join(" ".join(w["text"] for w in r) for r in body_rows)
+    if not caption:
+        return body
+    body_words = [w for r in body_rows for w in r]
+
+    def mean_center(ws: list[WordJson]) -> float:
+        return sum((w["y0"] + w["y1"]) / 2 for w in ws) / len(ws)
+
+    below = bool(caption_words and body_words) and mean_center(caption_words) > mean_center(body_words)
+    return f"{body}\n{caption}" if below else f"{caption}\n{body}"
+
+
 def cluster_rows(words: list[WordJson]) -> list[list[WordJson]]:
     """語を y の中心で行に束ねる。中心の差が、語の高さの中央値の半分を超えたら次の行にする。各行は x の順。"""
     if not words:
@@ -419,19 +438,44 @@ def cluster_rows(words: list[WordJson]) -> list[list[WordJson]]:
 
 
 def merge_continuation_rows(rows: list[list[WordJson]]) -> list[list[WordJson]]:
-    """セルの中で折り返した行を、前の行にまとめる（HTML の表の structure の、PDF の表の行の数）。
+    """セルの中で折り返した行と、縦に結合したまとまりの名前の行を、前の行にまとめる（HTML の表の structure の、PDF の表の行の数）。
 
-    左端の列の横の範囲を、語のいちばん多い行の最初の語の範囲とし、その範囲に重なる語のない行を、前の行の続きとみなす。
-    左端の列が本当に空の行も前の行にまとめるので、そうした行の多い表では行の数を少なく数える。
+    左端の列の横の範囲を、語のいちばん多い行の最初の語の範囲とする。
+    その範囲に重なる語がなく、語の数がいちばん多い行の半分以下の行を、前の行の続き（セルの中の折り返し）とみなす。
+    左端の列だけが空でほかの列の埋まった行（multirow のまとまりの 2 行目以降）は、表の行として数える（ADR-0024）。
+    左端の列だけに語があり、すぐ上とすぐ下の行の左端の列が空の行は、縦に結合したまとまりの名前（multirow）とみなし、
+    表の行に数えない（ADR-0024）。ただし、上に続く左端の列が空の行のすぐ上が左端の列だけの行なら、名前をまとまりの
+    最初の行に置いた表なので、表の行に数える。
     """
     if not rows:
         return []
     widest = max(rows, key=len)
     c0, c1 = widest[0]["x0"], widest[0]["x1"]
+
+    def in_first_col(r: list[WordJson]) -> bool:
+        return any(w["x0"] < c1 and w["x1"] > c0 for w in r)
+
+    def only_first_col(r: list[WordJson]) -> bool:
+        return all(w["x0"] < c1 and w["x1"] > c0 for w in r)
+
+    def heading_above(k: int) -> bool:
+        # 上に続く、左端の列が空の行のすぐ上が左端の列だけの行なら、上の行はその行を名前にしたまとまり（ADR-0024）。
+        j = k - 1
+        while j >= 0 and not in_first_col(rows[j]):
+            j -= 1
+        return j >= 0 and only_first_col(rows[j])
+
     out: list[list[WordJson]] = []
-    for r in rows:
-        in_first_col = any(w["x0"] < c1 and w["x1"] > c0 for w in r)
-        if out and not in_first_col:
+    for k, r in enumerate(rows):
+        continuation = not in_first_col(r) and 2 * len(r) <= len(widest)
+        label = (
+            only_first_col(r)
+            and 0 < k < len(rows) - 1
+            and not in_first_col(rows[k - 1])
+            and not in_first_col(rows[k + 1])
+            and not heading_above(k)
+        )
+        if out and (continuation or label):
             out[-1] = sorted(out[-1] + r, key=lambda w: w["x0"])
         else:
             out.append(list(r))
@@ -554,6 +598,29 @@ def resize_to(g: Gray, w: int, h: int) -> Gray:
     return cast(Gray, cv2.resize(g, (w, h), interpolation=interp))
 
 
+# 等倍のまま比べる候補を試す、外接矩形の大きさの差の上限（比）。画像の表の比べ方と同じ 15%。
+RASTER_SAME_SCALE = 0.15
+
+
+def align_raster(pdf: Gray, ren: Gray) -> tuple[Gray, float, float, float, float]:
+    """インクの外接矩形で切り出した図の表示 ren を、PDF の pdf に合わせる（RUBRIC.md「`raster` の `ssim` と `diff_area`」）。
+
+    倍率は、外接矩形の大きさの比で伸ばす場合と、等倍のまま白で埋める場合の 2 つを試し、`ssim` の大きいほうをとる。
+    表示は PDF の切り抜きと同じ倍率で描かれ、外接矩形の 1〜2 px の差は縁の字形の濃さの違いで生じるので、
+    大きさの比で伸ばすと全体を 0.3% ほど再標本化して細い線と小さな文字がぼけ、図が同じでも `ssim` が大きく下がるため（ADR-0026）。
+    返すのは、位置合わせした画像、移した量（dx、dy）、表示から PDF への倍率（sx、sy）。
+    """
+    ch, cw = pdf.shape
+    stretched, dx, dy = align_translation(pdf, resize_to(ren, cw, ch))
+    best = (stretched, dx, dy, ren.shape[1] / cw, ren.shape[0] / ch)
+    if abs(ren.shape[1] / cw - 1) <= RASTER_SAME_SCALE and abs(ren.shape[0] / ch - 1) <= RASTER_SAME_SCALE:
+        same, sdx, sdy = align_translation(pdf, fit_canvas(ren, cw, ch))
+        if ssim(pdf, same) > ssim(pdf, stretched):
+            best = (same, sdx, sdy, 1.0, 1.0)
+    return best
+
+
+
 def fit_canvas(g: Gray, w: int, h: int) -> Gray:
     """g を左上に置き、w × h に白で埋めるか切る（倍率は変えない）。"""
     out = np.full((h, w), 255, np.uint8)
@@ -660,6 +727,84 @@ def body_bbox(g: Gray) -> Box | None:
     if lb is None:
         return bb
     return (x0 + lb[0], y0 + lb[1], x0 + lb[2], y0 + lb[3])
+
+
+# 式の番号の語（`(7)`、`(3a)`、`(A.1)`）。
+EQUATION_NUMBER_RE = re.compile(r"^\([0-9A-Za-z.]+\)$")
+
+
+def math_body_bbox(g: Gray, words: list[WordJson]) -> Box | None:
+    """別行数式の本体のインクの外接矩形。いちばん右の語が式の番号「(n)」なら、その語の横の範囲（左右 2 px の余裕）のインクを除く。
+
+    番号の語がなければ body_bbox（インクのない列の幅から番号を推し量る）に戻す。
+    body_bbox は、背の高い式で本体と番号の隙間がインクの高さの 2 倍に届かず、番号を本体に含めることがある（ADR-0025）。
+    """
+    texts = [w for w in words if w["text"].strip()]
+    if texts:
+        last = max(texts, key=lambda w: w["x1"])
+        if EQUATION_NUMBER_RE.match(last["text"].strip()):
+            h = g.copy()
+            x0 = max(0, int(math.floor(last["x0"])) - 2)
+            x1 = min(g.shape[1], int(math.ceil(last["x1"])) + 2)
+            h[:, x0:x1] = 255
+            bb = ink_bbox(cast(Gray, h))
+            if bb is not None:
+                return bb
+    return body_bbox(g)
+
+
+# shape_sim の前処理のぼかし（px）。字形の線（1〜2 px）の位置が 1 px ずれただけで SSIM が大きく下がるのを和らげる。
+SHAPE_BLUR_SIGMA = 1.0
+# shape_sim の、上下にずらして探す幅（px）。
+SHAPE_TILE_DY = 2
+
+
+def math_shape_sim(pdf: Gray, ren: Gray, pa: Box, ra: Box) -> float:
+    """math の shape_sim（RUBRIC.md、ADR-0025）。
+
+    両方を本体の外接矩形で切り、表示を PDF の切り抜きと同じ幅と高さに拡縮する（縦横比の違いは aspect_score が測る）。
+    両方を σ 1 px でぼかし、PDF の切り抜きを幅が高さの 2 倍（24 px 以上）の区画に分け、区画ごとに、表示の同じ位置から
+    左右に区画の幅の 4 分の 1、上下に 2 px までずらした中で最も高い ssim をとり、PDF の区画のインクの画素数で重み付けて平均する。
+    KaTeX と TeX では字の間の空きが少しずつ違い、横に長い式の右のほうほど字が数 px ずれるため、式の全体を 1 回の ssim で比べると、
+    同じ式でも 0.2〜0.4 にしかならなかった（ADR-0025）。
+    """
+    px0, py0, px1, py1 = (int(v) for v in pa)
+    rx0, ry0, rx1, ry1 = (int(v) for v in ra)
+    pc = pdf[py0:py1, px0:px1]
+    rc0 = ren[ry0:ry1, rx0:rx1]
+    if pc.size == 0 or rc0.size == 0:
+        return 0.0
+    h, w = pc.shape
+    rc = resize_to(cast(Gray, rc0), w, h)
+    k = int(2 * round(3 * SHAPE_BLUR_SIGMA) + 1)
+    pb = cast(Gray, cv2.GaussianBlur(pc, (k, k), SHAPE_BLUR_SIGMA))
+    rb = cast(Gray, cv2.GaussianBlur(rc, (k, k), SHAPE_BLUR_SIGMA))
+    dy = SHAPE_TILE_DY
+    pad = np.full((dy, w), 255, np.uint8)
+    rbp = np.vstack([pad, rb, pad])
+    tile = max(2 * h, 24)
+    reach = tile // 4
+    values: list[float] = []
+    weights: list[int] = []
+    x = 0
+    while x < w:
+        x1 = min(w, x + tile)
+        pt = cast(Gray, pb[:, x:x1])
+        ink = int((pc[:, x:x1] < INK_THRESHOLD).sum())
+        if ink > 0:
+            best = 0.0
+            for oy in range(2 * dy + 1):
+                for dx in range(-reach, reach + 1):
+                    a, b = x + dx, x1 + dx
+                    if a < 0 or b > w:
+                        continue
+                    best = max(best, ssim(pt, cast(Gray, rbp[oy : oy + h, a:b])))
+            values.append(best)
+            weights.append(ink)
+        x = x1
+    if not weights:
+        return 1.0
+    return float(np.average(values, weights=weights))
 
 
 def crop_ink_scaled(
@@ -1046,19 +1191,21 @@ def score_case(case: Case, out: Path) -> dict[str, Any]:
             notes.append("表示に KaTeX の MathML がない")
         metrics["symbol_sim"] = text_sim(symbol_text(pdf_text), symbol_text(ren_math))
         rg = read_gray(ren_visual_png) if ren_visual_png.exists() else ren_g
-        pb, rb = body_bbox(pdf_g), body_bbox(rg)
+        # 表示の語の位置は render.png の座標なので、render-visual.png を使うときは語から番号を探さない。
+        pb = math_body_bbox(pdf_g, pdf_words)
+        rb = math_body_bbox(rg, ren_words if rg is ren_g else [])
         if pb != ink_bbox(pdf_g):
             notes.append("PDF の式の番号を除いて比べた")
         if rb != ink_bbox(rg):
             notes.append("表示の式の番号を除いて比べた")
         metrics["aspect_score"] = aspect_score(pb, rb)
         prepped = crop_ink_scaled(pdf_g, rg, pb, rb)
-        if prepped is None:
+        if prepped is None or pb is None or rb is None:
             notes.append("どちらかにインクがないので shape_sim を 0 にした")
             metrics["shape_sim"] = 0.0
         else:
             pp, rp, tp, tr = prepped
-            metrics["shape_sim"] = ssim(pp, rp)
+            metrics["shape_sim"] = math_shape_sim(pdf_g, rg, pb, rb)
             if rg is not ren_g:
                 tr = _shift_into(tr, ren_g, rg)
             diffs += pixel_diffs(pixel_diff(pp, rp), tp, tr)
@@ -1073,8 +1220,8 @@ def score_case(case: Case, out: Path) -> dict[str, Any]:
             pdf_rows = cluster_rows(body_words)
             # 表は PyMuPDF の読み順が列ごとになることがあるので、行に束ねて左から読んだ文字列で比べる。
             cap = _str(pdf.get("captionText"))
-            body = "\n".join(" ".join(w["text"] for w in r) for r in pdf_rows)
-            metrics["text_sim"] = text_sim(f"{cap}\n{body}" if cap else body, ren_text)
+            cap_words = [w for i, w in enumerate(pdf_words) if i in cap_idx]
+            metrics["text_sim"] = text_sim(table_pdf_text(cap, cap_words, pdf_rows), ren_text)
             # 行の数は、セルの中で折り返した文字の行を前の行にまとめた、表の行で数える。
             table_rows = merge_continuation_rows(pdf_rows)
             metrics["structure"] = row_ratio_score(len(table_rows), len(html_rows))
@@ -1148,8 +1295,7 @@ def score_case(case: Case, out: Path) -> dict[str, Any]:
         rk = (0, 0, rv.shape[1], rv.shape[0]) if pbb is None or rbb is None else tuple(int(v) for v in rbb)
         pvc = cast(Gray, pv[pk[1] : pk[3], pk[0] : pk[2]])
         rvc = cast(Gray, rv[rk[1] : rk[3], rk[0] : rk[2]])
-        ch, cw = pvc.shape
-        al, dx, dy = align_translation(pvc, resize_to(rvc, cw, ch))
+        al, dx, dy, rsx, rsy = align_raster(pvc, rvc)
         metrics["ssim"] = ssim(pvc, al)
         pd = pixel_diff(pvc, al)
         metrics["diff_area"] = pd.diff_area
@@ -1173,7 +1319,7 @@ def score_case(case: Case, out: Path) -> dict[str, Any]:
             if pos is not None:
                 rx, ry = float(pos[0]), float(pos[1])
             ren_region = (rx, ry, rx + rv.shape[1], ry + rv.shape[0])
-        tr = Transform(sx=rvc.shape[1] / cw, sy=rvc.shape[0] / ch, tx=dx, ty=dy, ox=rx + rk[0], oy=ry + rk[1])
+        tr = Transform(sx=rsx, sy=rsy, tx=dx, ty=dy, ox=rx + rk[0], oy=ry + rk[1])
         diffs += pixel_diffs(pd, tp, tr)
         # キャプションなど、図の外の語だけを文字で比べる（図の中の語は画素で比べている）。
         # PDF の側は、visualClip がキャプションにかかっていても落とさないよう、prepare の求めたキャプションの語を優先する。

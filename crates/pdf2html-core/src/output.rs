@@ -246,6 +246,7 @@ mod tests {
                 text: b"a".to_vec(),
                 bold: false,
                 italic: false,
+                mono: false,
             }])
         };
         let doc = Document {

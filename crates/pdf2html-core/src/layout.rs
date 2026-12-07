@@ -26,9 +26,19 @@ impl XRange {
             .saturating_add(self.end.saturating_sub(self.start) / 2)
     }
 
-    /// 矩形が区間を横切る（区間と重なる）か。
+    /// 矩形が区間と重なるか。
     pub fn crossed_by(&self, r: &Rect) -> bool {
         r.x < self.end && r.right() > self.start
+    }
+
+    /// 矩形が段の境の候補の区間を横切るか（設計書 7 章「段組みと読み順の復元」の 3、4）。
+    /// 区間の端から 1 区間（1 pt）より深く入り込むものだけを横切るとする。
+    /// 候補の端はヒストグラムの区間の境にそろうので、1 区間より細かい位置は決まっていない。
+    /// 段の左端より 1 pt 足らず左から始まる行（LLaMA の 3 ページ目で、右の段の行が候補に 2/64 pt 入っていた、2026-12-07）を、
+    /// 横切る行として全幅にしないため。
+    pub fn crosses(&self, r: &Rect) -> bool {
+        let bin = thresholds::COLUMN_HISTOGRAM_BIN;
+        r.x < self.end.saturating_sub(bin) && r.right() > self.start.saturating_add(bin)
     }
 }
 
@@ -55,15 +65,12 @@ pub fn layout_page(
             if lines.is_empty() {
                 Vec::new()
             } else {
-                vec![Band {
-                    full_width: true,
-                    columns: vec![make_column(input, lines, body_size)],
-                }]
+                wrap::full_width_bands(input, page, lines, body_size)
             }
         }
         Some(gap) => {
             let full = full_width_flags(input, page, &lines, gap, body_size);
-            split_bands(input, lines, &full, gap, width, height, body_size)
+            split_bands(input, page, lines, &full, gap, body_size)
         }
     };
     PageLayout {
@@ -223,7 +230,7 @@ fn left_column_rows(lines: &[&Line], gap: XRange, body_size: i32) -> usize {
     let mut run = 0usize;
     let mut last: Option<Coord> = None;
     for l in order {
-        if gap.crossed_by(&l.bbox) {
+        if gap.crosses(&l.bbox) {
             run = 0;
             last = None;
         } else if l.bbox.right() <= gap.start
@@ -262,7 +269,7 @@ fn full_width_flags(
     gap: XRange,
     body_size: i32,
 ) -> Vec<bool> {
-    let mut full: Vec<bool> = lines.iter().map(|l| gap.crossed_by(&l.bbox)).collect();
+    let mut full: Vec<bool> = lines.iter().map(|l| gap.crosses(&l.bbox)).collect();
     let elements = full_width_elements(input, page, lines, gap, body_size);
     mark_by_ranges(lines, &mut full, &elements);
     mark_straddling_rows(lines, &mut full, gap, body_size);
@@ -403,8 +410,19 @@ fn full_width_elements(
     };
     let mut out = Vec::new();
     let mut wide_rules: Vec<Rect> = Vec::new();
+    let (widths, by_center) = column_widths(input, lines, gap, body_size);
+    // 要素が候補から左右の両方の段へ、それぞれの段の幅の 4 分の 1 以上入り込むか。
+    let reaches_both = |r: &Rect| {
+        let into_left = i64::from(gap.start) - i64::from(r.x);
+        let into_right = i64::from(r.right()) - i64::from(gap.end);
+        thresholds::FULL_WIDTH_ELEMENT_REACH.ge(into_left, widths.0)
+            && thresholds::FULL_WIDTH_ELEMENT_REACH.ge(into_right, widths.1)
+    };
+    // 横長の Rule も、両方の段へ段の幅の 4 分の 1 以上入り込むときだけ全幅にする。
+    // 段の幅より少し広い表の罫線が段間に入り込んだときに、隣の段の行を全幅の帯に入れないため
+    // （LLaMA の 10 ページの表 13 の罫線が段間に 2.6 pt 入り込み、右の段の最初の行が表の見出しの行とつながった、2026-12-07）。
     for r in input.rules.get(info.rules.range()).unwrap_or(&[]) {
-        if r.rect.w > r.rect.h && gap.crossed_by(&r.rect) {
+        if r.rect.w > r.rect.h && gap.crosses(&r.rect) && reaches_both(&r.rect) {
             out.push(YRange {
                 top: r.rect.y,
                 bottom: r.rect.bottom(),
@@ -415,7 +433,6 @@ fn full_width_elements(
     // ImageRef と PathBox は、両方の段へ段の幅の 4 分の 1 以上入り込み、縦の範囲に 2 段組みの本文がないときだけ全幅にする。
     // 段の中の図が段間に少しはみ出したときや、クリップの外まで広がった外接矩形が隣の段の本文に重なったときに、
     // 左右の段の行を 1 つの全幅の帯に入れて交互に並べないため。
-    let (widths, by_center) = column_widths(input, lines, gap, body_size);
     let boxes = input
         .paths
         .get(info.paths.range())
@@ -431,14 +448,7 @@ fn full_width_elements(
                 .map(|m| m.rect),
         );
     for r in boxes {
-        if !gap.crossed_by(&r) {
-            continue;
-        }
-        let into_left = i64::from(gap.start) - i64::from(r.x);
-        let into_right = i64::from(r.right()) - i64::from(gap.end);
-        if !thresholds::FULL_WIDTH_ELEMENT_REACH.ge(into_left, widths.0)
-            || !thresholds::FULL_WIDTH_ELEMENT_REACH.ge(into_right, widths.1)
-        {
+        if !gap.crosses(&r) || !reaches_both(&r) {
             continue;
         }
         let range = YRange {
@@ -604,9 +614,9 @@ fn by_baseline(lines: &[Line]) -> Vec<usize> {
 
 /// 段の側（候補より左、右、横切る）。
 fn side(l: &Line, gap: XRange) -> i8 {
-    if gap.crossed_by(&l.bbox) {
+    if gap.crosses(&l.bbox) {
         0
-    } else if l.bbox.right() <= gap.start {
+    } else if center(&l.bbox).0 < gap.center() {
         -1
     } else {
         1
@@ -896,13 +906,14 @@ fn caption_number_len(s: &[u8]) -> usize {
 /// 手順 4、5：全幅の印から帯を作り、全幅でない帯は段に分ける。
 fn split_bands(
     input: &Input,
+    page: usize,
     lines: Vec<Line>,
     full: &[bool],
     gap: XRange,
-    width: Coord,
-    height: Coord,
     body_size: i32,
 ) -> Vec<Band> {
+    let width = input.pages.get(page).map_or(0, |p| p.width);
+    let height = input.pages.get(page).map_or(0, |p| p.height);
     let order = by_baseline(&lines);
     let mut slots: Vec<Option<Line>> = lines.into_iter().map(Some).collect();
     let mut bands = Vec::new();
@@ -928,10 +939,7 @@ fn split_bands(
             continue;
         }
         if flag {
-            bands.push(Band {
-                full_width: true,
-                columns: vec![make_column(input, members, body_size)],
-            });
+            bands.extend(wrap::full_width_bands(input, page, members, body_size));
         } else {
             bands.push(Band {
                 full_width: false,
@@ -959,7 +967,7 @@ fn split_columns(
         .filter(|l| !in_furniture_zone(l, height))
         .collect();
     let hist = histogram(counted.iter().map(|l| &l.bbox), range);
-    let gap_clear = !counted.iter().any(|l| gap.crossed_by(&l.bbox));
+    let gap_clear = !counted.iter().any(|l| gap.crosses(&l.bbox));
     let zero_runs = if gap_clear {
         Vec::new()
     } else {
@@ -1070,6 +1078,8 @@ pub fn join_fragments(input: &Input, mut fragments: Vec<Line>, body_size: i32) -
     lines::sort_lines(&mut out);
     out
 }
+
+mod wrap;
 
 #[cfg(test)]
 mod tests;

@@ -521,7 +521,7 @@ fn 見出しの太字の判定は空白だけの字形を読み飛ばす() {
     }
     input.pages[0].glyphs.len = input.glyphs.len();
     let line = lines::make_line(&input, 0, (0..input.glyphs.len()).collect()).expect("行");
-    assert!(heading_like(&input, &line, BODY));
+    assert!(heading_like(&input, &line, BODY, 0));
 }
 
 #[test]
@@ -712,10 +712,42 @@ fn 外接矩形が上の見出しとキャプションの下まで広がって�
     let figs = find_figures(&input, &order, BODY);
     assert_eq!(figs.len(), 1);
     let r = figs[0].rect;
+    let margin = Coord::try_from(thresholds::FIGURE_CLIP_TEXT_MARGIN.of(BODY)).expect("余白");
     assert_eq!(
         (r.x, r.y, r.right(), r.bottom()),
-        (72 * PT, heading.bbox.bottom(), 372 * PT, cap.bbox.y)
+        (
+            72 * PT,
+            heading.bbox.bottom(),
+            372 * PT,
+            cap.bbox.y - margin
+        )
     );
+}
+
+#[test]
+fn キャプションの上を探した図の範囲はキャプションの上端から少し上で切る() {
+    // 図の白い背景の矩形がキャプションの上端まで広がる。字のインクは字形の上端より少し上に出ることがあり、
+    // 上端でちょうど切ると、描いた図の下端にキャプションの字の頭が写る。
+    let mut b = PageBuilder::new(1);
+    let cap = b.line(0, 72, 250, 10, "Figure 1: A curve.");
+    let lines = join(vec![vec![cap.clone()], body_lines(&mut b, 0, 270, 5)]);
+    b.column(0, lines);
+    b.path(
+        0,
+        Rect {
+            x: 72 * PT,
+            y: 60 * PT,
+            w: 300 * PT,
+            h: cap.bbox.y - 60 * PT,
+        },
+    );
+    let (input, order) = b.finish();
+    let figs = find_figures(&input, &order, BODY);
+    assert_eq!(figs.len(), 1);
+    let margin = Coord::try_from(thresholds::FIGURE_CLIP_TEXT_MARGIN.of(BODY)).expect("余白");
+    assert!(margin > 0);
+    assert_eq!(figs[0].rect.bottom(), cap.bbox.y - margin);
+    assert_eq!(figs[0].rect.y, 60 * PT);
 }
 
 #[test]
@@ -787,4 +819,101 @@ fn キャプションの下を探した図の範囲はキャプションの下�
     assert_eq!(figs.len(), 1);
     let r = figs[0].rect;
     assert_eq!((r.y, r.bottom()), (cap.bbox.bottom(), 200 * PT));
+}
+
+#[test]
+fn キャプションの下を探した図の範囲は下の仕切りの行の上端から少し上で切る() {
+    // キャプションの下の曲線の外接矩形が、下は本文の行の中まで広がる。
+    let mut b = PageBuilder::new(1);
+    let cap = b.line(0, 72, 100, 10, "Figure 1: Above the curve.");
+    let body = body_lines(&mut b, 0, 270, 5);
+    let first = body[0].clone();
+    b.column_span(0, join(vec![vec![cap.clone()], body]), 72, 523);
+    b.path(0, rect_pt(72, 110, 300, 170));
+    let (input, order) = b.finish();
+    let figs = find_figures(&input, &order, BODY);
+    assert_eq!(figs.len(), 1);
+    let margin = Coord::try_from(thresholds::FIGURE_CLIP_TEXT_MARGIN.of(BODY)).expect("余白");
+    let r = figs[0].rect;
+    assert_eq!((r.y, r.bottom()), (110 * PT, first.bbox.y - margin));
+}
+
+/// 本文のフォントサイズで段の幅いっぱいに広がる、セルの間に大きな空きのある表の行（`Name` と 3 つの数）。
+fn table_row(b: &mut PageBuilder, baseline: i32) -> Line {
+    let mut glyphs = Vec::new();
+    for (x, t) in [(72, "Name"), (200, "1.0"), (300, "2.0"), (400, "3.33333")] {
+        glyphs.extend(b.line(0, x, baseline, 10, t).glyphs);
+    }
+    crate::lines::make_line(&b.input, 0, glyphs).expect("行")
+}
+
+#[test]
+fn セルの間に大きな空きのある行は本文の段落の行とみなさず表を罫線から探せる() {
+    // LLaMA（arXiv 2302.13971v1）の表 1 と表 2：本文と同じ大きさの表の行が段の幅いっぱいに広がる（2026-12-07）。
+    let mut b = PageBuilder::new(1);
+    let mut lines = body_lines(&mut b, 0, 100, 5);
+    for k in 0..3 {
+        lines.push(table_row(&mut b, 180 + 12 * k));
+    }
+    lines.push(b.line(0, 72, 230, 10, "Table 1: Numbers."));
+    lines.extend(body_lines(&mut b, 0, 260, 5));
+    b.column(0, lines);
+    b.rule(0, rect_pt(72, 165, 345, 1));
+    b.rule(0, rect_pt(72, 220, 345, 1));
+    let (input, order) = b.finish();
+    let ctx = PageCtx::new(&input, &order, 0, BODY);
+    let barriers: Vec<bool> = ctx.lines.iter().map(|l| l.barrier).collect();
+    assert_eq!(&barriers[5..8], &[false, false, false]);
+    assert!(barriers[0] && barriers[1]);
+    let tables = crate::tables::find_tables(&input, &order, &[], BODY);
+    assert_eq!(tables.len(), 1);
+    assert_eq!(tables[0].rect.y, 165 * PT);
+}
+
+/// 番号のない太字の大きい見出しのすぐ下の、見出しの下端に接するまで外接矩形が広がるベクターの図。
+/// Transformer の論文（arXiv 1706.03762v7）の 13 ページの `Attention Visualizations` と図 3 の配置を写したもの（2026-12-07）。
+fn plain_heading_page(heading_left: i32) -> (Input, ReadingOrder) {
+    let mut b = PageBuilder::new(1);
+    let lines = vec![
+        b.line_runs(
+            0,
+            heading_left,
+            82,
+            12,
+            &[("Attention Visualizations", BOLD)],
+        ),
+        b.line(0, 150, 200, 8, "word"),
+        b.line(
+            0,
+            108,
+            316,
+            10,
+            "Figure 3: An example of the attention mechanism.",
+        ),
+    ];
+    b.column(0, lines);
+    b.path(0, rect_pt(120, 84, 385, 218));
+    b.finish()
+}
+
+#[test]
+fn 段の左端から始まる番号のない太字の大きい見出しは図の範囲に入れない() {
+    let (input, order) = plain_heading_page(108);
+    let figs = find_figures(&input, &order, BODY);
+    assert_eq!(figs.len(), 1);
+    // 見出しの下端（ベースライン 82 pt + 12 pt × 0.2）より下から始める。
+    assert!(
+        figs[0].rect.y >= 82 * PT + 12 * PT / 5,
+        "{:?}",
+        figs[0].rect
+    );
+}
+
+#[test]
+fn 字下げした太字の大きい行は仕切りの行にせず図の範囲に入れる() {
+    // グラフの上の中央に寄せた太字の題のような行は、番号も名前もなければ仕切りの行にしない。
+    let (input, order) = plain_heading_page(200);
+    let figs = find_figures(&input, &order, BODY);
+    assert_eq!(figs.len(), 1);
+    assert!(figs[0].rect.y < 82 * PT, "{:?}", figs[0].rect);
 }

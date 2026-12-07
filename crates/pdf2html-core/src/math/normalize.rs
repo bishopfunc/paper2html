@@ -2,6 +2,8 @@
 //!
 //! 正規化では、空白を除き（`\text{…}` の中の空白は 1 つにそろえて残す）、添字の波括弧をそろえ（`x^{2}` と `x^2`）、
 //! 同じ意味の書き方を 1 つにそろえる（`\le` と `\leq`、`\dfrac` と `\frac`、`x'` と `x^{\prime}`、`x_i^2` と `x^2_i`）。
+//! 区切りの大きさの指定（`\left`、`\right`、`\Bigl` など）は除く。
+//! 区切りの対を Inner の原子にする `\mathinner{…}` も、コマンドと波括弧を除く（空白だけが変わり、`\left` と `\right` の対と同じ形に描くため）。
 //! 空の波括弧（`{}`）は除く。テストだけで使う。
 
 /// 正規化の途中の字句。
@@ -43,9 +45,32 @@ fn synonym(name: &str) -> &str {
     }
 }
 
+fn is_delimiter_size(name: &str) -> bool {
+    matches!(
+        name,
+        "left"
+            | "right"
+            | "big"
+            | "Big"
+            | "bigg"
+            | "Bigg"
+            | "bigl"
+            | "bigr"
+            | "Bigl"
+            | "Bigr"
+            | "biggl"
+            | "biggr"
+            | "Biggl"
+            | "Biggr"
+    )
+}
+
 fn tokenize(s: &str) -> Vec<Tok> {
     let chars: Vec<char> = s.chars().collect();
     let mut out = Vec::new();
+    // 開いた波括弧ごとに、`\mathinner` の引数として除くか。
+    let mut braces: Vec<bool> = Vec::new();
+    let mut drop_next_brace = false;
     let mut i = 0;
     while i < chars.len() {
         let c = chars[i];
@@ -89,7 +114,13 @@ fn tokenize(s: &str) -> Vec<Tok> {
                         continue;
                     }
                 }
-                out.push(Tok::Cmd(synonym(&name).to_string()));
+                // 区切りの大きさの指定（`\left`、`\Bigl` など）は、PDF の区切りの大きさが同じなら描いた結果が同じなので比べない。
+                // 組み立ては大きさの分かる CMEX の区切りを `\Bigl(` のように書き、元の TeX は `\left(` と書くことがあるため。
+                if name == "mathinner" {
+                    drop_next_brace = true;
+                } else if !is_delimiter_size(&name) {
+                    out.push(Tok::Cmd(synonym(&name).to_string()));
+                }
                 i = j;
             } else if i + 1 < chars.len() {
                 out.push(Tok::Cmd(chars[i + 1].to_string()));
@@ -98,10 +129,16 @@ fn tokenize(s: &str) -> Vec<Tok> {
                 i += 1;
             }
         } else if c == '{' {
-            out.push(Tok::Open);
+            braces.push(drop_next_brace);
+            if !drop_next_brace {
+                out.push(Tok::Open);
+            }
+            drop_next_brace = false;
             i += 1;
         } else if c == '}' {
-            out.push(Tok::Close);
+            if !braces.pop().unwrap_or(false) {
+                out.push(Tok::Close);
+            }
             i += 1;
         } else if c == '\'' {
             out.push(Tok::Prime);
@@ -291,6 +328,18 @@ mod tests {
         assert_eq!(normalize("x'"), normalize("x^{\\prime}"));
         assert_eq!(normalize("x'^2"), normalize("x^{\\prime 2}"));
         assert_eq!(normalize("\\\\ {}[0, 1]"), normalize("\\\\ [0,1]"));
+    }
+
+    #[test]
+    fn mathinner_とその波括弧は区切りの大きさの指定と同じく除く() {
+        assert_eq!(
+            normalize("a\\mathinner{\\Bigl(b\\Bigr)}c"),
+            normalize("a\\left(b\\right)c")
+        );
+        assert_eq!(
+            normalize("\\mathinner{\\Bigl(\\frac{a}{b}\\Bigr)} + x"),
+            normalize("\\left(\\frac{a}{b}\\right) + x")
+        );
     }
 
     #[test]

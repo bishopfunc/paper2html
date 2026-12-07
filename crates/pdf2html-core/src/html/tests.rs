@@ -3,8 +3,8 @@
 
 use super::*;
 use crate::types::{
-    ExcludedCounts, FigureItem, FigureKind, Footnote, Heading, IdKind, MathItem, MathSpan,
-    Reference, Region, Section, TableCell, TableRow,
+    CellAlign, CellRules, ExcludedCounts, FigureItem, FigureKind, Footnote, Heading, IdKind,
+    MathItem, MathSpan, Reference, Region, Section, TableCell, TableRow,
 };
 use proptest::prelude::*;
 
@@ -13,6 +13,7 @@ fn text(s: &str) -> Inline {
         text: s.as_bytes().to_vec(),
         bold: false,
         italic: false,
+        mono: false,
     }
 }
 
@@ -117,24 +118,40 @@ fn 別行数式と図と表と参考文献を決めた形で書き出す() {
     doc.tables.push(TableItem {
         id: Id::new(IdKind::Table, b"1"),
         caption: vec![text("Table 1")],
+        caption_below: false,
+        compact: false,
+        thin_frame: false,
         columns: 2,
         rows: vec![
             TableRow {
                 header: true,
+                rule_above: false,
+                heavy_rule_above: false,
                 cells: vec![TableCell {
                     colspan: 9,
+                    rowspan: 1,
+                    align: CellAlign::Left,
+                    rules: CellRules::default(),
                     content: vec![text("h")],
                 }],
             },
             TableRow {
                 header: false,
+                rule_above: false,
+                heavy_rule_above: false,
                 cells: vec![
                     TableCell {
                         colspan: 1,
+                        rowspan: 1,
+                        align: CellAlign::Left,
+                        rules: CellRules::default(),
                         content: vec![text("a")],
                     },
                     TableCell {
                         colspan: 1,
+                        rowspan: 1,
+                        align: CellAlign::Left,
+                        rules: CellRules::default(),
                         content: vec![text("b")],
                     },
                 ],
@@ -144,6 +161,7 @@ fn 別行数式と図と表と参考文献を決めた形で書き出す() {
     doc.references.push(Reference {
         id: Id::new(IdKind::Bib, b"1").expect("ID"),
         label: b"[1]".to_vec(),
+        label_generated: false,
         body: vec![text("K.")],
     });
     doc.sections.push(Section {
@@ -196,6 +214,7 @@ const ATTRS: &[&str] = &[
     "id",
     "class",
     "colspan",
+    "rowspan",
     "data-math",
     "data-figure",
     "data-ratio",
@@ -267,6 +286,7 @@ fn arb_inline() -> impl Strategy<Value = Inline> {
                 text: s.into_bytes(),
                 bold,
                 italic,
+                mono: false,
             }
         }),
         (0usize..3).prop_map(Inline::Math),
@@ -310,15 +330,31 @@ fn arb_doc() -> impl Strategy<Value = Document> {
                 });
                 let cell = |c: u32| TableCell {
                     colspan: c,
+                    rowspan: c,
+                    align: if c.is_multiple_of(2) {
+                        CellAlign::Center
+                    } else {
+                        CellAlign::Right
+                    },
+                    rules: CellRules {
+                        left: c.is_multiple_of(2),
+                        right: true,
+                        below: c.is_multiple_of(3),
+                        below_joined: c.is_multiple_of(5),
+                    },
                     content: vec![text(&s)],
                 };
                 let mut rows = vec![
                     TableRow {
                         header: true,
+                        rule_above: false,
+                        heavy_rule_above: false,
                         cells: vec![cell(colspan)],
                     },
                     TableRow {
                         header: false,
+                        rule_above: false,
+                        heavy_rule_above: false,
                         cells: vec![cell(1), cell(colspan)],
                     },
                 ];
@@ -328,6 +364,9 @@ fn arb_doc() -> impl Strategy<Value = Document> {
                 doc.tables.push(TableItem {
                     id: None,
                     caption: vec![text(&s)],
+                    caption_below: false,
+                    compact: false,
+                    thin_frame: false,
                     columns: 2,
                     rows,
                 });
@@ -353,6 +392,7 @@ fn arb_doc() -> impl Strategy<Value = Document> {
                 doc.references.push(Reference {
                     id: Id::numbered(IdKind::Bib, b"", 1),
                     label: label.into_bytes(),
+                    label_generated: false,
                     body: vec![text("x")],
                 });
                 doc.sections.push(Section {
@@ -369,23 +409,35 @@ fn 本文の行のあとの見出しの行は_thead_を_2_つ作らず本文の�
     let mut doc = empty_doc();
     let cell = |s: &str| TableCell {
         colspan: 1,
+        rowspan: 1,
+        align: CellAlign::Left,
+        rules: CellRules::default(),
         content: vec![text(s)],
     };
     doc.tables.push(TableItem {
         id: None,
         caption: Vec::new(),
+        caption_below: false,
+        compact: false,
+        thin_frame: false,
         columns: 1,
         rows: vec![
             TableRow {
                 header: true,
+                rule_above: false,
+                heavy_rule_above: false,
                 cells: vec![cell("h")],
             },
             TableRow {
                 header: false,
+                rule_above: false,
+                heavy_rule_above: false,
                 cells: vec![cell("a")],
             },
             TableRow {
                 header: true,
+                rule_above: false,
+                heavy_rule_above: false,
                 cells: vec![cell("h2")],
             },
         ],
@@ -479,5 +531,194 @@ fn 題名の脚注を先頭に本文の脚注を囲みに書き右肩の記号�
             r#"<div class="footnotes"><p class="footnote" id="fn-3" data-testid="viewer-footnote"><sup class="footnote-mark">1</sup>Body.</p></div>"#,
             r#"</section>"#,
         )
+    );
+}
+
+#[test]
+fn 著者の欄の格子を段とセルと行の要素にし太字と等幅と上付きを付けて文字をエスケープする() {
+    use crate::authors::{AuthorCell, AuthorRow, AuthorSpan};
+    let span = |t: &str, bold: bool, mono: bool, sup: bool| AuthorSpan {
+        text: t.as_bytes().to_vec(),
+        bold,
+        italic: false,
+        mono,
+        sup,
+    };
+    let rows = vec![AuthorRow {
+        cells: vec![
+            AuthorCell {
+                lines: vec![
+                    vec![
+                        span("Ann <Lee>", true, false, false),
+                        span("∗", false, false, true),
+                    ],
+                    vec![span("a@b.c", false, true, false)],
+                ],
+            },
+            AuthorCell {
+                lines: vec![vec![span("Bo", true, false, false)]],
+            },
+        ],
+    }];
+    assert_eq!(
+        String::from_utf8(render_authors(&rows)).unwrap_or_default(),
+        concat!(
+            r#"<div class="authors"><div class="author-row">"#,
+            r#"<div class="author"><span class="author-line"><b>Ann &lt;Lee&gt;</b><sup>∗</sup></span> "#,
+            r#"<span class="author-line"><span class="mono">a@b.c</span></span></div> "#,
+            r#"<div class="author"><span class="author-line"><b>Bo</b></span></div>"#,
+            r#"</div></div>"#
+        )
+    );
+    assert!(render_authors(&[]).is_empty());
+}
+
+#[test]
+fn 等幅の文字列を_mono_の_span_にする() {
+    let mut doc = empty_doc();
+    doc.sections.push(Section {
+        heading: None,
+        blocks: vec![Block::Paragraph(vec![
+            text("Mail: "),
+            Inline::Text {
+                text: b"a@b.org".to_vec(),
+                bold: false,
+                italic: false,
+                mono: true,
+            },
+        ])],
+    });
+    assert_eq!(
+        String::from_utf8(render_document(&doc)).unwrap_or_default(),
+        r#"<section><p data-testid="viewer-paragraph">Mail: <span class="mono">a@b.org</span></p></section>"#
+    );
+}
+
+#[test]
+fn コアが作ったラベルの参考文献の項目にはぶら下げの_class_を付ける() {
+    let mut doc = empty_doc();
+    doc.references.push(Reference {
+        id: Id::numbered(IdKind::Bib, b"", 1),
+        label: b"[Kim, 2018]".to_vec(),
+        label_generated: true,
+        body: vec![text("Kim. 2018.")],
+    });
+    doc.sections.push(Section {
+        heading: None,
+        blocks: vec![Block::References(vec![0])],
+    });
+    assert_eq!(
+        String::from_utf8(render_document(&doc)).unwrap_or_default(),
+        concat!(
+            r#"<section><ol class="references"><li id="bib-1" class="reference-hanging" data-testid="viewer-reference">"#,
+            r#"<span class="reference-label">[Kim, 2018]</span> Kim. 2018.</li></ol></section>"#
+        )
+    );
+}
+
+#[test]
+fn 表の行とセルの罫線とそろえ方と縦の結合をクラスと_rowspan_で書く() {
+    let mut doc = empty_doc();
+    let cell = |s: &str, rowspan: u32, align: CellAlign, rules: CellRules| TableCell {
+        colspan: 1,
+        rowspan,
+        align,
+        rules,
+        content: vec![text(s)],
+    };
+    let plain = CellRules::default();
+    doc.tables.push(TableItem {
+        id: None,
+        caption: vec![text("Table 1")],
+        caption_below: true,
+        columns: 2,
+        compact: true,
+        thin_frame: true,
+        rows: vec![
+            TableRow {
+                header: false,
+                rule_above: false,
+                heavy_rule_above: false,
+                cells: vec![
+                    // 縦の結合は表の最後の行までに収める（3 行は 2 行にする）。
+                    cell("L", 3, CellAlign::Left, plain),
+                    cell(
+                        "1",
+                        1,
+                        CellAlign::Right,
+                        CellRules {
+                            left: true,
+                            right: true,
+                            below: true,
+                            below_joined: false,
+                        },
+                    ),
+                ],
+            },
+            TableRow {
+                header: false,
+                rule_above: true,
+                heavy_rule_above: true,
+                cells: vec![cell("2", 1, CellAlign::Center, plain)],
+            },
+        ],
+    });
+    doc.sections.push(Section {
+        heading: None,
+        blocks: vec![Block::Table(0)],
+    });
+    let html = String::from_utf8(render_document(&doc)).expect("UTF-8");
+    assert_eq!(
+        html,
+        "<section><figure><table class=\"table-compact frame-thin\" data-testid=\"viewer-table\"><tbody>\
+<tr><td rowspan=\"2\">L</td><td class=\"align-right rule-left rule-right rule-below\">1</td></tr>\
+<tr class=\"rule-above rule-above-heavy\"><td class=\"align-center\">2</td></tr>\
+</tbody></table><figcaption>Table 1</figcaption></figure></section>"
+    );
+    assert!(check_html(&html).is_ok());
+}
+
+#[test]
+fn 画像にする表のキャプションは_pdf_で表の上にあれば枠の前に書く() {
+    let mut doc = empty_doc();
+    let line = |y: i32| crate::types::Line {
+        page: 0,
+        glyphs: vec![0],
+        bbox: crate::types::Rect {
+            x: 0,
+            y,
+            w: 640,
+            h: 10,
+        },
+        baseline: y + 8,
+        size: 10,
+    };
+    for (kind, caption_y) in [(FigureKind::TableImage, 0), (FigureKind::Figure, 0)] {
+        doc.figures.push(FigureItem {
+            kind,
+            region: Region {
+                rect: crate::types::Rect {
+                    x: 0,
+                    y: 100,
+                    w: 640,
+                    h: 320,
+                },
+                caption: vec![line(caption_y)],
+                ..Region::default()
+            },
+            id: None,
+            caption: vec![text("C")],
+            alt: b"C".to_vec(),
+        });
+    }
+    doc.sections.push(Section {
+        heading: None,
+        blocks: vec![Block::Figure(0), Block::Figure(1)],
+    });
+    let html = String::from_utf8(render_document(&doc)).expect("UTF-8");
+    assert_eq!(
+        html,
+        "<section><figure><figcaption>C</figcaption><div class=\"figure-frame\" data-figure=\"0\" data-ratio=\"640/320\" data-testid=\"viewer-figure\"></div></figure>\
+<figure><div class=\"figure-frame\" data-figure=\"1\" data-ratio=\"640/320\" data-testid=\"viewer-figure\"></div><figcaption>C</figcaption></figure></section>"
     );
 }

@@ -69,6 +69,19 @@ interface GraphicsState {
   y: number;
   lineX: number;
   lineY: number;
+  /**
+   * Form XObject の BBox を viewport の座標に写した範囲（入れ子なら共通部分）。Form XObject の外では null。
+   * pdf.js は BBox で切って描くので、その外の字形は見えない（設計書 5 章「受け渡しの型の作り方」の「Glyph の分け方」）。
+   */
+  formClip: DeviceBox | null;
+}
+
+/** viewport の座標の軸に平行な範囲（pt）。 */
+interface DeviceBox {
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
 }
 
 function initialState(): GraphicsState {
@@ -90,6 +103,7 @@ function initialState(): GraphicsState {
     y: 0,
     lineX: 0,
     lineY: 0,
+    formClip: null,
   };
 }
 
@@ -222,6 +236,17 @@ export function interpretPage(builder: ExtractBuilder, page: PageOperators): Uni
       }
       const [a, b, c, d, e, f] = multiply(m, glyphMatrix);
       const size = Math.hypot(c, d);
+      // Form XObject の BBox の外にある字形は描かれないので、Glyph にも PathBox にもしない。
+      // 字形の中心（字形の幅の中ほどで、アセントとディセンダの中ほどの高さ）で決める。Transformer の論文の 13〜15 ページの図で、
+      // BBox の外に置いた図の題（`Input-Input Layer5`）が本文の行として拾われていた（2026-12-07）。
+      const clipBox = s.formClip;
+      if (clipBox !== null) {
+        const [cx, cy] = apply([a, b, c, d, e, f], (width * font.widthScale) / 2, (font.ascent + font.descent) / 2);
+        if (cx < clipBox.x0 || cx > clipBox.x1 || cy < clipBox.y0 || cy > clipBox.y1) {
+          skip();
+          continue;
+        }
+      }
       // 水平の判定は viewport で写した後の行列で行う。y は下向きなので、上下が正しい文字では d が負になる。
       const horizontal =
         size > 0 &&
@@ -230,6 +255,22 @@ export function interpretPage(builder: ExtractBuilder, page: PageOperators): Uni
         Math.abs(b) <= HORIZONTAL_TOLERANCE * size &&
         Math.abs(c) <= HORIZONTAL_TOLERANCE * size;
       if (!horizontal) {
+        // 水平でない字形は Glyph にしないが、描いた範囲を PathBox にする（設計書 5 章「受け渡しの型の作り方」の「PathBox」）。
+        // グラフの縦の軸のラベルのような回した文字を、コアが図の範囲に入れられるようにするため。
+        const fw = width * font.widthScale;
+        const corners = [
+          apply([a, b, c, d, e, f], 0, font.descent),
+          apply([a, b, c, d, e, f], fw, font.descent),
+          apply([a, b, c, d, e, f], 0, font.ascent),
+          apply([a, b, c, d, e, f], fw, font.ascent),
+        ];
+        const xs = corners.map((p) => p[0]);
+        const ys = corners.map((p) => p[1]);
+        const box = rectUnits(Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys));
+        if (box !== null && size > 0) {
+          if (boxes.length >= MAX_RAW_PATHS_PER_PAGE) throw new LimitError('paths', MAX_RAW_PATHS_PER_PAGE);
+          boxes.push(box);
+        }
         skip();
         continue;
       }
@@ -290,6 +331,25 @@ export function interpretPage(builder: ExtractBuilder, page: PageOperators): Uni
         push();
         const t = asMatrix(args[0]);
         if (t !== null) s.ctm = multiply(s.ctm, t);
+        const bbox = args[1];
+        if (isNumberList(bbox) && bbox.length === 4) {
+          const [bx0, by0, bx1, by1] = [num(bbox[0]), num(bbox[1]), num(bbox[2]), num(bbox[3])];
+          const dm = multiply(page.viewport, s.ctm);
+          const pts = [apply(dm, bx0, by0), apply(dm, bx1, by0), apply(dm, bx0, by1), apply(dm, bx1, by1)];
+          const xs = pts.map((p) => p[0]);
+          const ys = pts.map((p) => p[1]);
+          const box: DeviceBox = { x0: Math.min(...xs), y0: Math.min(...ys), x1: Math.max(...xs), y1: Math.max(...ys) };
+          const outer = s.formClip;
+          s.formClip =
+            outer === null
+              ? box
+              : {
+                  x0: Math.max(outer.x0, box.x0),
+                  y0: Math.max(outer.y0, box.y0),
+                  x1: Math.min(outer.x1, box.x1),
+                  y1: Math.min(outer.y1, box.y1),
+                };
+        }
         break;
       }
       case OP.paintFormXObjectEnd:
