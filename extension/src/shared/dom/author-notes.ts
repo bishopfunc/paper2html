@@ -28,8 +28,10 @@ function isSymbol(c: string | undefined): boolean {
  * 文字列 text の中で、記号 label をリンクにする位置（始まりの位置の列）。
  * 記号の文字だけの label はどこに現れても、数字だけの label は直前が英字か記号か `,` で、直後が終わりか空白か `,` か記号のときだけ。
  * 電子メールのアドレスの数字（`user1@example.com`）をリンクにしないため。
+ * superscript が true（著者の欄の格子の `sup` の中の文字）なら、数字の直前が文字列の始まりでもよい。
+ * 格子では右肩の記号が `sup` の中だけの文字になり、直前の英字は別のノードにあるため。
  */
-export function markPositions(text: string, label: string): number[] {
+export function markPositions(text: string, label: string, superscript = false): number[] {
   const out: number[] = [];
   const digits = /^[0-9]+$/.test(label);
   if (!digits && !Array.from(label).every((c) => isSymbol(c))) return out;
@@ -39,8 +41,7 @@ export function markPositions(text: string, label: string): number[] {
     const after = text[at + label.length];
     const ok =
       !digits ||
-      (before !== undefined &&
-        (/\p{L}/u.test(before) || isSymbol(before) || before === ',') &&
+      ((before === undefined ? superscript : /\p{L}/u.test(before) || isSymbol(before) || before === ',') &&
         (after === undefined || /\s/.test(after) || after === ',' || isSymbol(after)));
     if (ok) {
       out.push(at);
@@ -85,10 +86,11 @@ export function linkAuthorMarks(authors: HTMLElement, article: Element): () => v
   const undo: (() => void)[] = [];
   for (const node of texts) {
     const original = node.data;
+    const superscript = node.parentElement?.closest('sup') != null;
     // 位置ごとのリンク先（記号の長さと ID）。
     const spans: { start: number; end: number; id: string }[] = [];
     for (const { label, id } of marks) {
-      for (const start of markPositions(original, label)) {
+      for (const start of markPositions(original, label, superscript)) {
         const end = start + label.length;
         if (spans.some((s) => start < s.end && s.start < end)) continue;
         spans.push({ start, end, id });

@@ -94,6 +94,23 @@ describe('placeAuthorGrid', () => {
     expect(el.querySelector('sup')?.textContent).toBe('∗†');
   });
 
+  // 格子では右肩の数字が `sup` の中の文字のノードだけになり、直前に英字がない（PR #91 の Codex のレビュー）。
+  it('格子の上付きの中の数字の記号も題名の脚注へのリンクにし、上付きの外の数字はリンクにしない', () => {
+    const grid =
+      '<div class="authors"><div class="author-row"><div class="author"><span class="author-line"><b>Ann</b><sup>1,∗</sup></span> ' +
+      '<span class="author-line">Lab 1</span></div></div></div>';
+    document.body.innerHTML = `<div id="authors">Ann</div><article id="article">${grid}${ARTICLE}</article>`;
+    const el = document.getElementById('authors') as HTMLElement;
+    const article = document.getElementById('article') as HTMLElement;
+    expect(placeAuthorGrid(el, article)).toBe(true);
+    linkAuthorMarks(el, article);
+    const links = Array.from(el.querySelectorAll<HTMLAnchorElement>(`a.${AUTHOR_NOTE_LINK_CLASS}`));
+    expect(links.map((a) => [a.parentElement?.tagName, a.textContent, a.getAttribute('href')])).toEqual([
+      ['SUP', '1', '#fn-4'],
+      ['SUP', '∗', '#fn-1'],
+    ]);
+  });
+
   it('本文の先頭が著者の格子でなければ、著者の欄に触らない', () => {
     document.body.innerHTML = `<div id="authors">Ann</div><article id="article">${ARTICLE}${GRID}</article>`;
     const el = document.getElementById('authors') as HTMLElement;
