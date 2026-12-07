@@ -88,6 +88,8 @@
   --layer-card: 3;
   --duration: 160ms;
   --ease-out: cubic-bezier(0.2, 0, 0, 1);
+  /* 本文の引用へ移ったときに引用を強調する長さ。reference-card.ts の CITATION_HIGHLIGHT_MS と合わせる。 */
+  --citation-highlight-duration: 1.5s;
   /* 図を描いている間の枠の明るさの変化（1 往復の半分の時間と、暗い側の不透明度）。 */
   --loading-duration: 1.2s;
   --loading-opacity: 0.55;

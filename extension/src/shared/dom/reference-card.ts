@@ -13,6 +13,10 @@ export const REFERENCE_CARD_JUMP = '項目へ移動';
 export const FOOTNOTE_CARD_LABEL = '脚注';
 /** 脚注へ移るリンクの文言。 */
 export const FOOTNOTE_CARD_JUMP = '脚注へ移動';
+/** 一覧の項目の番号から開いたカードで、本文の引用の位置へ移るリンクの文言（設計書 10 章「用語」）。 */
+export const CITATION_BACKLINK_LABEL = '本文の引用へ移動';
+/** 本文の引用へ移ったときに、引用を強調する長さ（ミリ秒）。色を消す 200 ms を含む（CSS の citation-highlight と合わせる）。 */
+export const CITATION_HIGHLIGHT_MS = 1500;
 /** 項目を Google Scholar で検索するリンクの文言（設計書 10 章「用語」、ADR-0015）。 */
 export const SCHOLAR_SEARCH_LABEL = 'Google Scholar で検索';
 /** 項目の文をクリップボードに書くボタンの文言（設計書 10 章「用語」）。 */
@@ -80,6 +84,57 @@ export function citationLink(target: EventTarget | null, article: Element): HTML
   if (link === null || !article.contains(link)) return null;
   const href = link.getAttribute('href') ?? '';
   return BIB_HREF.test(href) || NOTE_HREF.test(href) ? link : null;
+}
+
+/**
+ * 本文の引用（一覧の項目の中にない、#bib- を指すリンク）を、指す項目の href ごとに文書の並びの順で集める。
+ * 一覧の項目の中のリンク（番号のリンクなど）は、本文の引用ではないので除く。
+ */
+export function collectCitations(article: Element): Map<string, HTMLAnchorElement[]> {
+  const citations = new Map<string, HTMLAnchorElement[]>();
+  for (const a of Array.from(article.querySelectorAll<HTMLAnchorElement>('a[href^="#bib-"]'))) {
+    const href = a.getAttribute('href') ?? '';
+    if (!BIB_HREF.test(href) || a.closest('li[id^="bib-"]') !== null) continue;
+    const list = citations.get(href);
+    if (list === undefined) citations.set(href, [a]);
+    else list.push(a);
+  }
+  return citations;
+}
+
+/**
+ * 本文の引用に、カードの「本文の引用へ移動」の移り先にする ID（接頭辞-cite-番号）を付ける。番号は文書の並びの順で 1 から。
+ * もとから ID を持つ引用は、その ID を使う。返す undo は、付けた ID だけを外す。
+ * reader は同じ html から同じ順で付けるので、viewer と reader で同じ引用が同じ番号になる。
+ */
+export function assignCitationIds(citations: Map<string, HTMLAnchorElement[]>, prefix: string): () => void {
+  const all = Array.from(citations.values())
+    .flat()
+    .sort((a, b) => ((a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0 ? -1 : 1));
+  const assigned: HTMLAnchorElement[] = [];
+  all.forEach((a, i) => {
+    if (a.id !== '') return;
+    a.id = `${prefix}-cite-${String(i + 1)}`;
+    assigned.push(a);
+  });
+  return () => {
+    for (const a of assigned) a.removeAttribute('id');
+  };
+}
+
+/** 引用を含む節の見出しの文字列（「3 Method」）。見出しのない位置（概要など）では空。 */
+export function citationSection(citation: Element): string {
+  const heading = citation.closest('section')?.querySelector(':scope > h2, :scope > h3, :scope > h4');
+  if (heading === null || heading === undefined) return '';
+  // 見出しの番号と題の間は CSS の余白で空けているだけなので、文字列では空白を入れる。
+  const copy = heading.cloneNode(true) as Element;
+  for (const number of Array.from(copy.querySelectorAll('.heading-number'))) number.append(' ');
+  return (copy.textContent ?? '').replace(/\s+/g, ' ').trim();
+}
+
+/** 引用が 2 つ以上の項目で、番号のリンクに付ける読み上げの名前。見える番号を名前に含める。 */
+export function citationBacklinkName(position: number, section: string): string {
+  return section === '' ? `引用 ${String(position)}` : `引用 ${String(position)}（${section}）`;
 }
 
 /** 一覧の番号のリンクの class。カードに写すときに文字へ戻すのに使う。 */
@@ -214,6 +269,7 @@ interface CardParts {
   text: HTMLDivElement;
   jump: HTMLAnchorElement;
   jumpText: Text;
+  backlinks: HTMLSpanElement;
   search: HTMLAnchorElement;
   copy: HTMLButtonElement;
 }
@@ -251,11 +307,13 @@ function createCard(doc: Document, prefix: string): CardParts {
   const jump = doc.createElement('a');
   jump.className = 'reference-card-jump';
   jump.lang = 'ja';
-  const arrow = doc.createElement('span');
-  arrow.setAttribute('aria-hidden', 'true');
-  arrow.textContent = '↳ ';
   const jumpText = doc.createTextNode(REFERENCE_CARD_JUMP);
-  jump.append(arrow, jumpText);
+  jump.append(arrowSpan(doc), jumpText);
+  // 本文の引用へ移るリンクの入れ物。開くたびに中身を作り直す（setBacklinks）。
+  const backlinks = doc.createElement('span');
+  backlinks.className = 'reference-card-backlinks';
+  backlinks.setAttribute('data-testid', `${prefix}-reference-card-backlinks`);
+  backlinks.hidden = true;
   // 参照元を付けない。viewer の URL には元の PDF の URL が入るため（ADR-0015）。
   const search = doc.createElement('a');
   search.className = 'reference-card-search';
@@ -271,11 +329,59 @@ function createCard(doc: Document, prefix: string): CardParts {
   const actions = doc.createElement('div');
   actions.className = 'reference-card-actions';
   actions.lang = 'ja';
-  actions.append(jump, search, copy);
+  actions.append(jump, backlinks, search, copy);
   body.append(label, text, actions);
 
   card.append(createIcon(doc, prefix), body);
-  return { card, label, text, jump, jumpText, search, copy };
+  return { card, label, text, jump, jumpText, backlinks, search, copy };
+}
+
+/** 飾りの「↳ 」。読み上げない。 */
+function arrowSpan(doc: Document): HTMLSpanElement {
+  const arrow = doc.createElement('span');
+  arrow.setAttribute('aria-hidden', 'true');
+  arrow.textContent = '↳ ';
+  return arrow;
+}
+
+/**
+ * 「本文の引用へ移動」の中身を、本文の引用の並びから作り直す。引用がなければ空にして隠す。
+ * 引用が 1 つなら 1 つのリンクに、2 つ以上なら文言の後ろに引用ごとの番号のリンクを並べる。
+ */
+export function setBacklinks(box: HTMLElement, citations: readonly HTMLAnchorElement[], prefix: string): void {
+  const doc = box.ownerDocument;
+  box.replaceChildren();
+  box.removeAttribute('role');
+  box.removeAttribute('aria-labelledby');
+  box.hidden = citations.length === 0;
+  const link = (citation: HTMLAnchorElement): HTMLAnchorElement => {
+    const a = doc.createElement('a');
+    a.className = 'reference-card-backlink';
+    a.href = `#${citation.id}`;
+    a.setAttribute('data-testid', `${prefix}-reference-card-backlink`);
+    return a;
+  };
+  const [only] = citations;
+  if (only !== undefined && citations.length === 1) {
+    const a = link(only);
+    a.append(arrowSpan(doc), CITATION_BACKLINK_LABEL);
+    box.append(a);
+    return;
+  }
+  if (citations.length === 0) return;
+  const title = doc.createElement('span');
+  title.id = `${prefix}-reference-card-backlinks-label`;
+  title.className = 'reference-card-backlinks-label';
+  title.append(arrowSpan(doc), CITATION_BACKLINK_LABEL);
+  box.setAttribute('role', 'group');
+  box.setAttribute('aria-labelledby', title.id);
+  box.append(title);
+  citations.forEach((citation, i) => {
+    const a = link(citation);
+    a.textContent = String(i + 1);
+    a.setAttribute('aria-label', citationBacklinkName(i + 1, citationSection(citation)));
+    box.append(a);
+  });
 }
 
 /**
@@ -292,8 +398,11 @@ export function setupReferenceCards(article: HTMLElement, options: ReferenceCard
     });
   const writeText =
     options.writeText ?? ((value: string) => (doc.defaultView ?? globalThis).navigator.clipboard.writeText(value));
-  const { card, label, text, jump, jumpText, search, copy } = createCard(doc, options.prefix);
+  const { card, label, text, jump, jumpText, backlinks, search, copy } = createCard(doc, options.prefix);
   doc.body.append(card);
+  // 本文の引用を集め、「本文の引用へ移動」の移り先の ID を付ける（許可リストで確かめた後の DOM に付ける）。
+  const citations = collectCitations(article);
+  const unassignCitationIds = assignCitationIds(citations, options.prefix);
   // 一覧の項目の番号を、本文の引用と同じ操作でカードを開くリンクにする（許可リストで確かめた後の DOM に付ける）。
   const unlinkLabels = linkReferenceLabels(article, options.prefix);
 
@@ -316,6 +425,8 @@ export function setupReferenceCards(article: HTMLElement, options: ReferenceCard
   // 開いている間の項目の変化（画像にする数式が描き上がるなど）を、カードの写しに映す。
   let watcher: MutationObserver | null = null;
   let copyTimer: unknown = null;
+  // 本文の引用へ移ったときに強調している引用と、強調を外す時間。
+  let highlighted: { el: HTMLElement; handle: unknown } | null = null;
 
   const cancelOpen = (): void => {
     if (openTimer !== null) clearTimer(openTimer.handle);
@@ -384,6 +495,8 @@ export function setupReferenceCards(article: HTMLElement, options: ReferenceCard
     jump.hidden = fromList;
     if (fromList) jump.removeAttribute('href');
     else jump.href = `#${item.id}`;
+    // 一覧の項目の番号から開いたときだけ、本文の引用へ移るリンクを出す（本文の引用から開いたときは、その引用にいるため）。
+    setBacklinks(backlinks, fromList ? (citations.get(`#${item.id}`) ?? []) : [], options.prefix);
     // 脚注は書誌ではないので、Google Scholar で検索と引用をコピーを出さない（設計書 9 章「表示の状態」の脚注のカード）。
     const note = isFootnote(item);
     label.textContent = note ? FOOTNOTE_CARD_LABEL : REFERENCE_CARD_LABEL;
@@ -522,6 +635,40 @@ export function setupReferenceCards(article: HTMLElement, options: ReferenceCard
     { signal },
   );
   jump.addEventListener('click', close, { signal });
+  const clearHighlight = (): void => {
+    if (highlighted === null) return;
+    clearTimer(highlighted.handle);
+    highlighted.el.classList.remove('citation-highlight');
+    highlighted = null;
+  };
+  // 本文の引用へ移る既定の動作（ハッシュでの移動）は止めない。カードは閉じても文書に残すので、押したリンクは文書の中にあり移れる。
+  backlinks.addEventListener(
+    'click',
+    (event) => {
+      const a = event.target instanceof Element ? event.target.closest('a.reference-card-backlink') : null;
+      if (a === null) return;
+      const target = doc.getElementById((a.getAttribute('href') ?? '').slice(1));
+      close();
+      if (!(target instanceof HTMLElement) || !article.contains(target)) return;
+      clearHighlight();
+      // 同じ引用に続けて移ったときも、アニメーションを最初からやり直すため、外してから付け直す前に描き直させる。
+      void target.offsetWidth;
+      target.classList.add('citation-highlight');
+      highlighted = {
+        el: target,
+        handle: setTimer(() => {
+          target.classList.remove('citation-highlight');
+          highlighted = null;
+        }, CITATION_HIGHLIGHT_MS),
+      };
+      // 続く Tab を引用の位置から進めるため、引用にフォーカスを移す。そのフォーカスではカードを開かない。
+      // スクロールはハッシュでの移動に任せる（scroll-margin-top で上部のバーの下に置くため）。
+      refocusing = true;
+      target.focus({ preventScroll: true });
+      refocusing = false;
+    },
+    { signal },
+  );
   search.addEventListener('click', close, { signal });
   // 押してもカードは閉じず、結果をボタンの文言で短い間だけ知らせる（「TeX をコピー」と同じ）。
   copy.addEventListener(
@@ -572,7 +719,7 @@ export function setupReferenceCards(article: HTMLElement, options: ReferenceCard
     { signal },
   );
   // カードは body の末尾にあるので、Tab の既定の並びでは引用からカードに入れない。
-  // 引用 → 「項目へ移動」 →「Google Scholar で検索」→「引用をコピー」→ 引用の次、の順に移し、キーボードだけで使えるようにする。
+  // 引用 → 「項目へ移動」か「本文の引用へ移動」 →「Google Scholar で検索」→「引用をコピー」→ 引用の次、の順に移し、キーボードだけで使えるようにする。
   const moveByTab = (event: KeyboardEvent, link: HTMLElement): void => {
     const active = doc.activeElement;
     const links = Array.from(card.querySelectorAll<HTMLElement>('a[href], button')).filter((a) => !a.hidden);
@@ -629,8 +776,10 @@ export function setupReferenceCards(article: HTMLElement, options: ReferenceCard
 
   return () => {
     close();
+    clearHighlight();
     abort.abort();
     card.remove();
     unlinkLabels();
+    unassignCitationIds();
   };
 }
