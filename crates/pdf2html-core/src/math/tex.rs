@@ -111,6 +111,7 @@ pub const COMMANDS: &[(&[u8], u8)] = &[
     (b"biggr", CLASS_ORD),
     (b"Biggl", CLASS_ORD),
     (b"Biggr", CLASS_ORD),
+    (b"mathinner", CLASS_ORD),
     (b"begin", CLASS_ORD),
     (b"end", CLASS_ORD),
     (b"text", CLASS_ORD),

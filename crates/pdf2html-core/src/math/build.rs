@@ -828,6 +828,74 @@ impl<'a> Builder<'a> {
             && i64::from(next.rect.x) - i64::from(b.rect.right()) > gap
     }
 
+    /// 区切りの外側（左の区切りなら直前、右の区切りなら直後）の要素との間に、
+    /// 本文のフォントサイズの 0.15 倍を超える隙間があるか（設計書 7 章「TeX の組み立て」の 9）。
+    /// 隣の要素がなければ隙間はないとする。
+    fn outer_gap(&self, items: &[Item], k: usize, left: bool) -> bool {
+        let Some(it) = items.get(k) else {
+            return false;
+        };
+        let gap = thresholds::SPACE_GAP.of(it.size);
+        if left {
+            k.checked_sub(1)
+                .and_then(|p| items.get(p))
+                .is_some_and(|p| i64::from(it.rect.x) - i64::from(p.rect.right()) > gap)
+        } else {
+            items
+                .get(k + 1)
+                .is_some_and(|n| i64::from(n.rect.x) - i64::from(it.rect.right()) > gap)
+        }
+    }
+
+    /// 区切りの外側の隣が、TeX の Open と Close の原子と Inner の原子とで空白の変わる種類なら、隙間の有無を返す。
+    /// TeX の原子の間の空白の表で、左の区切りの前の Ord、Op、Close と、右の区切りの後の Ord、Open、Punct は、
+    /// Inner の原子に対してだけ細い空白が入る。関係と演算の記号は、どちらでも同じ空白が入るので見分けに使わない。
+    fn outer_side(&self, entries: &[Entry], i: usize) -> Side {
+        let Some(Entry::Delim(_, left, _, _, gap)) = entries.get(i) else {
+            return Side::Neutral;
+        };
+        let neighbor = if *left {
+            i.checked_sub(1).and_then(|p| entries.get(p))
+        } else {
+            entries.get(i + 1)
+        };
+        let differs = match neighbor {
+            None => false,
+            Some(Entry::Delim(_, open, _, _, _)) => *open != *left,
+            Some(Entry::Node(id)) => {
+                let class = tex::node_class(&self.tree, *id);
+                let punct = matches!(self.tree.nodes.get(*id), Some(Node::Char(b',' | b';')));
+                if class != tex::CLASS_ORD {
+                    false
+                } else if *left {
+                    !punct
+                } else {
+                    !self.is_op_node(*id)
+                }
+            }
+        };
+        match (differs, *gap) {
+            (false, _) => Side::Neutral,
+            (true, true) => Side::Spaced,
+            (true, false) => Side::Tight,
+        }
+    }
+
+    /// 演算子の名前（`\log` など）か大きな演算子（`\sum` など）の箱か。添字を付けたものも含む。
+    fn is_op_node(&self, id: usize) -> bool {
+        let op_cmd = |c: u16| {
+            tex::command_name(c)
+                .is_some_and(|n| symbols::is_operator_name(n) || symbols::is_large_op_name(n))
+        };
+        match self.tree.nodes.get(id) {
+            Some(Node::Cmd(c)) => op_cmd(*c),
+            Some(Node::Scripts(base, _, _)) => {
+                matches!(self.tree.nodes.get(*base), Some(Node::Cmd(c)) if op_cmd(*c))
+            }
+            _ => false,
+        }
+    }
+
     /// 横に置いた波括弧の部品になりうる CMEX の字形か。
     fn is_brace_piece(&self, it: &Item) -> bool {
         self.glyph_of(it).is_some_and(|g| {
@@ -1922,6 +1990,7 @@ impl<'a> Builder<'a> {
                             left,
                             size,
                             g.ch.and_then(symbols::cmex_delim_depth_tenths).is_some(),
+                            self.outer_gap(items, k, left),
                         ),
                         Sym::Text | Sym::Accent(_) => {
                             Entry::Node(self.alloc(Node::Text(g.text.to_vec())))
@@ -1940,22 +2009,27 @@ impl<'a> Builder<'a> {
     fn pair_delimiters(&mut self, entries: Vec<Entry>) -> Result<Vec<usize>, MathError> {
         // 開いた区切りと、その中身。先頭は区切りのない外側。
         let mut frames: Vec<Frame> = vec![(None, Vec::new())];
-        for e in entries {
+        let sides: Vec<Side> = (0..entries.len())
+            .map(|i| self.outer_side(&entries, i))
+            .collect();
+        for (i, e) in entries.into_iter().enumerate() {
+            let side = sides.get(i).copied().unwrap_or(Side::Neutral);
             match e {
                 Entry::Node(id) => {
                     if let Some((_, v)) = frames.last_mut() {
                         v.push(id);
                     }
                 }
-                Entry::Delim(d, true, size, known) => {
+                Entry::Delim(d, true, size, known, _) => {
                     if frames.len() > limits::MAX_MATH_DEPTH {
                         return Err(MathError::TooDeep);
                     }
-                    frames.push((Some((d, size, known)), Vec::new()));
+                    frames.push((Some((d, size, known, side)), Vec::new()));
                 }
-                Entry::Delim(d, false, size, known) => {
+                Entry::Delim(d, false, size, known, _) => {
                     if frames.len() > 1 {
-                        let Some((Some((left, left_size, left_known)), inner)) = frames.pop()
+                        let Some((Some((left, left_size, left_known, left_side)), inner)) =
+                            frames.pop()
                         else {
                             return Err(MathError::Unsupported);
                         };
@@ -1971,7 +2045,21 @@ impl<'a> Builder<'a> {
                             ids.push(self.alloc(Node::Sized(lc, left, true)));
                             ids.extend(inner);
                             ids.push(self.alloc(Node::Sized(rc, d, false)));
-                            ids
+                            // 対の外側の隙間が、元の TeX を `\left` と `\right`（Inner の原子）で組んだことを示せば、
+                            // `\mathinner{…}` で囲み、前後の記号との細い空白を TeX と同じにする。
+                            // `\biggl` と `\biggr` だけでは Open と Close の原子になり、`\sigma` と大きい `(` の間が
+                            // PDF より詰まったため（DPO の式 (7)、2026-12-07）。
+                            if (left_side == Side::Spaced || side == Side::Spaced)
+                                && left_side != Side::Tight
+                                && side != Side::Tight
+                            {
+                                let mi = tex::command_index(b"mathinner")
+                                    .ok_or(MathError::Unsupported)?;
+                                let row = self.alloc(Node::Row(ids));
+                                vec![self.alloc(Node::Group(mi, row))]
+                            } else {
+                                ids
+                            }
                         } else {
                             let row = self.alloc(Node::Row(inner));
                             vec![self.alloc(Node::LeftRight(left, row, d))]
@@ -1996,7 +2084,7 @@ impl<'a> Builder<'a> {
                 break;
             };
             let mut ids = Vec::with_capacity(inner.len() + 1);
-            if let Some((d, size, _)) = open {
+            if let Some((d, size, _, _)) = open {
                 let c = tex::command_index(symbols::sized_command(size, true))
                     .ok_or(MathError::Unsupported)?;
                 ids.push(self.alloc(Node::Sized(c, d, true)));
@@ -2011,11 +2099,22 @@ impl<'a> Builder<'a> {
 }
 
 /// 開いた区切り（なければ外側）と、その中身の箱。
-type Frame = (Option<(Delim, symbols::DelimSize, bool)>, Vec<usize>);
+type Frame = (Option<(Delim, symbols::DelimSize, bool, Side)>, Vec<usize>);
+
+/// 区切りの外側の隣と隙間から分かる、元の TeX の区切りの原子の種類（設計書 7 章「TeX の組み立て」の 9）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Side {
+    /// 隣がないか、Open と Close の原子でも Inner の原子でも同じ空白が入る隣（関係や演算の記号など）。
+    Neutral,
+    /// Inner の原子のときだけ空白が入る隣で、隙間がある。
+    Spaced,
+    /// Inner の原子のときだけ空白が入る隣で、隙間がない。
+    Tight,
+}
 
 /// [`Builder::make_nodes`] の結果の要素。
 enum Entry {
     Node(usize),
-    /// 区切り（区切り、左か、大きさ、大きさが文字コードから分かるか）。
-    Delim(Delim, bool, symbols::DelimSize, bool),
+    /// 区切り（区切り、左か、大きさ、大きさが文字コードから分かるか、外側に隙間があるか）。
+    Delim(Delim, bool, symbols::DelimSize, bool, bool),
 }

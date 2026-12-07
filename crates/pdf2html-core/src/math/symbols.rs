@@ -478,6 +478,11 @@ pub fn unicode_large_op(c: char) -> Option<&'static [u8]> {
     UNICODE_OPS.iter().find(|(a, _)| *a == c).map(|(_, n)| *n)
 }
 
+/// 大きな演算子（`\sum`、`\int` など）のコマンドの名前か。
+pub fn is_large_op_name(s: &[u8]) -> bool {
+    CMEX_OPS.iter().any(|(_, n)| *n == s) || UNICODE_OPS.iter().any(|(_, n)| *n == s)
+}
+
 /// 補正表と対応表で、字形を TeX にする（設計書 7 章「TeX の組み立て」の 10）。
 ///
 /// 英字の続き（`\text{…}`、`\mathrm{…}`、演算子の名前）と、数式の字形とした本文の斜体の英字は、
