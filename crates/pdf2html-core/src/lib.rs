@@ -24,6 +24,7 @@
 //! | 10a | [`refs::find_references`]（参考文献の節の行を項目に分ける。項目の本文も 11 の関数で組み立てる。見出しと最後の項目の間の図と表は、見出しの直前の節の末尾に移す） | 7 章「参考文献の一覧」 | 図・表・参考文献 |
 //! | 11 | [`math::find_inline`]、[`math::assemble`]、[`paragraph::inlines`]（段落ごと） | 7 章「数式の TeX 化」、「段組みと読み順の復元」の 10 | 数式、コアの文字の流れ |
 //! | 11a | [`math::find_marks`]（段落ごと。右肩の記号を [`paragraph::inlines`] に渡す） | 7 章「右肩の記号とリンク」 | コアの文字の流れ |
+//! | 11b | [`qed::ends_with_proof_box`]（段落ごと。線で描いた証明の終わりの □ を、段落の終わりの文字にする） | 7 章「段組みと読み順の復元」の 11 | コアの文字の流れ |
 //! | 12 | [`notes::link`]、[`refs::link`] | 7 章「脚注」「参考文献と相互参照のリンク」 | コアの文字の流れ、図・表・参考文献 |
 //! | 13 | [`authors::grid`]、[`html::render_authors`]、[`html::render_document`]、[`output::build`] | 5 章「変換の出力」「HTML のエスケープと許可するタグ」 | 土台 |
 //!
@@ -49,6 +50,7 @@ pub mod notes;
 pub mod order;
 pub mod output;
 pub mod paragraph;
+pub mod qed;
 pub mod refs;
 pub mod tables;
 pub mod thresholds;
@@ -386,7 +388,19 @@ pub fn convert(input: &Input) -> Result<ConvertOutput, ConvertError> {
             continue;
         }
         let block = match draft {
-            DraftBlock::Lines(g) => Block::Paragraph(b.inline_content(g)),
+            DraftBlock::Lines(g) => {
+                let mut content = b.inline_content(g);
+                // 線で描いた証明の終わりの □ は字形がないので、段落の終わりに文字として足す（設計書 7 章「段組みと読み順の復元」の 11）。
+                if qed::ends_with_proof_box(input, g) {
+                    content.push(Inline::Text {
+                        text: " □".as_bytes().to_vec(),
+                        bold: false,
+                        italic: false,
+                        mono: false,
+                    });
+                }
+                Block::Paragraph(content)
+            }
             DraftBlock::Footnote(_) => continue,
             DraftBlock::DisplayMath(span) => b.push_display_math(span),
             DraftBlock::Figure(k) => match figure_block.get(*k) {
