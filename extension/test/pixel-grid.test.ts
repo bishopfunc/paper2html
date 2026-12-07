@@ -2,7 +2,7 @@
 // 図の画像の左上を画面の画素の格子に合わせる（設計書 7 章「描く画素数」）。
 // jsdom は layout をしないので、getBoundingClientRect をこのファイルの値に差し替える（docs/dev/testing.md「モック」）。
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { createPixelGrid, gridOffset } from '../src/shared/dom/pixel-grid.ts';
 
 describe('gridOffset', () => {
@@ -72,6 +72,34 @@ describe('createPixelGrid', () => {
     grid.realign();
     expect(img.style.left).toBe('-0.5px');
     grid.dispose();
+    root.remove();
+  });
+
+  it('root の大きさが変わらなくても、画面の resize で合わせ直し、dispose のあとは合わせ直さない', () => {
+    // 広い画面では列が中央に置かれ、画面の幅が奇数の px だけ変わると、列の大きさは変わらずに位置だけが 0.5 px 動く。
+    const frames: FrameRequestCallback[] = [];
+    const raf = vi.spyOn(window, 'requestAnimationFrame').mockImplementation((fn) => {
+      frames.push(fn);
+      return frames.length;
+    });
+    const root = document.createElement('div');
+    document.body.append(root);
+    const pos = { x: 100, y: 0 };
+    const img = placedImage(pos);
+    root.append(img);
+    const grid = createPixelGrid(root);
+    grid.add([img]);
+    expect(img.style.left).toBe('');
+    pos.x = 100.5;
+    window.dispatchEvent(new Event('resize'));
+    for (const fn of frames.splice(0)) fn(0);
+    expect(img.style.left).toBe('-0.5px');
+    grid.dispose();
+    pos.x = 100.25;
+    window.dispatchEvent(new Event('resize'));
+    for (const fn of frames.splice(0)) fn(0);
+    expect(img.style.left).toBe('-0.5px');
+    raf.mockRestore();
     root.remove();
   });
 });

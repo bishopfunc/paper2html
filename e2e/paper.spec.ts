@@ -286,7 +286,7 @@ test.describe('viewer（2 段組みの論文）', () => {
         const shift = frame === undefined ? 0 : Math.max(frame.left - r.left, frame.top - r.top);
         return [frac(r.left + window.scrollX), frac(r.top + window.scrollY), shift];
       });
-    for (const width of [1280, 1111]) {
+    for (const width of [1280, 1111, 1600, 1601]) {
       await page.setViewportSize({ width, height: 800 });
       await expect.poll(offGrid).toEqual([expect.closeTo(0, 2), expect.closeTo(0, 2), expect.any(Number)]);
       const [, , shift] = await offGrid();

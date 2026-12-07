@@ -26,7 +26,10 @@ export interface PixelGrid {
 }
 
 /**
- * root の大きさが変わるたびに（画面の幅、字の大きさ、拡大の変更）、加えた画像を格子に合わせ直す。
+ * root の大きさが変わるたびに（字の大きさ、本文の高さ）と、画面の大きさが変わるたびに（画面の幅、拡大の変更）、
+ * 加えた画像を格子に合わせ直す。
+ * 広い画面では本文の列の幅が上限で止まり、列は画面の中央に置かれるので、画面の幅が奇数の px だけ変わると、
+ * root の大きさは変わらずに位置だけが 0.5 px 動く。root の ResizeObserver だけでは気付けないため、画面の resize も見る。
  * 画像は `position: relative` で置き（viewer.css）、`left` と `top` で 1 画素より小さくずらす。
  * transform でずらすと、画像が別の層で描かれて、かえってぼやけた（Chromium、2026-12-07）。
  */
@@ -61,20 +64,20 @@ export function createPixelGrid(root: HTMLElement): PixelGrid {
     align([...images]);
   };
 
+  // 大きさの変わった直後の layout の中で書かず、次の描画の前にまとめて合わせ直す。
+  const schedule = (): void => {
+    if (frameRequested || win === null) return;
+    frameRequested = true;
+    win.requestAnimationFrame(() => {
+      frameRequested = false;
+      realign();
+    });
+  };
+
   const ResizeObserverCtor = win?.ResizeObserver;
-  const observer =
-    ResizeObserverCtor === undefined
-      ? null
-      : new ResizeObserverCtor(() => {
-          // 大きさの変わった直後の layout の中で書かず、次の描画の前にまとめて合わせ直す。
-          if (frameRequested || win === null) return;
-          frameRequested = true;
-          win.requestAnimationFrame(() => {
-            frameRequested = false;
-            realign();
-          });
-        });
+  const observer = ResizeObserverCtor === undefined ? null : new ResizeObserverCtor(schedule);
   observer?.observe(root);
+  win?.addEventListener('resize', schedule);
 
   return {
     add(list) {
@@ -84,6 +87,7 @@ export function createPixelGrid(root: HTMLElement): PixelGrid {
     realign,
     dispose() {
       observer?.disconnect();
+      win?.removeEventListener('resize', schedule);
       images.clear();
     },
   };
