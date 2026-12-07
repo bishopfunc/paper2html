@@ -4,7 +4,7 @@
 import type { Page } from '@playwright/test';
 import { expect, test } from './fixtures.ts';
 import { expectPending } from './pending.ts';
-import { expectReferenceCard, expectReferenceCardOnTopAndFromLabel } from './reference-card-checks.ts';
+import { expectGeneratedLabelsVisible, expectReferenceCard, expectReferenceCardOnTopAndFromLabel } from './reference-card-checks.ts';
 
 const TITLE = 'Smoothing Noisy Sensor Readings with Local Averages';
 
@@ -364,6 +364,17 @@ test.describe('viewer（2 段組みの論文）', () => {
     await openPaper(page, viewerUrl);
 
     await expectReferenceCardOnTopAndFromLabel(page, 'viewer');
+  });
+
+  test('番号の刷られていない参考文献の一覧では、作ったラベルが項目の先頭にいつも見え、載せると参考文献のカードが開く', async ({
+    page,
+    viewerUrl,
+  }) => {
+    await page.goto(viewerUrl('refs-authoryear.pdf'));
+    await expect(page.getByTestId('viewer-status')).toBeHidden({ timeout: 15_000 });
+    await expect(page.getByTestId('viewer-error')).toBeHidden();
+
+    await expectGeneratedLabelsVisible(page, 'viewer');
   });
 
   test('本文の図、表、式、節への参照を、それぞれの箇所へのリンクにする', async ({ page, viewerUrl }) => {

@@ -883,6 +883,13 @@ fn trailing_hyphen(input: &Input, line: &Line) -> bool {
     matches!(last, Some(b"-" | [0xC2, 0xAD]))
 }
 
+/// 行 `line` の文字列（合字を分けたもの）が数字から始まるか。
+fn next_starts_with_digit(input: &Input, line: &Line) -> bool {
+    lines::line_text(input, line)
+        .first()
+        .is_some_and(u8::is_ascii_digit)
+}
+
 /// 行末のハイフンをつなぎ直すときの、ハイフンの前の語とつなぎ方（手順 10 の後半）。
 struct HyphenSplit {
     /// ハイフンの前の語（英字の続き）を持つ字形の番号。
@@ -906,10 +913,19 @@ fn hyphen_split(
     next: &Line,
     words: &HyphenWords,
 ) -> Option<HyphenSplit> {
+    let &hyphen = line.glyphs.last()?;
+    if input.glyph_text(hyphen) == "–".as_bytes() && next_starts_with_digit(input, next) {
+        // `pages 179–` と `190` のように、数の範囲の `–`（U+2013）で行が終わり、次の行が数字から始まるなら、
+        // 範囲の続きなので、`–` を残して空白を入れずにつなぐ（設計書 7 章の 10）。
+        return Some(HyphenSplit {
+            before: Vec::new(),
+            hyphen,
+            remove: false,
+        });
+    }
     if !trailing_hyphen(input, line) {
         return None;
     }
-    let &hyphen = line.glyphs.last()?;
     let (text, owners) = lines::line_text_with_glyphs(input, line);
     // ハイフンの字形のバイトを除いた、行の前の部分。
     let end = owners
