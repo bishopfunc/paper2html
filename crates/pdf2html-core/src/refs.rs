@@ -938,8 +938,13 @@ fn first_surname(body: &[u8]) -> Option<Vec<u8>> {
         .windows(5)
         .position(|x| x == b" and ")
         .unwrap_or(body.len());
+    // 著者の区切りには `&` も使う（author_year_label と同じ）。
+    let amp = body
+        .windows(3)
+        .position(|x| x == b" & ")
+        .unwrap_or(body.len());
     let end = sentence_end(body).unwrap_or(body.len());
-    let chunk = body.get(..comma.min(and).min(end))?.trim_ascii();
+    let chunk = body.get(..comma.min(and).min(amp).min(end))?.trim_ascii();
     let last = chunk.rsplit(|&b| b == b' ').next()?;
     let w = name_len(last);
     (w >= 2 && w == last.len()).then(|| last.to_vec())

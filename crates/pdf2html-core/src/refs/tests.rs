@@ -846,3 +846,16 @@ fn ハイフンでつないだイニシャルの後ろでは文の終わりと�
         vec!["[Zhu et al., 2017]", "[Yang and Ahuja, 2000]"]
     );
 }
+
+// 名を先に書き、著者を `&` で区切る項目でも、最初の著者の姓を `&` の前で取る。
+// `&` で切らないと 2 人目の姓を最初の姓と読み、`[Jones and Jones, 2020]` になっていた（PR #89 のレビュー）。
+#[test]
+fn 名を先に書き_and_記号で区切る項目でも最初の著者の姓を取る() {
+    assert_eq!(
+        first_surname(b"John Smith & Jane Jones. 2020. A title."),
+        Some(b"Smith".to_vec())
+    );
+    let mut refs = unlabeled(&["John Smith & Jane Jones. 2020. A title."]);
+    label_unlabeled(&mut refs);
+    assert_eq!(labels(&refs), vec!["[Smith and Jones, 2020]"]);
+}
