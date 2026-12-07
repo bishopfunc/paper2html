@@ -62,6 +62,59 @@ fn フォントサイズの最頻値が変わったら段落を分ける() {
     );
 }
 
+#[test]
+fn 下付きの字形が半分を占める段落の最後の行も前の行と同じ段落にまとめる() {
+    // Transformer の論文の PDF の `… a linear function of` に続く `PE_{pos}.` の行（2026-12-07）。
+    let mut d = Doc::new();
+    d.page(400, 600);
+    d.text("can be represented as a linear function of", 50, 100);
+    d.styled("PE", 50 * PT, 112 * PT, 10 * PT, ITALIC);
+    d.styled("pos", 60 * PT, 112 * PT + 3 * PT / 2, 7 * PT, ITALIC);
+    d.styled(".", 71 * PT, 112 * PT, 10 * PT, REGULAR);
+    d.text("Next paragraph starts", 65, 124);
+    let input = d.build();
+    assert_eq!(
+        block_texts(&input, &test_flow::blocks(&input)),
+        vec![
+            "can be represented as a linear function of PEpos.",
+            "Next paragraph starts"
+        ]
+    );
+}
+
+#[test]
+fn 小さく組んだ数式と本文の大きさの句点だけの段落の最後の行も前の行と同じ段落にまとめる() {
+    // LLaMA の論文の PDF の `… as context:` に続く、`\scriptsize` の数式と句点の行（2026-12-07）。
+    let mut d = Doc::new();
+    d.page(400, 600);
+    d.text("the completion given Answer: as context:", 50, 100);
+    d.styled("P(completion|context)", 50 * PT, 112 * PT, 7 * PT, ITALIC);
+    d.styled(".", 125 * PT, 112 * PT, 10 * PT, REGULAR);
+    d.text("Next paragraph starts", 65, 124);
+    let input = d.build();
+    assert_eq!(
+        block_texts(&input, &test_flow::blocks(&input)),
+        vec![
+            "the completion given Answer: as context: P(completion|context).",
+            "Next paragraph starts"
+        ]
+    );
+}
+
+#[test]
+fn 本文より小さい字形だけの行は字下げがなくても段落を分ける() {
+    let mut d = Doc::new();
+    d.page(400, 600);
+    d.text("body line one", 50, 100);
+    d.styled("small note line", 50 * PT, 111 * PT, 8 * PT, REGULAR);
+    d.styled("small note again", 50 * PT, 121 * PT, 8 * PT, REGULAR);
+    let input = d.build();
+    assert_eq!(
+        block_texts(&input, &test_flow::blocks(&input)),
+        vec!["body line one", "small note line small note again"]
+    );
+}
+
 /// 2 段組みのページを `pages` ページ作る。各段の行は `rows(page, side)` が返す。
 fn two_column_pages(pages: usize, rows: impl Fn(usize, usize) -> Vec<(i32, String)>) -> Input {
     let mut d = Doc::new();

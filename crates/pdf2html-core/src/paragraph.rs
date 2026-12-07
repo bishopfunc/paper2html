@@ -11,7 +11,7 @@ use crate::types::{
     ColumnLines, Coord, DraftBlock, FootnoteDraft, Inline, Input, Line, LineGroup, MathSpan,
     ReadingOrder, Region,
 };
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// 読み順の行を、段落の候補、別行数式、図、表のブロックに並べる。
 ///
@@ -352,12 +352,45 @@ fn same_paragraph(
             thresholds::PARAGRAPH_INDENT.ge(i64::from(x) - i64::from(next.bbox.x), i64::from(size))
         });
     spaced
-        && lines::size_mode(input, prev) == size
+        && same_size(input, prev, next)
         && !thresholds::PARAGRAPH_INDENT.ge(shift, i64::from(size))
         && !starts_with_bullet(input, next)
         && !leaves_item
         && heading_bold(input, prev) == mostly_bold(input, next)
         && !(starts_run_in(input, next) && line_ends_with(input, prev, SENTENCE_END))
+}
+
+/// 2 つの行のフォントサイズが同じとみなせるか（手順 8）。
+///
+/// 最頻値が同じか、上付きと下付きの字形を除いて数えた最頻値（[`base_size_mode`]）が同じなら同じとみなす。
+/// 段落の最後の行がインライン数式だけ（`PE_{pos}.`）だと、添字の字形が行の半分以上を占めて最頻値が小さくなり、
+/// その行だけが別の段落に分かれるためである（Transformer と LLaMA の論文の PDF、2026-12-07）。
+/// 除いた最頻値だけで比べないのは、本文より大きい字形を含む行では本文の字形のほうが除かれるためである。
+fn same_size(input: &Input, a: &Line, b: &Line) -> bool {
+    lines::size_mode(input, a) == lines::size_mode(input, b)
+        || base_size_mode(input, a) == base_size_mode(input, b)
+}
+
+/// 行の字形のうち、フォントサイズが行の基準の字形の 0.85 倍より小さい字形（上付きと下付き）を除いた、
+/// フォントサイズの最頻値（同じ数なら小さいほう）。除くと字形が残らなければ行の `size`。
+fn base_size_mode(input: &Input, line: &Line) -> Coord {
+    let mut counts: BTreeMap<Coord, usize> = BTreeMap::new();
+    for &gi in &line.glyphs {
+        if let Some(g) = input.glyphs.get(gi)
+            && thresholds::SCRIPT_SIZE.ge(i64::from(g.size), i64::from(line.size))
+        {
+            *counts.entry(g.size).or_insert(0) += 1;
+        }
+    }
+    let mut best = line.size;
+    let mut best_count = 0;
+    for (&size, &count) in &counts {
+        if count > best_count {
+            best = size;
+            best_count = count;
+        }
+    }
+    best
 }
 
 /// 文末記号（手順 8、9）。
