@@ -82,5 +82,6 @@ ADR（Architecture Decision Record）には、決めたことと、その理由�
 | [0025](0025-math-shape-by-local-tiles.md) | 別行数式の形の点を、区画ごとにずらして比べる形にし、式の番号を語の位置で除く | 提案（ADR-0016 の `math` の採点を変える） |
 | [0026](0026-raster-ssim-same-scale.md) | 見た目のベンチマークの図の `ssim` は、外接矩形の比で伸ばす場合と等倍の場合の大きいほうをとる | 承認（ADR-0016 の図の比べ方を補う） |
 | [0027](0027-render-figures-at-least-2x.md) | 図と画像にする表と数式は、devicePixelRatio が 2 より小さい画面でも表示の幅の 2 倍の画素数で描く | 承認（ADR-0005 のラスター画像の幅を置き換える） |
+| [0028](0028-vlm-ignores-generated-reference-labels.md) | 見た目のベンチマークの VLM は、参考文献の項目の先頭の作ったラベルを減点しない | 承認（ADR-0016 の VLM の採点を補う） |
 
 新しい ADR は [0000-template.md](0000-template.md) を写して作る。
