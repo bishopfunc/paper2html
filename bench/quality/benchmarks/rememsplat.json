@@ -1,0 +1,34 @@
+{
+  "name": "rememsplat",
+  "title": "Feed-Forward Long Sequence Streaming 3D Gaussian Splatting with Token Memory Retrieval (arXiv 2612.17335v1)",
+  "source": {
+    "url": "https://arxiv.org/pdf/2612.17335v1",
+    "sha256": "8ae897fdc1de199099bd25fc08370dafa49589691b2fcc1e3898be016763dc54",
+    "fileName": "2612.17335v1.pdf"
+  },
+  "viewport": { "width": 1280, "height": 800 },
+  "cases": [
+    { "id": "math-inline-gaussian", "category": "math", "subcategory": "インライン数式：太字の英字の添字（G_i、c_i）、μ、R の指数", "mode": "text", "page": 3, "clip": [316, 556, 556, 630],
+      "render": { "selector": "p", "hasText": "Given a stream of posed frames" } },
+    { "id": "math-inline-chunks", "category": "math", "subcategory": "インライン数式：太字の英字の上下の添字（K_k^v、P_k^v）（次のページへ続く段落）", "mode": "text", "page": 3, "clip": [316, 630, 556, 716], "continuation": { "page": 4, "clip": [57, 291, 296, 342] },
+      "render": { "selector": "p", "hasText": "Since we consider the streaming setting" } },
+    { "id": "math-inline-token-memory", "category": "math", "subcategory": "インライン数式：本文のフォントの上付きと下付きが重なる添字（Z_k^mem、Z_k^sel）", "mode": "text", "page": 5, "clip": [57, 372, 296, 504],
+      "render": { "selector": "p", "hasText": "We maintain the refined tokens" } },
+    { "id": "math-display-kmeans", "category": "math", "subcategory": "別行数式（太字の英字の添字、R の指数、式の番号）", "mode": "math", "page": 4, "clip": [110, 569, 296, 590],
+      "render": { "selector": "#eq-1" } },
+    { "id": "math-display-memory-decoder", "category": "math", "subcategory": "別行数式（異体字セレクター付きの \\bigl(、本文のフォントの上付きと下付きが重なる Z_k^mem）", "mode": "math", "page": 5, "clip": [120, 508, 296, 530],
+      "render": { "selector": "#eq-5" } },
+    { "id": "math-display-coverage", "category": "math", "subcategory": "別行数式（異体字セレクター付きの CMEX の \\bigl(、アクセントの付いた太字）", "mode": "math", "page": 5, "clip": [60, 86, 296, 113],
+      "render": { "selector": "#eq-3" } },
+    { "id": "math-display-new-loss", "category": "math", "subcategory": "別行数式（異体字セレクター付きの CMEX の ∑ と \\bigl(、⊙）", "mode": "math", "page": 5, "clip": [340, 682, 556, 716],
+      "render": { "selector": "#eq-8" } },
+    { "id": "math-display-reg-loss", "category": "math", "subcategory": "別行数式（部品を積んだ大きな ‖、∑、⊙）", "mode": "math", "page": 6, "clip": [95, 214, 296, 251],
+      "render": { "selector": "#eq-10, p", "hasText": "(10)" } },
+    { "id": "math-display-refine-loss", "category": "math", "subcategory": "別行数式（∑ の分数の重み、合字の添字 refine）", "mode": "math", "page": 6, "clip": [65, 330, 296, 370],
+      "render": { "selector": "#eq-11, p", "hasText": "(11)" } },
+    { "id": "math-display-stream-loss", "category": "math", "subcategory": "2 行の別行数式（行の間の式の番号）", "mode": "math", "page": 6, "clip": [65, 398, 296, 432],
+      "render": { "selector": "#eq-12, p", "hasText": "(12)" } },
+    { "id": "math-display-features", "category": "math", "subcategory": "別行数式（異体字セレクター付きの \\bigl(、集合の上下の添字）", "mode": "math", "page": 13, "clip": [70, 505, 296, 532],
+      "render": { "selector": "#eq-13" } }
+  ]
+}

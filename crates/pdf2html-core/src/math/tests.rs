@@ -1721,3 +1721,253 @@ fn 語の並びの途中に関係の記号のある離れた行は別行数式�
     let lines = rows_of(&b, &rows);
     assert!(find_display_in_column(&b.input, &lines, d(1340), d(4750), d(100)).is_empty());
 }
+
+// --- ReMemSplat（arXiv 2612.17335v1）で見つかった崩れ（cases/ の 20261212-rememsplat-math、2026-12-12） ---
+
+#[test]
+fn 異体字セレクター付きの_cmex_の括弧は文字コードの大きさの区切りにする() {
+    // TeX Live の pdfTeX の CMEX の ToUnicode は `\bigl(` を U+0028 U+FE01 にする。
+    let mut b = B::new();
+    b.g("(\u{FE01}", CMEX, 1000, 960, 100);
+    b.g("a", CMMI, 1050, 1000, 100);
+    b.g(")\u{FE01}", CMEX, 1100, 960, 100);
+    assert_eq!(b.assemble(true).as_deref(), Ok("\\bigl(a\\bigr)"));
+}
+
+#[test]
+fn 異体字セレクター付きの_cmex_の総和は大きな演算子にする() {
+    let mut b = B::new();
+    b.g("\u{2211}\u{FE02}", CMEX, 1000, 1000, 100);
+    b.g("x", CMMI, 1150, 1000, 100);
+    assert_eq!(b.assemble(true).as_deref(), Ok("\\sum x"));
+}
+
+#[test]
+fn 異体字セレクターの番号が表にない_cmex_の字形は失敗にする() {
+    let mut b = B::new();
+    b.g("(\u{FE09}", CMEX, 1000, 960, 100);
+    b.g("a", CMMI, 1050, 1000, 100);
+    assert_eq!(b.assemble(true), Err(MathError::Unsupported));
+}
+
+#[test]
+fn 部品を積んだ二重の縦線は左右の区切りにする() {
+    // `\Big\|` は、U+20E6 の伸ばす部品を縦に 2 つ積んで描かれる。
+    let mut b = B::new();
+    b.g("\u{20E6}", CMEX, 1000, 940, 100);
+    b.g("\u{20E6}", CMEX, 1000, 1000, 100);
+    b.g("a", CMMI, 1060, 1000, 100);
+    b.g("\u{20E6}", CMEX, 1120, 940, 100);
+    b.g("\u{20E6}", CMEX, 1120, 1000, 100);
+    assert_eq!(b.assemble(true).as_deref(), Ok("\\left\\| a \\right\\|"));
+}
+
+#[test]
+fn 対にならない縦線の部品の列は数式を失敗にする() {
+    let mut b = B::new();
+    b.g("a", CMMI, 1000, 1000, 100);
+    b.g("\u{20E6}", CMEX, 1060, 940, 100);
+    b.g("\u{20E6}", CMEX, 1060, 1000, 100);
+    assert!(b.assemble(true).is_err());
+}
+
+#[test]
+fn 別の行にある縦線の部品の列は左右を決めずに数式を失敗にする() {
+    // 2 行の `aligned` の各行の `\Big\| a \Big\|`。同じ x の列が 1 本にまとまらず、行をまたいで対にもならない。
+    let mut b = B::new();
+    for y in [1000, 1200] {
+        b.g("\u{20E6}", CMEX, 1000, y - 60, 100);
+        b.g("\u{20E6}", CMEX, 1000, y, 100);
+        b.g("a", CMMI, 1060, y, 100);
+        b.g("\u{20E6}", CMEX, 1120, y - 60, 100);
+        b.g("\u{20E6}", CMEX, 1120, y, 100);
+    }
+    assert!(b.assemble(true).is_err());
+}
+
+#[test]
+fn マイクロ記号と増分とオーム記号はギリシャ文字のコマンドにする() {
+    let mut b = B::new();
+    b.g("\u{00B5}", CMMI, 1000, 1000, 100);
+    b.g("\u{2206}", CMR, 1060, 1000, 100);
+    b.g("\u{2126}", CMR, 1120, 1000, 100);
+    assert_eq!(b.assemble(false).as_deref(), Ok("\\mu\\Delta\\Omega"));
+}
+
+#[test]
+fn 合字の字形も立体の英字の続きに入れる() {
+    // pdf.js は合字 fi を 2 文字の 1 つの字形として返す。
+    let mut b = B::new();
+    b.g("r", CMR, 1000, 1000, 100);
+    b.g("e", CMR, 1050, 1000, 100);
+    b.g("fi", CMR, 1100, 1000, 100);
+    b.g("n", CMR, 1150, 1000, 100);
+    b.g("e", CMR, 1200, 1000, 100);
+    assert_eq!(b.assemble(false).as_deref(), Ok("\\text{refine}"));
+}
+
+#[test]
+fn 太字の英字の右に数式のフォントの添字が続けば数式の字形にする() {
+    let mut b = B::new();
+    for (k, c) in "and".chars().enumerate() {
+        b.g(&c.to_string(), CMR, 1000 + k as i32 * 50, 1000, 100);
+    }
+    b.g("K", CMBX, 1200, 1000, 100);
+    b.g("k", CMMI, 1250, 1015, 70);
+    assert_eq!(b.inline_texts(), vec!["Kk".to_string()]);
+}
+
+#[test]
+fn 太字の英字とアクセントの右に添字が続けば数式の字形にする() {
+    // `\hat{\mathbf{O}}_k`：ˆ は O の真上にあり、x の範囲が O に重なる。
+    let mut b = B::new();
+    for (k, c) in "and".chars().enumerate() {
+        b.g(&c.to_string(), CMR, 1000 + k as i32 * 50, 1000, 100);
+    }
+    b.g("O", CMBX, 1200, 1000, 100);
+    b.g("\u{02C6}", CMR, 1215, 920, 100);
+    b.g("k", CMMI, 1250, 1015, 70);
+    assert_eq!(b.inline_texts(), vec!["O\u{02C6}k".to_string()]);
+}
+
+#[test]
+fn 本文の上付きが先に並んでも基準の字の右の数式のフォントの添字を見る() {
+    // `\mathbf{Z}_k^{\text{mem}}`：上付きの m（本文のフォント）と下付きの k（数式の斜体）が同じ x から始まる。
+    let mut b = B::new();
+    for (k, c) in "and".chars().enumerate() {
+        b.g(&c.to_string(), CMR, 1000 + k as i32 * 50, 1000, 100);
+    }
+    b.g("Z", CMBX, 1200, 1000, 100);
+    b.g("m", CMR, 1250, 965, 70);
+    b.g("k", CMMI, 1251, 1015, 70);
+    b.g("e", CMR, 1285, 965, 70);
+    b.g("m", CMR, 1320, 965, 70);
+    assert_eq!(b.inline_texts(), vec!["Zmkem".to_string()]);
+}
+
+#[test]
+fn 太字の英字の右の添字が本文のフォントだけなら数式の字形にしない() {
+    // 本文のフォントで組んだ化学式（CO₂）の O は数式にしない（下付きの 2 は、これまでどおり上付きと下付きの規則で数式になる）。
+    let mut b = B::new();
+    for (k, c) in "and".chars().enumerate() {
+        b.g(&c.to_string(), CMR, 1000 + k as i32 * 50, 1000, 100);
+    }
+    b.g("O", CMBX, 1200, 1000, 100);
+    b.g("2", CMR, 1250, 1015, 70);
+    assert_eq!(b.inline_texts(), vec!["2".to_string()]);
+}
+
+#[test]
+fn 語の途中の太字の英字は添字が続いても数式の字形にしない() {
+    let mut b = B::new();
+    for (k, c) in "an".chars().enumerate() {
+        b.g(&c.to_string(), CMBX, 1000 + k as i32 * 50, 1000, 100);
+    }
+    b.g("d", CMBX, 1100, 1000, 100);
+    b.g("k", CMMI, 1150, 1015, 70);
+    assert_eq!(b.inline_texts(), vec!["k".to_string()]);
+}
+
+#[test]
+fn 右に空きのない段の幅いっぱいの式の下の右端の番号は式の番号にする() {
+    // TeX は、段の幅いっぱいの式の番号を次の行の右端に置く（ReMemSplat の式 (11)）。
+    let mut b = B::new();
+    for (k, c) in "Thetextbeforetheequationisherenow".chars().enumerate() {
+        b.g(&c.to_string(), CMR, 1340 + k as i32 * 100, 900, 100);
+    }
+    let eq_start = b.input.glyphs.len();
+    for k in 0..33 {
+        let (t, f) = if k % 2 == 0 { ("a", CMMI) } else { ("+", CMR) };
+        b.g(t, f, 1400 + k * 100, 1100, 100);
+    }
+    let number_start = b.input.glyphs.len();
+    for (k, c) in "(3)".chars().enumerate() {
+        b.g(&c.to_string(), CMR, 4600 + k as i32 * 50, 1200, 100);
+    }
+    let end = b.input.glyphs.len();
+    let lines = vec![
+        crate::lines::make_line(&b.input, 0, (0..eq_start).collect()).expect("行"),
+        crate::lines::make_line(&b.input, 0, (eq_start..number_start).collect()).expect("行"),
+        crate::lines::make_line(&b.input, 0, (number_start..end).collect()).expect("行"),
+    ];
+    assert_eq!(display_numbers(&b, &lines), vec![Some("3".to_string())]);
+}
+
+#[test]
+fn 右に空きのある式の下の右端の番号は式の番号にしない() {
+    // 中央の短い式の右には番号を置く空きがあるので、下の行の番号は別の式の番号とみなす。
+    let mut b = B::new();
+    for (k, c) in "Thetextbeforetheequationisherenow".chars().enumerate() {
+        b.g(&c.to_string(), CMR, 1340 + k as i32 * 100, 900, 100);
+    }
+    let eq_start = b.input.glyphs.len();
+    for k in 0..9 {
+        let (t, f) = if k % 2 == 0 { ("a", CMMI) } else { ("+", CMR) };
+        b.g(t, f, 2600 + k * 100, 1100, 100);
+    }
+    let number_start = b.input.glyphs.len();
+    for (k, c) in "(3)".chars().enumerate() {
+        b.g(&c.to_string(), CMR, 4600 + k as i32 * 50, 1200, 100);
+    }
+    let end = b.input.glyphs.len();
+    let lines = vec![
+        crate::lines::make_line(&b.input, 0, (0..eq_start).collect()).expect("行"),
+        crate::lines::make_line(&b.input, 0, (eq_start..number_start).collect()).expect("行"),
+        crate::lines::make_line(&b.input, 0, (number_start..end).collect()).expect("行"),
+    ];
+    let numbers = display_numbers(&b, &lines);
+    assert!(!numbers.is_empty(), "式が別行数式にならない");
+    assert!(!numbers.contains(&Some("3".to_string())), "{numbers:?}");
+}
+
+#[test]
+fn 段の左端から本文の語で始まる行は数式の字形が多くても別行数式にまとめない() {
+    // 別行数式のすぐ下の、段の左端から始まる `where c d e …` の段落の行（ReMemSplat の式 (16) の下の行）。
+    let (mut b, mut lines) = two_line_display("(3)", 4600, 1185, None);
+    let start = b.input.glyphs.len();
+    for (k, c) in "where".chars().enumerate() {
+        b.g(&c.to_string(), CMR, 1340 + k as i32 * 50, 1340, 100);
+    }
+    for (k, c) in "cdefghi".chars().enumerate() {
+        b.g(&c.to_string(), CMMI, 1700 + k as i32 * 220, 1340, 100);
+    }
+    let end = b.input.glyphs.len();
+    lines.push(crate::lines::make_line(&b.input, 0, (start..end).collect()).expect("行"));
+    let last = lines.len() - 1;
+    let displays = find_display_in_column(&b.input, &lines, d(1340), d(4750), d(100));
+    assert!(
+        displays.iter().all(|dm| !dm.lines.contains(&last)),
+        "{:?}",
+        displays
+            .iter()
+            .map(|dm| dm.lines.clone())
+            .collect::<Vec<_>>()
+    );
+}
+
+#[test]
+fn 字下げした本文の語で始まる数式の行は別行数式にまとめる() {
+    // Attention の 3.2.2 節の `\text{where } \mathrm{head}_i = …` の行は、段の左端から字下げして別行数式の中にある。
+    let (mut b, mut lines) = two_line_display("(3)", 4600, 1185, None);
+    let start = b.input.glyphs.len();
+    for (k, c) in "where".chars().enumerate() {
+        b.g(&c.to_string(), CMR, 2600 + k as i32 * 50, 1340, 100);
+    }
+    for (k, c) in "cdefghi".chars().enumerate() {
+        b.g(&c.to_string(), CMMI, 2900 + k as i32 * 80, 1340, 100);
+    }
+    let end = b.input.glyphs.len();
+    lines.push(crate::lines::make_line(&b.input, 0, (start..end).collect()).expect("行"));
+    let last = lines.len() - 1;
+    let displays = find_display_in_column(&b.input, &lines, d(1340), d(4750), d(100));
+    assert!(
+        displays
+            .iter()
+            .any(|dm| dm.lines.contains(&last) && dm.lines.contains(&1)),
+        "{:?}",
+        displays
+            .iter()
+            .map(|dm| dm.lines.clone())
+            .collect::<Vec<_>>()
+    );
+}

@@ -215,6 +215,111 @@ const CMEX_OPS: &[(u8, &[u8])] = &[
 /// CMEX の根号（`p`〜`s`、0x70〜0x73）。
 const CMEX_RADICALS: &[u8] = b"pqrs";
 
+/// TeX Live の pdfTeX が CMEX に付ける ToUnicode（`TeX-cmex10-builtin`）の、異体字セレクター（U+FE01〜U+FE04）付きの
+/// 文字と文字コードの組（文字コード、基の文字、セレクターの番号）。セレクターの番号が大きさの段を表す。
+///
+/// ReMemSplat（arXiv 2612.17335v1）の PDF の CMEX10 の ToUnicode で、`\bigl(` が U+0028 U+FE01、`\sum`（別行数式）が
+/// U+2211 U+FE02 として返った（2026-12-12 に PyMuPDF で ToUnicode を読み、pdf.js の抽出でも同じ文字列を確かめた）。
+/// 文字コードに戻して、ToUnicode のない CMEX と同じ補正表（[`CMEX_DELIMS`]、[`CMEX_OPS`]、[`CMEX_RADICALS`]）で引く。
+const CMEX_UNICODE_VS: &[(u8, char, u8)] = &[
+    (0x00, '(', 1),
+    (0x01, ')', 1),
+    (0x02, '[', 1),
+    (0x03, ']', 1),
+    (0x04, '⌊', 1),
+    (0x05, '⌋', 1),
+    (0x06, '⌈', 1),
+    (0x07, '⌉', 1),
+    (0x08, '{', 1),
+    (0x09, '}', 1),
+    (0x0A, '⟨', 1),
+    (0x0B, '⟩', 1),
+    (0x10, '(', 2),
+    (0x11, ')', 2),
+    (0x12, '(', 3),
+    (0x13, ')', 3),
+    (0x14, '[', 3),
+    (0x15, ']', 3),
+    (0x16, '⌊', 3),
+    (0x17, '⌋', 3),
+    (0x18, '⌈', 3),
+    (0x19, '⌉', 3),
+    (0x1A, '{', 3),
+    (0x1B, '}', 3),
+    (0x1C, '⟨', 3),
+    (0x1D, '⟩', 3),
+    (0x20, '(', 4),
+    (0x21, ')', 4),
+    (0x22, '[', 4),
+    (0x23, ']', 4),
+    (0x24, '⌊', 4),
+    (0x25, '⌋', 4),
+    (0x26, '⌈', 4),
+    (0x27, '⌉', 4),
+    (0x28, '{', 4),
+    (0x29, '}', 4),
+    (0x2A, '⟨', 4),
+    (0x2B, '⟩', 4),
+    (0x44, '⟨', 2),
+    (0x45, '⟩', 2),
+    (0x46, '⨆', 1),
+    (0x47, '⨆', 2),
+    (0x48, '∮', 1),
+    (0x49, '∮', 2),
+    (0x4A, '⨀', 1),
+    (0x4B, '⨀', 2),
+    (0x4C, '⨁', 1),
+    (0x4D, '⨁', 2),
+    (0x4E, '⨂', 1),
+    (0x4F, '⨂', 2),
+    (0x50, '∑', 1),
+    (0x51, '∏', 1),
+    (0x52, '∫', 1),
+    (0x53, '⋃', 1),
+    (0x54, '⋂', 1),
+    (0x55, '⨄', 1),
+    (0x56, '⋀', 1),
+    (0x57, '⋁', 1),
+    (0x58, '∑', 2),
+    (0x59, '∏', 2),
+    (0x5A, '∫', 2),
+    (0x5B, '⋃', 2),
+    (0x5C, '⋂', 2),
+    (0x5D, '⨄', 2),
+    (0x5E, '⋀', 2),
+    (0x5F, '⋁', 2),
+    (0x60, '∐', 1),
+    (0x61, '∐', 2),
+    (0x68, '[', 2),
+    (0x69, ']', 2),
+    (0x6A, '⌊', 2),
+    (0x6B, '⌋', 2),
+    (0x6C, '⌈', 2),
+    (0x6D, '⌉', 2),
+    (0x6E, '{', 2),
+    (0x6F, '}', 2),
+    (0x70, '√', 1),
+    (0x71, '√', 2),
+    (0x72, '√', 3),
+    (0x73, '√', 4),
+];
+
+/// CMEX の字形の文字列が、異体字セレクター付きの ToUnicode の文字（[`CMEX_UNICODE_VS`]）なら、その文字コード。
+pub fn cmex_code_from_variation(text: &[u8]) -> Option<u8> {
+    let s = core::str::from_utf8(text).ok()?;
+    let mut it = s.chars();
+    let (base, vs, rest) = (it.next()?, it.next()?, it.next());
+    if rest.is_some() {
+        return None;
+    }
+    let n = u32::from(vs).checked_sub(0xFE00)?;
+    let n = u8::try_from(n).ok()?;
+    CMEX_UNICODE_VS
+        .iter()
+        .find(|(_, b, k)| *b == base && *k == n)
+        .map(|(code, _, _)| *code)
+}
+
 /// Unicode の大きな演算子（ToUnicode のあるフォントと、StandardSymL などの記号のフォントで使う）。
 const UNICODE_OPS: &[(char, &[u8])] = &[
     ('∑', b"sum"),
@@ -280,6 +385,8 @@ const UNICODE_COMMANDS: &[(char, &[u8])] = &[
     ('κ', b"kappa"),
     ('λ', b"lambda"),
     ('μ', b"mu"),
+    // TeX Live の pdfTeX の CMMI の ToUnicode は μ を U+00B5（マイクロ記号）にする（ReMemSplat、arXiv 2612.17335v1、2026-12-12）。
+    ('\u{00B5}', b"mu"),
     ('ν', b"nu"),
     ('ξ', b"xi"),
     ('π', b"pi"),
@@ -298,6 +405,8 @@ const UNICODE_COMMANDS: &[(char, &[u8])] = &[
     // ギリシャ文字の大文字（英字と同じ形のものは英字にする）
     ('Γ', b"Gamma"),
     ('Δ', b"Delta"),
+    // 同じく、CMR の Δ と Ω を U+2206（増分）と U+2126（オーム記号）にする（同）。
+    ('\u{2206}', b"Delta"),
     ('Θ', b"Theta"),
     ('Λ', b"Lambda"),
     ('Ξ', b"Xi"),
@@ -307,6 +416,7 @@ const UNICODE_COMMANDS: &[(char, &[u8])] = &[
     ('Φ', b"Phi"),
     ('Ψ', b"Psi"),
     ('Ω', b"Omega"),
+    ('\u{2126}', b"Omega"),
     // 関係
     ('≤', b"leq"),
     ('≥', b"geq"),
@@ -489,9 +599,10 @@ pub fn is_large_op_name(s: &[u8]) -> bool {
 /// 呼び出し側（[`crate::math::build`]）が先に扱う。ここでは 1 つの字形だけを見る。
 pub fn lookup(kind: FontKind, text: &[u8]) -> Sym {
     let Some(c) = single_char(text) else {
-        // 結合文字の付いた字形など、2 文字以上の字形。大きな記号は包まずに失敗にする（ADR-0004）。
+        // 結合文字の付いた字形など、2 文字以上の字形。大きな記号は、異体字セレクター付きの ToUnicode の文字なら
+        // 文字コードに戻して補正表で引き、ほかは包まずに失敗にする（ADR-0004）。
         return if kind == FontKind::LargeSymbol {
-            Sym::Fail
+            cmex_code_from_variation(text).map_or(Sym::Fail, lookup_cmex_code)
         } else {
             Sym::Text
         };
@@ -567,6 +678,11 @@ fn lookup_cmex(c: char) -> Sym {
     let Ok(b) = u8::try_from(u32::from(c)) else {
         return Sym::Fail;
     };
+    lookup_cmex_code(b)
+}
+
+/// CMEX の文字コードを補正表で引く。
+fn lookup_cmex_code(b: u8) -> Sym {
     if let Some((_, name)) = CMEX_OPS.iter().find(|(k, _)| *k == b) {
         return Sym::LargeOp(name);
     }
@@ -583,8 +699,12 @@ fn lookup_cmex(c: char) -> Sym {
 /// cmex10 の字形の高さと深さの和（`\bigl` 1.2、`\Bigl` 1.8、`\biggl` 2.4、`\Biggl` 3.0 em）で、高さは 0.04 em しかないので
 /// 和を深さとみなす（Knuth の Computer Modern の CMEX の表）。
 /// 文字コードから大きさの分かる字形（補正表の [`CMEX_DELIMS`] にある文字）だけを返し、ToUnicode の `{`、`⟨` などは `None` を返す。
-pub fn cmex_delim_depth_tenths(c: char) -> Option<i64> {
-    let b = u8::try_from(u32::from(c)).ok()?;
+/// 異体字セレクター付きの ToUnicode の文字（[`CMEX_UNICODE_VS`]）は、文字コードに戻して引く。
+pub fn cmex_delim_depth_tenths(text: &[u8]) -> Option<i64> {
+    let b = match single_char(text) {
+        Some(c) => u8::try_from(u32::from(c)).ok()?,
+        None => cmex_code_from_variation(text)?,
+    };
     let (_, _, _, size) = CMEX_DELIMS.iter().find(|(k, _, _, _)| *k == b)?;
     Some(match size {
         DelimSize::Big1 => 12,

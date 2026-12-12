@@ -22,8 +22,10 @@
 | `attention`（既定） | Attention Is All You Need（arXiv 1706.03762v7、1 段組み） | 別行数式とインライン数式、画像にした表、ラスターとベクターの図 | この文書 |
 | `llama` | LLaMA: Open and Efficient Foundation Language Models（arXiv 2302.13971v1、2 段組み） | 2 段組みの読み順、段をまたぐ段落と参考文献、段の中の表と図、著者と年の参考文献 | [BENCHMARK-llama.md](BENCHMARK-llama.md) |
 | `dpo` | Direct Preference Optimization（arXiv 2305.18290v3、1 段組み） | 大きな別行数式（入れ子の分数、下の括弧）、上付きと下付きの重なったインライン数式、本文が回り込む表と図 | [BENCHMARK-dpo.md](BENCHMARK-dpo.md) |
+| `rememsplat` | Feed-Forward Long Sequence Streaming 3D Gaussian Splatting with Token Memory Retrieval（arXiv 2612.17335v1、2 段組み） | 新しい TeX Live の CMEX の ToUnicode（異体字セレクター）、太字のベクトルの添字、行と同じ高さにない式の番号 | [BENCHMARK-rememsplat.md](BENCHMARK-rememsplat.md) |
 
 llama と dpo は、1 本の論文だけでは捉えられない崩れ方（2 段組み、数式の多さ、回り込み）を捉えるために足した（issue #87）。
+rememsplat は、[cases/](../../cases/README.md) に記録した崩れを捉えるために足した。
 3 つの点は論文が違うので比べず、ベンチマークごとに変更の前後を比べる。
 
 ## 目的

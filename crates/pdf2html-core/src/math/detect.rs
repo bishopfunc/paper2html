@@ -450,6 +450,52 @@ pub(crate) fn line_math(glyphs: &[G<'_>], body: Coord, cmr_math: bool) -> LineMa
             math[k] = true;
         }
     }
+    // 本文のフォント（太字、立体、斜体）の英字 1 文字で、右に隙間なく数式のフォントの添字が続くもの（`\mathbf{K}_k^v` の K）も
+    // 数式の字形にする。太字の CMBX は数式のフォントにしないので、この規則がないと、基準の字が本文に残り、添字だけが
+    // 基準のない数式（`{}_{k}^{v}`）になった（ReMemSplat、arXiv 2612.17335v1 の 3.1 節、2026-12-12）。
+    // 添字を数式のフォントに限るのは、本文のフォントで組んだ化学式（CO₂）などを数式にしないためである。
+    for k in 0..n {
+        let Some(g) = glyphs.get(k) else { continue };
+        if math[k]
+            || footnote.get(k).copied().unwrap_or(false)
+            || g.kind.is_math()
+            || script[k]
+            || !g.ch.is_some_and(|c| c.is_ascii_alphabetic())
+        {
+            continue;
+        }
+        let word_gap = thresholds::SPACE_GAP.of(g.size);
+        let starts_word = k
+            .checked_sub(1)
+            .and_then(|j| glyphs.get(j))
+            .is_none_or(|p| !p.is_letter() || gap(p, g) > word_gap || script[k - 1]);
+        // 基準の字の上のアクセント（`\hat{\mathbf{O}}_k^v` の ˆ）は、x の範囲が基準の字に重なるので飛ばす。
+        let accents = (k + 1..n)
+            .take_while(|&j| {
+                glyphs.get(j).is_some_and(|a| {
+                    a.x < g.right && matches!(symbols::lookup(a.kind, a.text), Sym::Accent(_))
+                })
+            })
+            .count();
+        let k = k + accents;
+        // 上付きと下付きが同じ x から始まり（`\mathbf{Z}_k^{\text{mem}}`）、本文のフォントの上付きが先に並ぶことがあるので、
+        // 基準の字のすぐ右から始まる添字のどれかが数式のフォントならよい。
+        let limit = i64::from(g.right) + word_gap;
+        let scripted = glyphs
+            .get(k + 1)
+            .is_some_and(|q| script.get(k + 1).copied().unwrap_or(false) && gap(g, q) <= word_gap)
+            && (k + 1..n)
+                .take_while(|&j| {
+                    script.get(j).copied().unwrap_or(false)
+                        && glyphs.get(j).is_some_and(|q| i64::from(q.x) <= limit)
+                })
+                .any(|j| glyphs.get(j).is_some_and(|q| q.kind.is_math()));
+        if starts_word && scripted {
+            for m in math.iter_mut().take(k + 1).skip(k - accents) {
+                *m = true;
+            }
+        }
+    }
     expand(glyphs, &mut math, &footnote, &run_at, body);
     LineMath { math }
 }
@@ -801,6 +847,30 @@ fn equation_number(glyphs: &[G<'_>], body: Coord) -> Option<(usize, Vec<u8>)> {
     Some((open, number))
 }
 
+/// 式の番号だけの行の外接矩形 `number` が、別行数式の候補 `rect` の式の番号の位置にあるか。
+///
+/// 次のどちらかに当たれば真にする。
+///
+/// - 行の縦の中央が候補の縦の範囲の中にあり、行の左端が候補の右端から `gap`（本文のフォントサイズの 1.0 倍）を超えて離れている。
+/// - 行の左端と候補の右端の間が `gap` 以下（候補の右に番号を置く空きがない）で、行の縦の中央が候補の下端から
+///   本文のフォントサイズの 1.0 倍以内の下にあり、行の左端が候補の横の中央より右にあり、行の右端が段の右端から
+///   本文のフォントサイズ以内にある。
+///
+/// `aligned` の式の番号は行と行の間の高さに置かれる（`large.tex`、2026-12-04）。
+/// 段の幅いっぱいで右に番号を置く空きのない式では、TeX は式の番号を次の行の右端に置く
+/// （ReMemSplat、arXiv 2612.17335v1 の式 (11)、2026-12-12）。空きがあるのに下にある番号の行は、番号にしない。
+fn number_beside(number: &Rect, rect: &Rect, col_right: Coord, gap: i64, body: Coord) -> bool {
+    let (_, cy) = crate::lines::center(number);
+    let beside = i64::from(number.x) - i64::from(rect.right()) > gap;
+    let within = cy >= rect.y && cy <= rect.bottom();
+    let below = !beside
+        && cy > rect.bottom()
+        && i64::from(cy) - i64::from(rect.bottom()) <= i64::from(body)
+        && i64::from(number.x) > i64::from(crate::lines::center(rect).0)
+        && (i64::from(col_right) - i64::from(number.right())).abs() <= i64::from(body);
+    beside && within || below
+}
+
 /// 行が式の番号だけ（`(3)`、`(3a)`、`(A.1)`）なら、括弧の中の文字列を返す。
 fn standalone_number(info: &LineInfo<'_>) -> Option<Vec<u8>> {
     let g = &info.glyphs;
@@ -859,6 +929,33 @@ impl LineInfo<'_> {
                 !m && g.is_letter()
                     && thresholds::SCRIPT_SIZE.ge(i64::from(g.size), i64::from(body))
             })
+    }
+
+    /// 段の左端から、本文の語（数式の字形でない、フォントサイズが本文の 0.85 倍以上の英字 2 文字以上の続き）で始まるか
+    /// （別行数式の直後の段落の行 `where S_q = \{…\}.`）。
+    /// 左端を問うのは、別行数式の中で字下げした `\text{where } …` の行（Attention の 3.2.2 節の式）を除くためである。
+    fn starts_paragraph_line(&self, col_left: Coord, body: Coord) -> bool {
+        let at_left = self
+            .bbox
+            .is_some_and(|b| (i64::from(b.x) - i64::from(col_left)).abs() <= i64::from(body));
+        at_left && self.starts_with_word(body)
+    }
+
+    /// 本文の語で始まるか。
+    fn starts_with_word(&self, body: Coord) -> bool {
+        let word = |k: usize| {
+            self.glyphs.get(k).is_some_and(|g| {
+                !self.math.get(k).copied().unwrap_or(true)
+                    && g.is_letter()
+                    && thresholds::SCRIPT_SIZE.ge(i64::from(g.size), i64::from(body))
+            })
+        };
+        word(0)
+            && word(1)
+            && match (self.glyphs.first(), self.glyphs.get(1)) {
+                (Some(a), Some(b)) => gap(a, b) <= thresholds::SPACE_GAP.of(b.size),
+                _ => false,
+            }
     }
 
     /// 数式の字形が半分以上か、英字を含まない行の断片（別行数式の ∫ の右下の `0` など）。
@@ -1236,7 +1333,7 @@ pub(crate) fn find_display(
                     // 本文の行は、数式の字形でない本文の大きさの英字を含む行とする。下の括弧の説明の文字（`\text` の小さい字）の行は
                     // 本文の行にしない。
                     Some(h) if info.mathish() || !info.body_text(body) => {
-                        let extent = g.ch.and_then(symbols::cmex_delim_depth_tenths).map(|t| {
+                        let extent = symbols::cmex_delim_depth_tenths(g.text).map(|t| {
                             let depth = i64::from(g.size) * t / 10;
                             let top = g.y.saturating_sub(g.size / 10);
                             let bottom =
@@ -1360,7 +1457,13 @@ pub(crate) fn find_display(
             }
             let hgap = (i64::from(rb.x) - i64::from(ra.right()))
                 .max(i64::from(ra.x) - i64::from(rb.right()));
-            if vertical_gap(&ra, &rb) <= merge_gap && hgap <= fragment_gap {
+            // 段の左端から本文の語で始まる行（`where S_q = \{…\}.`）は、上の行の続きの断片にしない（下の別行数式の行のまとめ方と同じ）。
+            let lower_is_word = if rb.y >= ra.y {
+                ib.starts_paragraph_line(col_left, body)
+            } else {
+                ia.starts_paragraph_line(col_left, body)
+            };
+            if vertical_gap(&ra, &rb) <= merge_gap && hgap <= fragment_gap && !lower_is_word {
                 union(&mut parent, a, b);
             }
         }
@@ -1410,6 +1513,18 @@ pub(crate) fn find_display(
         thresholds::DISPLAY_ISOLATION.ge(y - above, p)
             && below.is_none_or(|b| thresholds::DISPLAY_ISOLATION.ge(b - y, p))
     };
+    // 候補の右に、式の番号だけの行（`(3)`）があるか（[`number_beside`]）。
+    let number_gap = thresholds::EQUATION_NUMBER_GAP.of(body);
+    let beside_number = |rect: &Rect| {
+        (0..n).any(|li| {
+            lines.get(li).is_some_and(|line| {
+                infos
+                    .get(li)
+                    .is_some_and(|i| standalone_number(i).is_some())
+                    && number_beside(&line.bbox, rect, col_right, number_gap, body)
+            })
+        })
+    };
     let mut displays: Vec<Vec<usize>> = Vec::new();
     for g in &groups {
         let mut rect: Option<Rect> = None;
@@ -1418,9 +1533,19 @@ pub(crate) fn find_display(
         let mut has_number = false;
         let mut has_fraction = false;
         let mut has_brace = false;
+        // 式の番号だけの行（`(3)`）は、数式の字形の多い行として候補にまとまることがあるが、外接矩形には入れない。
+        // 入れると候補が段の右端まで広がり、番号を候補の右の行として見つけられないため（ReMemSplat の式 (11)、2026-12-12）。
+        let number_only = |li: usize| {
+            g.len() > 1
+                && infos
+                    .get(li)
+                    .is_some_and(|i| standalone_number(i).is_some())
+        };
         for &li in g {
             let Some(info) = infos.get(li) else { continue };
-            if let Some(b) = info.bbox {
+            if let Some(b) = info.bbox
+                && !number_only(li)
+            {
                 rect = Some(rect.map_or(b, |r| r.union(&b)));
             }
             total += info.body_len();
@@ -1471,6 +1596,9 @@ pub(crate) fn find_display(
                 }
                 _ => false,
             };
+        // 式の番号が行と同じ行にならない別行数式（2 行の式の行の間の番号と、段の幅いっぱいの式の下の行の番号）も、
+        // 番号のある候補として中央揃えを問わない（ReMemSplat、arXiv 2612.17335v1 の式 (11) と (12)、2026-12-12）。
+        has_number |= beside_number(&rect);
         if (has_number || centered || has_brace) && enough_math || spaced_relation {
             displays.push(g.clone());
         }
@@ -1501,7 +1629,13 @@ pub(crate) fn find_display(
                 let Some(info) = infos.get(li) else { continue };
                 let Some(b) = info.bbox else { continue };
                 let overlap_x = b.x <= rect.right() && b.right() >= rect.x;
-                if overlap_x && vertical_gap(&rect, &b) <= merge_gap && info.math_dominant() {
+                // 段の左端から本文の語で始まる行（`where S_q = \{…\}.`）は、数式の字形が半分以上でもまとめない。段の幅いっぱいの別行数式の
+                // すぐ下にあり、縦の隙間が 0.5 倍以内になったため（ReMemSplat、arXiv 2612.17335v1 の式 (16)、2026-12-12）。
+                if overlap_x
+                    && vertical_gap(&rect, &b) <= merge_gap
+                    && info.math_dominant()
+                    && !info.starts_paragraph_line(col_left, body)
+                {
                     d.push(li);
                     used[li] = true;
                     changed = true;
@@ -1514,7 +1648,6 @@ pub(crate) fn find_display(
     // 式の番号だけの行（`(3)`）が、番号のない別行数式の右にあり、その縦の範囲の中にあれば、その別行数式の番号にする。
     // `aligned` のように 2 行以上の別行数式では、式の番号が行と行の間の高さに置かれ、どの行とも同じ行にならないため
     // （`large.tex` で起きた、2026-12-04）。
-    let number_gap = thresholds::EQUATION_NUMBER_GAP.of(body);
     for d in displays.iter_mut() {
         if d.iter()
             .any(|&li| infos.get(li).is_some_and(|i| i.number.is_some()))
@@ -1523,18 +1656,20 @@ pub(crate) fn find_display(
         }
         let rect = d
             .iter()
+            .filter(|&&li| {
+                d.len() == 1 || infos.get(li).is_none_or(|i| standalone_number(i).is_none())
+            })
             .filter_map(|&li| infos.get(li).and_then(|i| i.bbox))
             .reduce(|a, b| a.union(&b));
         let Some(rect) = rect else { continue };
+        // 候補にまとまった式の番号だけの行も、番号にする。
         let found = (0..n).find_map(|li| {
-            if used.get(li).copied().unwrap_or(true) {
+            if used.get(li).copied().unwrap_or(true) && !d.contains(&li) {
                 return None;
             }
             let line = lines.get(li)?;
             let number = standalone_number(infos.get(li)?)?;
-            let (_, cy) = crate::lines::center(&line.bbox);
-            let beside = i64::from(line.bbox.x) - i64::from(rect.right()) > number_gap;
-            (beside && cy >= rect.y && cy <= rect.bottom()).then_some((li, number))
+            number_beside(&line.bbox, &rect, col_right, number_gap, body).then_some((li, number))
         });
         if let Some((li, number)) = found {
             if let Some(info) = infos.get_mut(li) {
@@ -1543,7 +1678,9 @@ pub(crate) fn find_display(
             if let Some(u) = used.get_mut(li) {
                 *u = true;
             }
-            d.push(li);
+            if !d.contains(&li) {
+                d.push(li);
+            }
             d.sort_unstable();
         }
     }

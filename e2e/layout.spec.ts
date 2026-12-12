@@ -26,7 +26,10 @@ for (const viewport of VIEWPORTS) {
         viewerUrl,
       }, testInfo) => {
         // large.pdf（10 ページ、数式 200 個、図と表 10 個）の変換と、図を描き終えるまでを待てる長さにする。
-        test.setTimeout(120_000);
+        // long.pdf は、狭い画面で全体のスクリーンショットが 163 枚になる。CMEX の異体字セレクターを補正表で引くようにしてから
+        // （issue #96）、それまで画像にしていた 264 個の数式を KaTeX で描くようになり、変換を終えるまでの時間は変わらない（6.9 秒）が、
+        // スクリーンショットに時間がかかるようになった。GitHub のランナーで 120 秒を超えたので、long.pdf だけ長くする（2026-12-12）。
+        test.setTimeout(name === 'long.pdf' ? 240_000 : 120_000);
         await page.goto(viewerUrl(name));
         await waitForConversion(page);
 

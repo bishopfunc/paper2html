@@ -72,7 +72,7 @@ E2E の表示の崩れの検査は、どの PDF にも当てはまる条件（�
   `run.json` に VLM のモデルと rubric の版が残るので、比べる 2 回のモデルと版が同じかを確かめる。
 - **CI**：コア、拡張のコード、ベンチマーク自身と、表示を変えうる依存を変える PR と、手動の実行（`workflow_dispatch`）では、CI（`.github/workflows/quality-bench.yml`）が 2 つのジョブで流す。
   流す条件の正本は、そのワークフローの `paths` と `if` である。
-  - `quality-bench`：GitHub のランナー（ubuntu-latest）で、3 本のベンチマーク（attention、llama、dpo）を `--no-vlm` で順に流し、報告を artifact の `quality-bench-report` に残す。
+  - `quality-bench`：GitHub のランナー（ubuntu-latest）で、4 本のベンチマーク（attention、llama、dpo、rememsplat）を `--no-vlm` で順に流し、報告を artifact の `quality-bench-report` に残す。
   - `quality-bench-vlm`：PR の作者の Mac のセルフホストのランナーで agy の VLM まで流し、報告を artifact の `quality-bench-report-vlm` に残す。
     同じジョブで、見た目のベンチマークの前に変換の速さのベンチマーク（`npm run bench -- --out`）も流し、その表を同じ報告と PR のコメントに載せる。
     時間は同じ機械どうしでないと比べられず、GitHub の共有のランナーは実行ごとに速さがぶれるためである。
