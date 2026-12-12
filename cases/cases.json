@@ -1,0 +1,34 @@
+{
+  "cases": [
+    {
+      "id": "20261212-rememsplat-math",
+      "title": "新しい TeX Live で作った論文の数式が崩れる（CMEX の異体字セレクター、太字の英字の添字、行と同じ高さにない式の番号）",
+      "status": "fixed",
+      "reported": "2026-12-12",
+      "benchmark": "rememsplat",
+      "benchCases": [
+        "math-inline-gaussian",
+        "math-inline-chunks",
+        "math-inline-token-memory",
+        "math-display-memory-decoder",
+        "math-display-coverage",
+        "math-display-new-loss",
+        "math-display-reg-loss",
+        "math-display-refine-loss",
+        "math-display-stream-loss",
+        "math-display-features"
+      ]
+    },
+    {
+      "id": "20261212-rememsplat-math-rest",
+      "title": "ReMemSplat の数式で残った崩れ（\\quad の空き、\\arg\\min の添字、番号が式の中に入る、入れ子の総和）",
+      "status": "open",
+      "reported": "2026-12-12",
+      "benchmark": "rememsplat",
+      "benchCases": [
+        "math-display-refine-loss",
+        "math-display-stream-loss"
+      ]
+    }
+  ]
+}

@@ -17,6 +17,7 @@
     "e2e:real": "npm run build && npm run build:site && node e2e/real/run.ts",
     "bench": "npm run build && npm run build:site && node bench/speed/run.ts",
     "bench:quality": "npm run build && node bench/quality/run.ts",
+    "cases": "npm run build && node scripts/cases.ts",
     "fixtures": "node scripts/fixtures.ts",
     "icons": "node scripts/make-icons.ts",
     "package": "node scripts/package.ts",

@@ -21,6 +21,7 @@
 | `proofs/` | h5i（Lean 4）の証明。今は Phase 0 の試作（h5i の設定、書き直したクレート、写した Lean と証明）だけを置く（ADR-0006（提案）） |
 | `store/` | Chrome Web Store 用の説明文、スクリーンショット、プライバシーポリシー（ADR-0003） |
 | `bench/` | ベンチマーク。`speed/` は変換時間（設計書 14 章「速さ」）、`quality/` は見た目（設計書 14 章「見た目」、ADR-0016）で、文書は `docs/` にまとめる（[bench/docs/README.md](bench/docs/README.md)） |
+| `cases/` | うまくいかないケース。実在の論文で表示の崩れた箇所の記録と、それを捉える見た目のベンチマークのケースの一覧（[cases/README.md](cases/README.md)） |
 | `outputs/` | 見た目のベンチマークの報告（`<日時>_<benchmark>/`）。コミットしない。ベンチマークに使う論文の PDF は、リポジトリの外の `~/.cache/paper2html/papers/` に置き、これもコミットしない |
 | `docs/media/` | README の録画（GIF）と、arXiv HTML、ar5iv と並べた画像。`scripts/record-demos.ts`（`npm run record`）が作る |
 | `scripts/` | 開発のスクリプト（ツールチェーンの確かめ、wasm-pack の導入、fixtures の作り直し、zip の作成、リリースのタグと版の突き合わせ）。Node で TypeScript のまま動かす |
@@ -58,6 +59,7 @@ npm run e2e                  # E2E（npm run build と npm run build:site の後
 npm run e2e:real -- <PDF のパス>  # 手元の実在の論文の PDF で表示の崩れを確かめる（npm run build と npm run build:site の後に Playwright。CI では流さない）
 npm run bench                # fixtures/pdf/ の各 PDF で viewer を開いてから表示までを測り、1 秒を超えたら失敗する（ADR-0020。--papers で実在の論文を本物の URL から段階ごとに、--out で結果の表も書く）
 npm run bench:quality         # 実在の論文の切り抜きと viewer の表示をケースごとに採点し、outputs/ に報告を書く（uv と login 済みの agy が要る。--judge claude なら claude を使う。--no-vlm でルールの点だけ）
+npm run cases                # cases/cases.json の open のケースを、見た目のベンチマークのそのケースだけで流す（ID を渡せばそのケース。-- の後ろは bench:quality の引数）
 npm run fixtures             # fixtures/tex/ から fixtures/pdf/ を作り直す（pdflatex）
 npm run icons                # extension/public/icons/icon.svg から拡張のアイコンの PNG（16、32、48、128 px）を作り直す（@resvg/resvg-js）
 npm run build                # dist/ に拡張を作る（wasm-pack build、vite build）
@@ -93,6 +95,7 @@ PATH で Homebrew の `rustc` が rustup の代理（`~/.cargo/bin`）より先�
 ## 作業の流れ
 
 1. issue を作り、ブランチを切る（[git-workflow.md](docs/dev/git-workflow.md)）。
+   実在の論文の表示の崩れを直すなら、`cases/` にケースを足し、直す前の点を取る（[cases/README.md](cases/README.md)）。
 2. 触る機能の設計書の章と、関係する ADR を読む。
 3. 仕様を変えるなら設計書を、方針を変えるなら ADR を、コードより先に直す。
 4. テストを先に、または一緒に書く（[testing.md](docs/dev/testing.md)）。

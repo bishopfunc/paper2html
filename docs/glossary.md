@@ -46,6 +46,7 @@ viewer と変換も利用者に見える言葉なので、設計書の 10 章に
 | reader | GitHub Pages で公開する、論文の中身を持たない静的なページ（`site/`、`https://bishopfunc.github.io/paper2html/reader/`）。viewer から渡された論文を、ほかの拡張が動く http(s) のページとして表示する（ADR-0008、設計書 4 章、6 章「viewer と reader」、9 章「reader」）。拡張の外のページで、拡張とは `externally_connectable` のメッセージだけでつながる。画面の文言とストアの説明文ではこの語を出さず、「Web ページ」と書く | リーダー、表示用ページ、公開ページ |
 | 見た目のベンチマーク | 実在の論文の PDF の切り抜きと、viewer の表示のスクリーンショットをケースごとに並べ、どれだけ同じに見えるかを 0〜100 点で採点する仕組み（`npm run bench:quality`、`bench/quality/`、ADR-0016、設計書 14 章「見た目」）。変換の時間を測る `npm run bench` とは別のもの | ビジュアルテスト、スクショ比較、VRT |
 | ケース | 見た目のベンチマークで採点する 1 単位。PDF の切り抜く範囲（ページと pt の矩形）と、viewer の表示で同じ要素を指すロケーターの組で、`bench/quality/benchmarks/<名前>.json` に書く | テストケース、サンプル |
+| うまくいかないケース | 実在の論文で、表示が元の PDF と違って見えた箇所の記録。`cases/<ID>/README.md` に症状、原因、直し方、点の変化を書き、`cases/cases.json` で見た目のベンチマークのケースと結び、`npm run cases` で流す（`cases/README.md`） | 既知の不具合、失敗例、known issue |
 | ルールの点 | 見た目のベンチマークで、文字列、語、字の大きさ、インクの形、画素の差から式で求める 0〜100 点。式は `bench/docs/RUBRIC.md` に書く | 機械の点、自動スコア |
 | VLM の点 | 見た目のベンチマークで、`agy -p` か `claude -p` に PDF と表示を並べた画像を渡して観点ごとに採点させた結果から求める 0〜100 点。同じ入力でも実行のたびに変わりうる（`bench/docs/RUBRIC.md`） | AI の点、LLM スコア |
 | VLM as a Judge | 画像を読めるモデル（VLM）に採点をさせるやり方。見た目のベンチマークでは、VLM の点を求めるのに使う | LLM as a Judge（画像を渡すとき）、AI 採点 |
