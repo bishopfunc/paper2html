@@ -72,13 +72,13 @@ jobs:
         with:
           path: ~/.cache/paper2html/papers
           key: papers-pdf-${{ hashFiles('bench/quality/benchmarks/*.json') }}
-      # 3 本のベンチマーク（bench/quality/benchmarks/*.json）を、拡張を 1 度だけ作ってから順に流す。
+      # 4 本のベンチマーク（bench/quality/benchmarks/*.json）を、拡張を 1 度だけ作ってから順に流す。
       # 1 本が失敗しても残りを流し、最後に失敗を返す。
       - name: 見た目のベンチマークを流す（ルールの点だけ）
         run: |
           npm run build
           rc=0
-          for b in attention llama dpo; do
+          for b in attention llama dpo rememsplat; do
             node bench/quality/run.ts --benchmark "$b" --no-vlm || rc=1
           done
           exit "$rc"
@@ -167,7 +167,7 @@ jobs:
           npm run build
           rc=0
           node bench/quality/run.ts --benchmark attention "${args[@]}" || rc=1
-          for b in llama dpo; do
+          for b in llama dpo rememsplat; do
             node bench/quality/run.ts --benchmark "$b" || rc=1
           done
           exit "$rc"

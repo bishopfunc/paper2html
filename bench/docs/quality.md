@@ -19,7 +19,7 @@ npm run bench:quality -- --judge claude --model opus --concurrency 4  # claude -
 
 | 引数 | 既定 | 意味 |
 |---|---|---|
-| `--benchmark <名前>` | `attention` | 使うベンチマーク（`benchmarks/<名前>.json`）。今は `attention`、`llama`、`dpo` の 3 つ（一覧は [BENCHMARK.md](BENCHMARK.md)「ベンチマークの一覧」） |
+| `--benchmark <名前>` | `attention` | 使うベンチマーク（`benchmarks/<名前>.json`）。今は `attention`、`llama`、`dpo`、`rememsplat` の 4 つ（一覧は [BENCHMARK.md](BENCHMARK.md)「ベンチマークの一覧」） |
 | `--no-vlm` | （VLM で採点する） | VLM で採点せず、ルールの点だけを総合の点にする |
 | `--judge <CLI>` | `agy` | VLM の採点に使う CLI。`agy`（Antigravity CLI の `agy -p`）か `claude`（Claude Code の `claude -p`） |
 | `--model <名前>` | agy なら `gemini-4-hydrogen-low`、claude なら `sonnet` | CLI の `--model` に渡すモデル（英小文字、数字、`.`、`-` だけ） |
@@ -69,11 +69,11 @@ PDF の切り抜き（`score.py prepare`）と viewer の撮影（`capture.spec.
 
 CI（`.github/workflows/quality-bench.yml`）は 2 つのジョブで流す（流す条件と、CI と手元の点を比べない理由は [docs/dev/testing.md](../../docs/dev/testing.md)「見た目のベンチマーク」）。
 
-- `quality-bench`：GitHub のランナーで、3 本のベンチマーク（attention、llama、dpo）を `--no-vlm` で順に流し、`outputs/` を artifact の `quality-bench-report` に残す。
+- `quality-bench`：GitHub のランナーで、4 本のベンチマーク（attention、llama、dpo、rememsplat）を `--no-vlm` で順に流し、`outputs/` を artifact の `quality-bench-report` に残す。
 - `quality-bench-vlm`：PR の作者（手動の実行では実行した人）の Mac のセルフホストのランナー（下の「セルフホストのランナーを用意する」）で agy の VLM まで流し、artifact の `quality-bench-report-vlm` に残す。
   手動の実行と、このリポジトリのブランチからの PR だけで動き、作者の Mac が起きていてランナーが動いている間しか進まない。
   作者がランナーを登録していなければ、ジョブは待ち続け、GitHub が 24 時間で取り消す。
-  手順は、変換の速さのベンチマークの論文ごとの総合（`npm run bench -- --papers --out outputs/speed/papers`）と個別ケース（`npm run bench -- --out outputs/speed/cases`）、見た目のベンチマーク（attention に 2 つの `speed.json` を `--speed` で渡し、続けて llama と dpo）の順に流す。
+  手順は、変換の速さのベンチマークの論文ごとの総合（`npm run bench -- --papers --out outputs/speed/papers`）と個別ケース（`npm run bench -- --out outputs/speed/cases`）、見た目のベンチマーク（attention に 2 つの `speed.json` を `--speed` で渡し、続けて llama、dpo、rememsplat）の順に流す。
   PR のコメントには論文ごとの総合の表と、個別ケースの件数の 1 行を載せ、個別ケースの表は `report.html` に載せる。
   速さは、ケースの数だけ agy を同時に起こす前の、機械の空いているうちに測る。
   速さが目標を超えてジョブが失敗しても、見た目のベンチマークと報告とコメントは流す。
@@ -121,7 +121,7 @@ JSON の座標は、どれもその PNG の左上からの px で、各 JSON の
 | [quality/test/](../quality/test/) | TypeScript の単体テスト（`npm run check` の Vitest が流す）。`options.test.ts`（引数と環境変数）、`report.test.ts`（総合の点、評価、CSV、`summary.md`、VLM の出力の読み取り）、`benchmark-doc.test.ts`（各ベンチマークの文書のケースの表と JSON の突き合わせ、ケースの検査） |
 | [RUBRIC.md](RUBRIC.md) | 採点の式と基準の正本と、その版 |
 | [BENCHMARK.md](BENCHMARK.md) | ベンチマークの説明。評価の流れと方法、attention のケースごとに確かめること、基準の点 |
-| [BENCHMARK-llama.md](BENCHMARK-llama.md)、[BENCHMARK-dpo.md](BENCHMARK-dpo.md) | llama と dpo のベンチマークの論文、ケース、基準の点 |
+| [BENCHMARK-llama.md](BENCHMARK-llama.md)、[BENCHMARK-dpo.md](BENCHMARK-dpo.md)、[BENCHMARK-rememsplat.md](BENCHMARK-rememsplat.md) | llama、dpo、rememsplat のベンチマークの論文、ケース、基準の点 |
 
 `score.py` の単体テストは `npm run check` に入っていないので、`score.py` を変えたら手で流す。
 
