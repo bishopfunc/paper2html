@@ -23,6 +23,7 @@ export function splitArgs(args: readonly string[]): { list: boolean; ids: string
   const passthrough = sep < 0 ? [] : args.slice(sep + 1);
   const list = own.includes('--list');
   const ids = own.filter((a) => a !== '--list');
+  if (list && ids.length > 0) throw new Error('--list と ID は一緒に渡せません');
   for (const a of ids) {
     if (a.startsWith('-')) throw new Error(`知らない引数です: ${a}（run.ts の引数は -- の後ろに書いてください）`);
   }

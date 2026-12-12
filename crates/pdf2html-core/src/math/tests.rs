@@ -1763,6 +1763,29 @@ fn 部品を積んだ二重の縦線は左右の区切りにする() {
 }
 
 #[test]
+fn 対にならない縦線の部品の列は数式を失敗にする() {
+    let mut b = B::new();
+    b.g("a", CMMI, 1000, 1000, 100);
+    b.g("\u{20E6}", CMEX, 1060, 940, 100);
+    b.g("\u{20E6}", CMEX, 1060, 1000, 100);
+    assert!(b.assemble(true).is_err());
+}
+
+#[test]
+fn 別の行にある縦線の部品の列は左右を決めずに数式を失敗にする() {
+    // 2 行の `aligned` の各行の `\Big\| a \Big\|`。同じ x の列が 1 本にまとまらず、行をまたいで対にもならない。
+    let mut b = B::new();
+    for y in [1000, 1200] {
+        b.g("\u{20E6}", CMEX, 1000, y - 60, 100);
+        b.g("\u{20E6}", CMEX, 1000, y, 100);
+        b.g("a", CMMI, 1060, y, 100);
+        b.g("\u{20E6}", CMEX, 1120, y - 60, 100);
+        b.g("\u{20E6}", CMEX, 1120, y, 100);
+    }
+    assert!(b.assemble(true).is_err());
+}
+
+#[test]
 fn マイクロ記号と増分とオーム記号はギリシャ文字のコマンドにする() {
     let mut b = B::new();
     b.g("\u{00B5}", CMMI, 1000, 1000, 100);
@@ -1868,6 +1891,33 @@ fn 右に空きのない段の幅いっぱいの式の下の右端の番号は�
         crate::lines::make_line(&b.input, 0, (number_start..end).collect()).expect("行"),
     ];
     assert_eq!(display_numbers(&b, &lines), vec![Some("3".to_string())]);
+}
+
+#[test]
+fn 右に空きのある式の下の右端の番号は式の番号にしない() {
+    // 中央の短い式の右には番号を置く空きがあるので、下の行の番号は別の式の番号とみなす。
+    let mut b = B::new();
+    for (k, c) in "Thetextbeforetheequationisherenow".chars().enumerate() {
+        b.g(&c.to_string(), CMR, 1340 + k as i32 * 100, 900, 100);
+    }
+    let eq_start = b.input.glyphs.len();
+    for k in 0..9 {
+        let (t, f) = if k % 2 == 0 { ("a", CMMI) } else { ("+", CMR) };
+        b.g(t, f, 2600 + k * 100, 1100, 100);
+    }
+    let number_start = b.input.glyphs.len();
+    for (k, c) in "(3)".chars().enumerate() {
+        b.g(&c.to_string(), CMR, 4600 + k as i32 * 50, 1200, 100);
+    }
+    let end = b.input.glyphs.len();
+    let lines = vec![
+        crate::lines::make_line(&b.input, 0, (0..eq_start).collect()).expect("行"),
+        crate::lines::make_line(&b.input, 0, (eq_start..number_start).collect()).expect("行"),
+        crate::lines::make_line(&b.input, 0, (number_start..end).collect()).expect("行"),
+    ];
+    let numbers = display_numbers(&b, &lines);
+    assert!(!numbers.is_empty(), "式が別行数式にならない");
+    assert!(!numbers.contains(&Some("3".to_string())), "{numbers:?}");
 }
 
 #[test]

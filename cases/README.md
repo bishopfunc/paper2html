@@ -28,7 +28,7 @@ node scripts/cases.ts --list                    # 一覧を出す（拡張は作
 ```
 
 報告は `outputs/<日時>_<ベンチマーク>/report.html` に出る（読み方は [bench/docs/quality.md](../bench/docs/quality.md)「報告の読み方」）。
-`cases/<id>/pair.png` に、左に PDF の切り抜き、右に表示のスクリーンショットを並べた画像ができる。
+報告のディレクトリの `cases/<ベンチマークのケースの ID>/pair.png` に、左に PDF の切り抜き、右に表示のスクリーンショットを並べた画像ができる（リポジトリの `cases/` には出ない）。
 
 ## ケースを足して直す流れ
 

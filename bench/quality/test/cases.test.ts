@@ -72,6 +72,10 @@ describe('npm run cases の引数', () => {
     expect(splitArgs(['--list'])).toEqual({ list: true, ids: [], passthrough: [] });
   });
 
+  test('--list と ID を一緒に渡すと例外にする', () => {
+    expect(() => splitArgs(['--list', 'a'])).toThrow(/一緒に/);
+  });
+
   test('-- の前の知らないオプションは例外にする', () => {
     expect(() => splitArgs(['--no-vlm'])).toThrow(/-- の後ろ/);
   });

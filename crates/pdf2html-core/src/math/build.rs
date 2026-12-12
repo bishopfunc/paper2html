@@ -2145,12 +2145,17 @@ const BAR_PIECES: &[(&[u8], Delim)] = &[
 /// 列ごとに最も上の部品を残して縦の範囲を列全体に広げ、ほかの部品は除く。
 /// 縦線は左右の形が同じなので、同じ種類の列を左から順に、左の区切り、右の区切りと交互に割り当てる（`\left\| … \right\|`）。
 /// 返り値は、まとめたあとの字形と、残した部品の位置と区切り。
+///
+/// 部品は、ベースラインの差が行を分ける差（[`thresholds::MATH_ROW_SEPARATION`]）より小さいものだけを同じ列に積む。
+/// 縦の範囲が互いに重ならない列があるとき（複数の行に列がある）と、同じ種類の列が奇数のとき（対にならない `\big|`）は、
+/// 左右を決められないので、何もまとめずに返す。部品は補正表にない CMEX の字形として、数式を失敗（画像）にする（ADR-0004）。
+/// 行ごとに左右を割り当てると、`aligned` の行どうしの x の順が混ざって対が行をまたいだため（レビューの指摘、2026-12-12）。
 fn merge_bar_stacks(
     mut glyphs: Vec<G<'_>>,
     body: Coord,
 ) -> (Vec<G<'_>>, Vec<(usize, Delim, bool)>) {
     let dx = thresholds::DELIM_STACK_DX.of(body);
-    let dy = thresholds::DELIM_STACK_DY.of(body);
+    let dy = thresholds::MATH_ROW_SEPARATION.of(body);
     let piece = |g: &G<'_>| {
         if g.kind != FontKind::LargeSymbol {
             return None;
@@ -2169,7 +2174,7 @@ fn merge_bar_stacks(
                 && members.iter().any(|&m| {
                     glyphs.get(m).is_some_and(|h| {
                         (i64::from(h.x) - i64::from(g.x)).abs() <= dx
-                            && (i64::from(h.y) - i64::from(g.y)).abs() <= dy
+                            && (i64::from(h.y) - i64::from(g.y)).abs() < dy
                     })
                 })
         });
@@ -2177,6 +2182,36 @@ fn merge_bar_stacks(
             Some((_, _, members)) => members.push(i),
             None => stacks.push((i, d, vec![i])),
         }
+    }
+    if stacks.is_empty() {
+        return (glyphs, Vec::new());
+    }
+    // 列ごとの縦の範囲（上端、下端）。
+    let extent = |members: &[usize]| {
+        let top = members
+            .iter()
+            .filter_map(|&m| glyphs.get(m))
+            .map(|h| h.top)
+            .min();
+        let bottom = members
+            .iter()
+            .filter_map(|&m| glyphs.get(m))
+            .map(|h| h.bottom)
+            .max();
+        top.zip(bottom)
+    };
+    let extents: Vec<Option<(Coord, Coord)>> = stacks.iter().map(|(_, _, m)| extent(m)).collect();
+    let one_row = extents.iter().all(|a| {
+        extents.iter().all(|b| match (a, b) {
+            (Some((at, ab)), Some((bt, bb))) => at <= bb && bt <= ab,
+            _ => false,
+        })
+    });
+    let even = [Delim::DoubleVert, Delim::Vert]
+        .iter()
+        .all(|k| stacks.iter().filter(|(_, d, _)| d == k).count() % 2 == 0);
+    if !one_row || !even {
+        return (glyphs, Vec::new());
     }
     let mut drop = vec![false; glyphs.len()];
     for (keep, _, members) in &mut stacks {
