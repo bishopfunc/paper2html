@@ -60,7 +60,7 @@ npm run bench:quality -- --benchmark rememsplat
 
 ## 基準の点
 
-以下は、2026-12-12 にクラウドの Linux のコンテナ（Chrome for Testing 158.0.8127.88。Playwright が求める版ではなく、コンテナに入っていた版）で `--no-vlm` で流した、ルールの点である（RUBRIC.md 版 2）。
+以下は、2026-12-12 にクラウドの Linux のコンテナ（Chrome for Testing 158.0.8127.88。Playwright が求める版ではなく、コンテナに入っていた版）で `--no-vlm` で流した、ルールの点である（RUBRIC.md 版 5）。
 VLM の点は、agy も claude も使えない環境だったので測っていない。
 「直す前」は main の d9e43ff、「直した後」は cases/ の `20261212-rememsplat-math` を直した変更である。
 
