@@ -8,7 +8,7 @@
 use crate::limits;
 use crate::math::MathError;
 use crate::math::detect::{self, G};
-use crate::math::symbols::{self, FontKind, Sym};
+use crate::math::symbols::{self, DelimSize, FontKind, Sym};
 use crate::math::tex::{self, Delim, Node, Tree};
 use crate::thresholds;
 use crate::types::{Coord, Input, MathSpan, Rect};
@@ -57,6 +57,8 @@ struct Builder<'a> {
     glyphs: Vec<G<'a>>,
     /// 等幅のフォントの字形の番号（`Input::glyphs` の中の位置）。
     mono: BTreeSet<usize>,
+    /// 部品を積んだ縦線の区切り（[`merge_bar_stacks`]）の、`glyphs` の中の位置と区切り（種類、左か）。
+    bars: Vec<(usize, Delim, bool)>,
     rules: Vec<Rect>,
     tree: Tree,
     body: Coord,
@@ -81,6 +83,7 @@ pub(crate) fn build(
         .filter_map(|&id| detect::glyph(input, id))
         .filter(|g| !g.is_space() && !g.text.is_empty())
         .collect();
+    let (glyphs, bars) = merge_bar_stacks(glyphs, body);
     let rules: Vec<Rect> = span
         .rules
         .iter()
@@ -103,6 +106,7 @@ pub(crate) fn build(
     let mut b = Builder {
         glyphs,
         mono,
+        bars,
         rules,
         tree: Tree {
             nodes: vec![Node::Empty],
@@ -341,7 +345,12 @@ impl<'a> Builder<'a> {
 
     fn sym(&self, it: &Item) -> Option<Sym> {
         match it.kind {
-            Kind::Glyph(k) => self.glyphs.get(k).map(|g| symbols::lookup(g.kind, g.text)),
+            Kind::Glyph(k) => {
+                if let Some(&(_, d, left)) = self.bars.iter().find(|(i, _, _)| *i == k) {
+                    return Some(Sym::Delim(d, left, DelimSize::Big2));
+                }
+                self.glyphs.get(k).map(|g| symbols::lookup(g.kind, g.text))
+            }
             _ => None,
         }
     }
@@ -456,7 +465,7 @@ impl<'a> Builder<'a> {
                     let Some(g) = self.glyph_of(it) else {
                         return true;
                     };
-                    let Some(t) = g.ch.and_then(symbols::cmex_delim_depth_tenths) else {
+                    let Some(t) = symbols::cmex_delim_depth_tenths(g.text) else {
                         return true;
                     };
                     let top = i64::from(g.y) - i64::from(g.size) / 10;
@@ -1584,8 +1593,7 @@ impl<'a> Builder<'a> {
     fn upright_run(&self, items: &[Item], k: usize) -> usize {
         let upright = |it: &Item| {
             self.glyph_of(it).is_some_and(|g| {
-                matches!(g.kind, FontKind::BodyUpright { .. })
-                    && g.ch.is_some_and(|c| c.is_ascii_alphabetic())
+                matches!(g.kind, FontKind::BodyUpright { .. }) && is_ascii_letters(g)
             })
         };
         // CMR でない本文の立体のフォント（Times など）の句読点は、数式の字形ではなく `\text{…}` の中の文字なので、
@@ -1878,8 +1886,7 @@ impl<'a> Builder<'a> {
                 k += 1;
                 continue;
             };
-            let letter = g.ch.is_some_and(|c| c.is_ascii_alphabetic());
-            let digit = g.ch.is_some_and(|c| c.is_ascii_digit());
+            let letter = is_ascii_letters(&g);
             match g.kind {
                 FontKind::BodyUpright { cmr } if letter => {
                     let run = self.upright_run(items, k);
@@ -1951,7 +1958,7 @@ impl<'a> Builder<'a> {
                     out.push(Entry::Node(node));
                     k += run.max(1);
                 }
-                FontKind::Bold if letter || digit => {
+                FontKind::Bold if g.ch.is_some_and(|c| c.is_ascii_alphanumeric()) => {
                     let mut chars = Vec::new();
                     let mut n = 0;
                     while let Some(x) = items.get(k + n) {
@@ -1973,7 +1980,7 @@ impl<'a> Builder<'a> {
                     k += n.max(1);
                 }
                 _ => {
-                    let entry = match symbols::lookup(g.kind, g.text) {
+                    let entry = match self.sym(&it).unwrap_or(Sym::Fail) {
                         // 縦線の左右に、関係の記号の空白（本文のフォントサイズの 0.15 倍を超える隙間）があれば `\mid` にする。
                         // `|` のままでは KaTeX が空白を入れず、`π(y | x)` が `π(y|x)` と詰まって描かれたため（DPO の式、2026-12-07）。
                         Sym::Char(b'|') if self.spaced(items, k) => Entry::Node(self.cmd(b"mid")?),
@@ -1989,7 +1996,7 @@ impl<'a> Builder<'a> {
                             d,
                             left,
                             size,
-                            g.ch.and_then(symbols::cmex_delim_depth_tenths).is_some(),
+                            symbols::cmex_delim_depth_tenths(g.text).is_some(),
                             self.outer_gap(items, k, left),
                         ),
                         Sym::Text | Sym::Accent(_) => {
@@ -2117,4 +2124,126 @@ enum Entry {
     Node(usize),
     /// 区切り（区切り、左か、大きさ、大きさが文字コードから分かるか、外側に隙間があるか）。
     Delim(Delim, bool, symbols::DelimSize, bool, bool),
+}
+
+/// 字形の文字列が ASCII の英字だけか。合字の字形（`fi`、`ffl` など。pdf.js が 2〜3 文字に分けて返す）も英字に数える。
+/// 数えないと、`\mathcal{L}_{\text{refine}}` の添字が `\mathrm{re}\text{fi}\mathrm{ne}` に分かれた
+/// （ReMemSplat、arXiv 2612.17335v1 の式 (8)、2026-12-12）。
+fn is_ascii_letters(g: &G<'_>) -> bool {
+    (1..=3).contains(&g.text.len()) && g.text.iter().all(u8::is_ascii_alphabetic)
+}
+
+/// CMEX の縦線の伸ばす部品の、ToUnicode の文字と区切り。TeX は `\Big\|` などを、この部品を縦に積んで描く。
+/// TeX Live の pdfTeX の CMEX の ToUnicode（`TeX-cmex10-builtin`）は、`\|` の部品（0x0D、0x77）を U+20E6 に、
+/// `|` の部品（0x0C、0x75）を U+20D3 にする（ReMemSplat、arXiv 2612.17335v1 の式 (10)、2026-12-12）。
+const BAR_PIECES: &[(&[u8], Delim)] = &[
+    ("\u{20E6}".as_bytes(), Delim::DoubleVert),
+    ("\u{20D3}".as_bytes(), Delim::Vert),
+];
+
+/// 「TeX の組み立て」の 0：縦線の部品（[`BAR_PIECES`]）を縦に積んだ列を、1 つの区切りの字形にまとめる。
+/// 列ごとに最も上の部品を残して縦の範囲を列全体に広げ、ほかの部品は除く。
+/// 縦線は左右の形が同じなので、同じ種類の列を左から順に、左の区切り、右の区切りと交互に割り当てる（`\left\| … \right\|`）。
+/// 返り値は、まとめたあとの字形と、残した部品の位置と区切り。
+fn merge_bar_stacks(
+    mut glyphs: Vec<G<'_>>,
+    body: Coord,
+) -> (Vec<G<'_>>, Vec<(usize, Delim, bool)>) {
+    let dx = thresholds::DELIM_STACK_DX.of(body);
+    let dy = thresholds::DELIM_STACK_DY.of(body);
+    let piece = |g: &G<'_>| {
+        if g.kind != FontKind::LargeSymbol {
+            return None;
+        }
+        BAR_PIECES
+            .iter()
+            .find(|(t, _)| *t == g.text)
+            .map(|(_, d)| *d)
+    };
+    // (残す字形の位置, 区切り, 列の部品の位置)
+    let mut stacks: Vec<(usize, Delim, Vec<usize>)> = Vec::new();
+    for (i, g) in glyphs.iter().enumerate() {
+        let Some(d) = piece(g) else { continue };
+        let found = stacks.iter_mut().find(|(_, sd, members)| {
+            *sd == d
+                && members.iter().any(|&m| {
+                    glyphs.get(m).is_some_and(|h| {
+                        (i64::from(h.x) - i64::from(g.x)).abs() <= dx
+                            && (i64::from(h.y) - i64::from(g.y)).abs() <= dy
+                    })
+                })
+        });
+        match found {
+            Some((_, _, members)) => members.push(i),
+            None => stacks.push((i, d, vec![i])),
+        }
+    }
+    let mut drop = vec![false; glyphs.len()];
+    for (keep, _, members) in &mut stacks {
+        let top = members
+            .iter()
+            .filter_map(|&m| glyphs.get(m))
+            .map(|h| h.top)
+            .min();
+        let bottom = members
+            .iter()
+            .filter_map(|&m| glyphs.get(m))
+            .map(|h| h.bottom)
+            .max();
+        let y = members
+            .iter()
+            .filter_map(|&m| glyphs.get(m))
+            .map(|h| h.y)
+            .max();
+        if let Some(&first) = members
+            .iter()
+            .min_by_key(|&&m| glyphs.get(m).map(|h| h.top))
+        {
+            *keep = first;
+        }
+        if let (Some(g), Some(top), Some(bottom), Some(y)) = (glyphs.get_mut(*keep), top, bottom, y)
+        {
+            g.top = top;
+            g.bottom = bottom;
+            g.y = y;
+        }
+        for &m in members.iter() {
+            if m != *keep
+                && let Some(d) = drop.get_mut(m)
+            {
+                *d = true;
+            }
+        }
+    }
+    // 除いたあとの位置に詰め直す。
+    let mut new_index = vec![0usize; glyphs.len()];
+    let mut next = 0;
+    for (i, d) in drop.iter().enumerate() {
+        if let Some(n) = new_index.get_mut(i) {
+            *n = next;
+        }
+        if !*d {
+            next += 1;
+        }
+    }
+    let mut ordered: Vec<(usize, Delim, Coord)> = stacks
+        .iter()
+        .filter_map(|(keep, d, _)| glyphs.get(*keep).map(|g| (*keep, *d, g.x)))
+        .collect();
+    ordered.sort_by_key(|&(_, _, x)| x);
+    let mut bars = Vec::with_capacity(ordered.len());
+    let mut open = [false, false];
+    for (keep, d, _) in ordered {
+        let slot = usize::from(d == Delim::Vert);
+        let left = !open[slot];
+        open[slot] = left;
+        bars.push((new_index.get(keep).copied().unwrap_or(keep), d, left));
+    }
+    let mut i = 0;
+    glyphs.retain(|_| {
+        let keep = !drop.get(i).copied().unwrap_or(false);
+        i += 1;
+        keep
+    });
+    (glyphs, bars)
 }

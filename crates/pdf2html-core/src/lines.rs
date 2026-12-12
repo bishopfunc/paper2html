@@ -126,13 +126,7 @@ fn line_rect(input: &Input, gi: usize, g: &Glyph) -> Rect {
 
 /// 1 文字の字形の文字列が CMEX の大きさを決めた区切りなら、その高さと深さの和（フォントサイズの 10 分の 1 を単位にした値）。
 fn sized_delim(text: &[u8]) -> Option<i64> {
-    let s = core::str::from_utf8(text).ok()?;
-    let mut chars = s.chars();
-    let c = chars.next()?;
-    if chars.next().is_some() {
-        return None;
-    }
-    crate::math::symbols::cmex_delim_depth_tenths(c)
+    crate::math::symbols::cmex_delim_depth_tenths(text)
 }
 
 /// 2 つの縦の範囲（上端と下端）の重なり。重ならなければ 0 以下。
