@@ -918,11 +918,12 @@ fn 字下げした太字の大きい行は仕切りの行にせず図の範囲�
     assert!(figs[0].rect.y < 82 * PT, "{:?}", figs[0].rect);
 }
 
-/// 枠の PathBox（x = 90、y = 180、300 × 150 pt）の中に、棒の PathBox を `bars` 個置く。
+/// 枠の PathBox（x = 90、y = 180、300 × 150 pt）の中に、目盛りの Rule を `bars` 個置く。
+/// 抽出 Worker は重なる PathBox を 1 つにまとめて渡すので、枠の中に残る要素は主に Rule である（設計書 5 章）。
 fn push_chart(b: &mut PageBuilder, bars: i32) {
     b.path(0, rect_pt(90, 180, 300, 150));
     for k in 0..bars {
-        b.path(0, rect_pt(100 + 4 * k, 260, 2, 40));
+        b.rule(0, rect_pt(100 + 4 * k, 260, 1, 40));
     }
 }
 

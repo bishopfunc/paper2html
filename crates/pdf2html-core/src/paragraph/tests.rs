@@ -974,6 +974,16 @@ fn 段落の途中から始まる太字の語句が次の行に続いても段�
 }
 
 #[test]
+fn 等幅のフォントの小文字で始まる太字の行は前の行とつながない() {
+    // プログラムの `x = 1` の次の行の、太字の予約語 `except:`。
+    let rows = [("", "x = 1"), ("except:", "")];
+    let mut input = styled_rows(&rows);
+    assert_eq!(test_flow::blocks(&input).len(), 1);
+    input.fonts[BOLD].name = b"SFTT1000".to_vec();
+    assert_eq!(test_flow::blocks(&input).len(), 2);
+}
+
+#[test]
 fn 太字でない行の後ろの大文字で始まる太字の行は別の段落にする() {
     let input = styled_rows(&[
         ("", "body line one without a period"),
