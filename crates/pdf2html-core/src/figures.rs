@@ -83,6 +83,21 @@ pub fn find_figures(input: &Input, order: &ReadingOrder, body_size: i32) -> Vec<
                 pixel_cap: None,
             });
         }
+        // キャプションと結び付かなかったグラフの枠も、キャプションのない図にする（「図の範囲」）。
+        for frame in &ctx.frames {
+            let taken = regions.iter().any(|r| overlaps(frame, &r.rect))
+                || reserved.iter().any(|r| overlaps(frame, r))
+                || ctx.captions.iter().any(|c| overlaps(frame, &c.rect));
+            if !taken {
+                regions.push(Region {
+                    page,
+                    rect: *frame,
+                    number: None,
+                    caption: Vec::new(),
+                    pixel_cap: None,
+                });
+            }
+        }
         for r in &mut regions {
             r.pixel_cap = pixel_cap(input, page, &r.rect, body_size);
         }
@@ -413,6 +428,8 @@ pub(crate) struct PageCtx<'a> {
     pub columns: Vec<ColumnExtent>,
     /// ヘッダー、フッター、ページ番号として除いた、このページの字形の外接矩形。
     pub furniture: Vec<Rect>,
+    /// グラフの枠（[`chart_frames`]）。
+    pub frames: Vec<Rect>,
 }
 
 impl<'a> PageCtx<'a> {
@@ -441,7 +458,30 @@ impl<'a> PageCtx<'a> {
             captions: Vec::new(),
             columns: Vec::new(),
             furniture,
+            frames: chart_frames(input, page, body_size),
         };
+        // 本文の段落のある PathBox（ページの背景や、文章を囲む枠）は、グラフの枠にしない。
+        let body_lines: Vec<Rect> = order
+            .columns
+            .iter()
+            .filter(|c| c.page == page)
+            .flat_map(|column| {
+                column
+                    .lines
+                    .iter()
+                    .zip(body_run(input, &column.lines, body_size))
+                    .filter(|(_, body)| *body)
+                    .map(|(l, _)| l.bbox)
+            })
+            .collect();
+        ctx.frames.retain(|f| {
+            !body_lines.iter().any(|l| center_in(l, f))
+                && !order
+                    .columns
+                    .iter()
+                    .filter(|c| c.page == page)
+                    .any(|c| holds_prose(input, &c.lines, f))
+        });
         for column in order.columns.iter().filter(|c| c.page == page) {
             ctx.push_column(input, column);
         }
@@ -476,58 +516,17 @@ impl<'a> PageCtx<'a> {
             top: col.iter().map(|l| l.bbox.y).min().unwrap_or(0),
             bottom: col.iter().map(|l| l.bbox.bottom()).max().unwrap_or(0),
         });
-        let width = right.saturating_sub(left);
         let base = self.lines.len();
-        // 本文の段落とみなせる行の続き：本文のフォントサイズで段の幅の 90% 以上の行が 2 行以上続く（「図の範囲」）。
-        let wide: Vec<bool> = col
-            .iter()
-            .map(|l| {
-                width > 0
-                    && mode_size(input, l) == Some(self.body_size)
-                    && thresholds::BODY_LINE_WIDTH.ge(i64::from(l.bbox.w), i64::from(width))
-                    && !has_column_gap(input, l)
-            })
-            .collect();
+        let body = body_run(input, col, self.body_size);
         let spacing = median_spacing(col);
         // 行 `prev` と次の行 `next` の行間が、段落にまとめるときの条件に合うか。
-        let close = |prev: &Line, next: &Line| {
-            let gap = i64::from(next.baseline) - i64::from(prev.baseline);
-            spacing.is_some_and(|s| {
-                gap > 0 && thresholds::PARAGRAPH_LINE_SPACING.le(gap, i64::from(s))
-            })
-        };
+        let close = |prev: &Line, next: &Line| close_lines(spacing, prev, next);
         // 行が段の左端から字下げして始まるか。
-        let indented = |l: &Line| {
-            thresholds::PARAGRAPH_INDENT
-                .ge(i64::from(l.bbox.x) - i64::from(left), i64::from(l.size))
-        };
-        let mut body = vec![false; col.len()];
-        let mut i = 0;
-        while i < col.len() {
-            let mut j = i;
-            while wide.get(j).copied().unwrap_or(false) {
-                j += 1;
-            }
-            if j - i >= thresholds::BODY_LINE_MIN_RUN {
-                // 続きのすぐ下の、字下げせずに同じ行間で続く本文のフォントサイズの行は、段落の最後の短い行として含める。
-                // 図のすぐ上の段落の最後の行を、クリップの外まで広がる外接矩形が図に取り込まないため（「図の範囲」）。
-                let last_line = match (col.get(j.wrapping_sub(1)), col.get(j)) {
-                    (Some(prev), Some(next)) => {
-                        mode_size(input, next) == Some(self.body_size)
-                            && close(prev, next)
-                            && !indented(next)
-                    }
-                    _ => false,
-                };
-                let end = if last_line { j + 1 } else { j };
-                for b in body.iter_mut().take(end).skip(i) {
-                    *b = true;
-                }
-            }
-            i = j.max(i + 1);
-        }
+        let indented = |l: &Line| indented_from(left, l);
         for (k, line) in col.iter().enumerate() {
-            let heading = heading_like(input, line, self.body_size, left);
+            // グラフの中の太字の文字（軸の目盛りの `76` など）を見出しと取り違えると、図の範囲がそこで切れるため。
+            let heading = heading_like(input, line, self.body_size, left)
+                && !self.frames.iter().any(|f| center_in(&line.bbox, f));
             self.lines.push(LineInfo {
                 line,
                 barrier: body.get(k).copied().unwrap_or(false) || heading,
@@ -585,7 +584,14 @@ impl<'a> PageCtx<'a> {
                     );
                     (near, indent)
                 } else {
-                    (close(prev, next), indented(next))
+                    // 段の行の多くが小さい字の表のとき、行間の中央値は表の行間になる。フォントサイズの 1.5 倍以内の行間は、
+                    // 中央値によらず続きとみなす（Nemotron-Cascade、arXiv 2512.13607v2 の表 21、2026-12-26）。
+                    let gap = i64::from(next.baseline) - i64::from(prev.baseline);
+                    let tight = gap > 0
+                        && size.is_some_and(|s| {
+                            thresholds::CAPTION_LINE_SPACING.le(gap, i64::from(s))
+                        });
+                    (close(prev, next) || tight, indented(next))
                 };
                 if !near
                     || ruled
@@ -819,6 +825,80 @@ pub(crate) fn has_column_gap(input: &Input, line: &Line) -> bool {
     false
 }
 
+/// 行 `prev` と次の行 `next` の行間が、段落にまとめるときの条件に合うか。`spacing` は段の行間の中央値。
+fn close_lines(spacing: Option<Coord>, prev: &Line, next: &Line) -> bool {
+    let gap = i64::from(next.baseline) - i64::from(prev.baseline);
+    spacing.is_some_and(|s| gap > 0 && thresholds::PARAGRAPH_LINE_SPACING.le(gap, i64::from(s)))
+}
+
+/// 行が段の左端 `left` から字下げして始まるか。
+fn indented_from(left: Coord, l: &Line) -> bool {
+    thresholds::PARAGRAPH_INDENT.ge(i64::from(l.bbox.x) - i64::from(left), i64::from(l.size))
+}
+
+/// 段の行ごとの、本文の段落とみなせる行の続きに入るか：本文のフォントサイズで段の幅の 90% 以上の行が
+/// 2 行以上続く（「図の範囲」）。
+fn body_run(input: &Input, col: &[Line], body_size: Coord) -> Vec<bool> {
+    let left = col.iter().map(|l| l.bbox.x).min().unwrap_or(0);
+    let right = col.iter().map(|l| l.bbox.right()).max().unwrap_or(left);
+    let width = right.saturating_sub(left);
+    let wide: Vec<bool> = col
+        .iter()
+        .map(|l| {
+            width > 0
+                && mode_size(input, l) == Some(body_size)
+                && thresholds::BODY_LINE_WIDTH.ge(i64::from(l.bbox.w), i64::from(width))
+                && !has_column_gap(input, l)
+        })
+        .collect();
+    let spacing = median_spacing(col);
+    let mut body = vec![false; col.len()];
+    let mut i = 0;
+    while i < col.len() {
+        let mut j = i;
+        while wide.get(j).copied().unwrap_or(false) {
+            j += 1;
+        }
+        if j - i >= thresholds::BODY_LINE_MIN_RUN {
+            // 続きのすぐ下の、字下げせずに同じ行間で続く本文のフォントサイズの行は、段落の最後の短い行として含める。
+            // 図のすぐ上の段落の最後の行を、クリップの外まで広がる外接矩形が図に取り込まないため（「図の範囲」）。
+            let last_line = match (col.get(j.wrapping_sub(1)), col.get(j)) {
+                (Some(prev), Some(next)) => {
+                    mode_size(input, next) == Some(body_size)
+                        && close_lines(spacing, prev, next)
+                        && !indented_from(left, next)
+                }
+                _ => false,
+            };
+            let end = if last_line { j + 1 } else { j };
+            for b in body.iter_mut().take(end).skip(i) {
+                *b = true;
+            }
+        }
+        i = j.max(i + 1);
+    }
+    body
+}
+
+/// 枠 `frame` の中に、文章の行が 2 行以上続くか。文章の行は、幅が枠の幅の 50% 以上で、大きな空きのない行とする。
+///
+/// 付録のプロンプトの例を囲む枠は、本文より小さい文字や、段の幅より短い行で組まれるので、[`body_run`] では
+/// 文章と分からない（Nemotron-Cascade、arXiv 2512.13607v2 の 44 ページ、2026-12-26）。
+/// グラフの中の横に長い行は軸の目盛りか凡例で、語の間が大きく空く。
+fn holds_prose(input: &Input, col: &[Line], frame: &Rect) -> bool {
+    let mut run = 0;
+    for l in col {
+        let prose = center_in(&l.bbox, frame)
+            && thresholds::PROSE_LINE_WIDTH.ge(i64::from(l.bbox.w), i64::from(frame.w))
+            && !has_column_gap(input, l);
+        run = if prose { run + 1 } else { 0 };
+        if run >= thresholds::BODY_LINE_MIN_RUN {
+            return true;
+        }
+    }
+    false
+}
+
 /// 段の行のベースラインの差（正のもの）の中央値。差がなければ `None`。
 fn median_spacing(col: &[Line]) -> Option<Coord> {
     let mut d: Vec<Coord> = col
@@ -861,8 +941,13 @@ fn heading_like(input: &Input, line: &Line, body_size: Coord, left: Coord) -> bo
         .peekable();
     let all_bold = visible.peek().is_some()
         && visible.all(|&gi| input.glyph_font(gi).is_some_and(|f| f.bold()));
-    let bigger = mode_size(input, line)
-        .is_some_and(|s| s.saturating_sub(body_size) >= thresholds::HEADING_SIZE_DIFF);
+    let size = mode_size(input, line);
+    let bigger = size.is_some_and(|s| s.saturating_sub(body_size) >= thresholds::HEADING_SIZE_DIFF);
+    // 本文より 1 pt 以上小さい太字は見出しにしない。表の中の小さい太字の `A B C D` が仕切りの行になり、
+    // 表の範囲が作れなかったため（Nemotron-Cascade、arXiv 2512.13607v2 の表 21、2026-12-26）。
+    if size.is_some_and(|s| body_size.saturating_sub(s) >= thresholds::HEADING_SIZE_DIFF) {
+        return false;
+    }
     let flush_left = !thresholds::PARAGRAPH_INDENT.ge(
         i64::from(line.bbox.x) - i64::from(left),
         i64::from(line.size),
@@ -917,6 +1002,61 @@ fn heading_number_form(text: &[u8]) -> bool {
         return ok && rest.first() == Some(&b' ');
     }
     false
+}
+
+/// グラフの枠の候補：幅と高さが本文のフォントサイズの 3 倍以上の PathBox のうち、中に Rule と PathBox の中心が
+/// [`thresholds::CHART_FRAME_MIN_ELEMENTS`] 個以上あるもの。ページの外へはみ出す部分は切る。大きいものから並べ、
+/// 前の枠に中心が入る枠は除く（設計書 7 章「図の範囲」）。
+fn chart_frames(input: &Input, page: usize, body_size: Coord) -> Vec<Rect> {
+    let Some(info) = input.pages.get(page) else {
+        return Vec::new();
+    };
+    let sheet = Rect {
+        x: 0,
+        y: 0,
+        w: info.width,
+        h: info.height,
+    };
+    let rules = input.rules.get(info.rules.range()).unwrap_or(&[]);
+    let paths = input.paths.get(info.paths.range()).unwrap_or(&[]);
+    if rules.len().saturating_add(paths.len()) < thresholds::CHART_FRAME_MIN_ELEMENTS {
+        return Vec::new();
+    }
+    let min = thresholds::UNCAPTIONED_IMAGE_MIN;
+    let mut boxes: Vec<Rect> = paths
+        .iter()
+        .filter_map(|p| clip_rect(&p.rect, &sheet))
+        .filter(|r| {
+            min.ge(i64::from(r.w), i64::from(body_size))
+                && min.ge(i64::from(r.h), i64::from(body_size))
+        })
+        .collect();
+    boxes.sort_by_key(|r| {
+        (
+            core::cmp::Reverse(i64::from(r.w).saturating_mul(i64::from(r.h))),
+            r.y,
+            r.x,
+        )
+    });
+    boxes.truncate(thresholds::CHART_FRAME_MAX_BOXES);
+    let mut out: Vec<Rect> = Vec::new();
+    for b in boxes {
+        if out.iter().any(|o| center_in(&b, o)) {
+            continue;
+        }
+        let inside = rules
+            .iter()
+            .map(|r| r.rect)
+            .chain(paths.iter().map(|p| p.rect))
+            .filter(|r| center_in(r, &b))
+            .take(thresholds::CHART_FRAME_MIN_ELEMENTS + 1)
+            .count();
+        // 枠そのものの PathBox も数えるので、1 つ多く求める。
+        if inside > thresholds::CHART_FRAME_MIN_ELEMENTS {
+            out.push(b);
+        }
+    }
+    out
 }
 
 // --- 図の要素 ---

@@ -356,8 +356,40 @@ fn same_paragraph(
         && !thresholds::PARAGRAPH_INDENT.ge(shift, i64::from(size))
         && !starts_with_bullet(input, next)
         && !leaves_item
-        && heading_bold(input, prev) == mostly_bold(input, next)
+        && (heading_bold(input, prev) == mostly_bold(input, next)
+            || bold_inside(input, first, prev, next))
         && !(starts_run_in(input, next) && line_ends_with(input, prev, SENTENCE_END))
+}
+
+/// 太字の行と太字でない行の境目が、見出しと本文の境目ではなく、段落の途中の太字の語句の端か（手順 8）。
+///
+/// 次のどちらかに当たれば真にする。
+///
+/// - 前の行が太字でなく、文末記号で終わらず、太字の次の行が小文字で始まる。見出しは文の途中から小文字で始まらないため。
+/// - 前の行が太字で、まとめている段落の最初の行 `first` が太字でない。太字の行を既に本文の段落の途中とみなしているため。
+///
+/// 等幅のフォントの行は除く。プログラムの太字の予約語（`except:`）は、小文字で始まる別の行であるため。
+///
+/// 太字の語句が行の半分を超えて 2 行にまたがる段落が 3 つに分かれ、途中の行が見出しになったため
+/// （Nemotron-Cascade、arXiv 2512.13607v2 の 4.5.2 節、2026-12-26）。
+fn bold_inside(input: &Input, first: Option<&Line>, prev: &Line, next: &Line) -> bool {
+    let lower = next
+        .glyphs
+        .first()
+        .and_then(|&gi| core::str::from_utf8(input.glyph_text(gi)).ok())
+        .and_then(|t| t.chars().next())
+        .is_some_and(char::is_lowercase);
+    let mono = next.glyphs.first().is_some_and(|&gi| {
+        input
+            .glyph_font(gi)
+            .is_some_and(|f| crate::authors::mono_font(&f.name))
+    });
+    !mono
+        && if heading_bold(input, prev) {
+            first.is_some_and(|f| !heading_bold(input, f))
+        } else {
+            lower && !line_ends_with(input, prev, SENTENCE_END)
+        }
 }
 
 /// 2 つの行のフォントサイズが同じとみなせるか（手順 8）。

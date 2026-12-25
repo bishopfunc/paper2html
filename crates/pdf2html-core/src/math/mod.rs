@@ -7,12 +7,14 @@
 //! | [`detect`] | 数式の字形の見分け方、別行数式とインライン数式の切り出し | 普通の safe Rust |
 //! | [`symbols`] | フォントの種類、補正表、対応表 | 普通の safe Rust |
 //! | [`build`] | 字形と Rule を箱に組み上げる（「TeX の組み立て」の 0〜10） | 普通の safe Rust |
+//! | [`unify`] | 字形の文字列を、ToUnicode の対応表の種類によらない 1 つの書き方にそろえる | 普通の safe Rust |
 //! | [`tex`] | 箱から TeX を書き出す関数と、TeX の検査（「TeX の組み立て」の 11） | Aeneas が扱える書き方（ADR-0006 の証明の候補 4、設計書 15 章 U14） |
 
 pub mod build;
 pub mod detect;
 pub mod symbols;
 pub mod tex;
+pub mod unify;
 
 #[cfg(test)]
 mod fixture_tests;

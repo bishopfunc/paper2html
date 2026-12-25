@@ -104,7 +104,9 @@ pub fn detect(input: &Input, blocks: &[DraftBlock], body_size: i32) -> Vec<Optio
             if let Some(n) = &c.number {
                 last.insert(n.kind, n.key.clone());
             }
-            if matches!(c.name, Some("references" | "bibliography")) {
+            // 付録の表題（`Appendix`）の後ろも付録とみなす。付録が参考文献より前にある論文で、`A. …` が番号のない見出しに
+            // なったため（Nemotron-Cascade、arXiv 2512.13607v2、2026-12-26）。
+            if matches!(c.name, Some("references" | "bibliography" | "appendix")) {
                 after_refs = true;
             }
         }
@@ -341,7 +343,10 @@ fn candidate(
     }
     let larger =
         i64::from(style.size) - i64::from(body_size) >= i64::from(thresholds::HEADING_SIZE_DIFF);
-    if larger || style.bold {
+    // 本文より 1 pt 以上小さい太字は見出しにしない（図や表の中の小さい太字の文字が見出しになるため）。
+    let smaller =
+        i64::from(body_size) - i64::from(style.size) >= i64::from(thresholds::HEADING_SIZE_DIFF);
+    if larger || (style.bold && !smaller) {
         return Some(Candidate {
             style,
             number: None,

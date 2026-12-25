@@ -16,6 +16,7 @@ const DOCS: Readonly<Record<string, string>> = {
   llama: 'BENCHMARK-llama.md',
   dpo: 'BENCHMARK-dpo.md',
   rememsplat: 'BENCHMARK-rememsplat.md',
+  nemotron: 'BENCHMARK-nemotron.md',
 };
 
 /** 「## ケース」の最初の表（ID、ページ、mode、確かめること）の行を読む。 */

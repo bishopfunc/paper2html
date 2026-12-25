@@ -1971,3 +1971,128 @@ fn 字下げした本文の語で始まる数式の行は別行数式にまと�
             .collect::<Vec<_>>()
     );
 }
+
+// --- Nemotron-Cascade（arXiv 2512.13607v2）で見つかった崩れ（2026-12-26） ---
+
+/// [`unify::unify`] を通してから組み立てる。
+fn assemble_unified(b: B) -> Result<String, MathError> {
+    let input = unify::unify(&b.input).into_owned();
+    B { input }.assemble(true)
+}
+
+#[test]
+fn 数学用の英字の対応表の字形はふつうの英字と同じ_tex_にする() {
+    let mut b = B::new();
+    b.g("\u{2112}", CMSY, 1000, 1000, 100);
+    b.g("(", CMR, 1060, 1000, 100);
+    b.g("\u{1D703}", CMMI, 1110, 1000, 100);
+    b.g(")", CMR, 1160, 1000, 100);
+    b.g("=", CMR, 1240, 1000, 100);
+    b.g("\u{1D43A}", CMMI, 1330, 1000, 100);
+    b.g("\u{210E}", CMMI, 1380, 1000, 100);
+    b.g("\u{1D465}", CMMI, 1430, 1000, 100);
+    assert_eq!(
+        assemble_unified(b).as_deref(),
+        Ok("\\mathcal{L}(\\theta) = Ghx")
+    );
+}
+
+#[test]
+fn 番号が_0_から始まる異体字セレクターの文書では_1_番を_2_番目の大きさの括弧にする() {
+    let pair = |vs: &str, extra: Option<&str>| {
+        let mut b = B::new();
+        b.g(&format!("({vs}"), CMEX, 1000, 960, 100);
+        b.g(extra.unwrap_or("a"), CMMI, 1050, 1000, 100);
+        b.g(&format!("){vs}"), CMEX, 1100, 960, 100);
+        assemble_unified(b)
+    };
+    // 数学用の英字があれば 0 始まり、なければ 1 始まりとみなす。
+    assert_eq!(
+        pair("\u{FE01}", Some("\u{1D44E}")).as_deref(),
+        Ok("\\Bigl(a\\Bigr)")
+    );
+    assert_eq!(pair("\u{FE00}", None).as_deref(), Ok("\\bigl(a\\bigr)"));
+    assert_eq!(pair("\u{FE01}", None).as_deref(), Ok("\\bigl(a\\bigr)"));
+}
+
+#[test]
+fn 数学用の英字のない文書の入力は変えない() {
+    let mut b = B::new();
+    b.g("a", CMMI, 1000, 1000, 100);
+    b.g("(\u{FE01}", CMEX, 1050, 960, 100);
+    // 本文のフォントの数学用の英字は、対応表の種類の印にしない。
+    b.g("\u{1D44E}", CMR, 1100, 1000, 100);
+    assert!(matches!(
+        unify::unify(&b.input),
+        std::borrow::Cow::Borrowed(_)
+    ));
+}
+
+#[test]
+fn 下付きの中の上付きが基準の高さに戻っても下付きの中に入れる() {
+    // `E_{(x,y^+)}`：E と y の上付きの `+` のベースラインの差は 0.1 pt（16 ページの RM の損失の式で実測）。
+    let mut b = B::new();
+    b.g("E", MSBM, 1000, 1000, 100);
+    b.g("x", CMMI, 1055, 1019, 70);
+    b.g(",", CMMI, 1090, 1019, 70);
+    b.g("y", CMMI, 1125, 1019, 70);
+    b.g("+", CMR, 1162, 999, 50);
+    b.g("z", CMMI, 1190, 1019, 70);
+    assert_eq!(b.assemble(true).as_deref(), Ok("\\mathbb{E}_{x,y^{+}z}"));
+}
+
+/// 部品を積んだ波括弧の右に、`(値, 条件)` の行を置いた `r = …`。戻り値は行ごとの字形の範囲。
+fn stacked_cases(b: &mut B, bottom: bool) -> Vec<std::ops::Range<usize>> {
+    let mut rows = Vec::new();
+    let mut from = 0;
+    let mut cut = |b: &B| {
+        rows.push(from..b.input.glyphs.len());
+        from = b.input.glyphs.len();
+    };
+    b.g("\u{23A7}", CMEX, 3000, 940, 100);
+    cut(b);
+    for (k, value) in ["1", "0", "2"].iter().enumerate() {
+        let y = 1000 + 160 * k as i32;
+        b.g(value, CMR, 3100, y, 100);
+        for (j, c) in "otherwise".chars().enumerate() {
+            b.g(&c.to_string(), CMR, 3300 + 50 * j as i32, y, 100);
+        }
+        cut(b);
+        if k == 0 {
+            b.g("\u{23AA}", CMEX, 3000, 1080, 100);
+            cut(b);
+        } else if k == 1 {
+            b.g("r", CMMI, 2800, 1165, 100);
+            b.g("=", CMR, 2880, 1165, 100);
+            b.g("\u{23A8}", CMEX, 3000, 1165, 100);
+            cut(b);
+        }
+    }
+    if bottom {
+        b.g("\u{23A9}", CMEX, 3000, 1330, 100);
+        cut(b);
+    }
+    rows
+}
+
+#[test]
+fn 部品を積んだ波括弧の右の_3_行を_1_つの_cases_にする() {
+    let mut b = B::new();
+    let rows = stacked_cases(&mut b, true);
+    let lines = rows_of(&b, &rows);
+    let found = find_display_in_column(&b.input, &lines, d(1340), d(5200), d(100));
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].lines.len(), lines.len());
+    assert_eq!(
+        assemble(&b.input, &found[0].span, true, d(100))
+            .map(|t| String::from_utf8(t).unwrap_or_default()),
+        Ok("r = \\begin{cases} 1 & \\text{otherwise} \\\\ 0 & \\text{otherwise} \\\\ 2 & \\text{otherwise} \\end{cases}".to_string())
+    );
+}
+
+#[test]
+fn 下の端のない波括弧の部品の列は数式を失敗にする() {
+    let mut b = B::new();
+    stacked_cases(&mut b, false);
+    assert!(b.assemble(true).is_err());
+}

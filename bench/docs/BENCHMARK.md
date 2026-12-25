@@ -23,10 +23,11 @@
 | `llama` | LLaMA: Open and Efficient Foundation Language Models（arXiv 2302.13971v1、2 段組み） | 2 段組みの読み順、段をまたぐ段落と参考文献、段の中の表と図、著者と年の参考文献 | [BENCHMARK-llama.md](BENCHMARK-llama.md) |
 | `dpo` | Direct Preference Optimization（arXiv 2305.18290v3、1 段組み） | 大きな別行数式（入れ子の分数、下の括弧）、上付きと下付きの重なったインライン数式、本文が回り込む表と図 | [BENCHMARK-dpo.md](BENCHMARK-dpo.md) |
 | `rememsplat` | Feed-Forward Long Sequence Streaming 3D Gaussian Splatting with Token Memory Retrieval（arXiv 2612.17335v1、2 段組み） | 新しい TeX Live の CMEX の ToUnicode（異体字セレクター）、太字のベクトルの添字、行と同じ高さにない式の番号 | [BENCHMARK-rememsplat.md](BENCHMARK-rememsplat.md) |
+| `nemotron` | Nemotron-Cascade（arXiv 2512.13607v2、1 段組み、60 ページ） | 刷られた目次のある論文の見出し、cmap パッケージの ToUnicode の数式、場合分け、キャプションのないグラフ、小さい字の大きな表 | [BENCHMARK-nemotron.md](BENCHMARK-nemotron.md) |
 
 llama と dpo は、1 本の論文だけでは捉えられない崩れ方（2 段組み、数式の多さ、回り込み）を捉えるために足した（issue #87）。
-rememsplat は、[cases/](../../cases/README.md) に記録した崩れを捉えるために足した。
-3 つの点は論文が違うので比べず、ベンチマークごとに変更の前後を比べる。
+rememsplat と nemotron は、[cases/](../../cases/README.md) に記録した崩れを捉えるために足した。
+ベンチマークどうしの点は論文が違うので比べず、ベンチマークごとに変更の前後を比べる。
 
 ## 目的
 
@@ -423,8 +424,8 @@ agy も claude も、multihead の 2 行目の欠落、著者欄の結合、平�
 
 ## 限界
 
-- 対象は英文の 3 本の論文（attention、llama、dpo）に限られており、和文論文とスキャンされた PDF は含まない。
-  2 段組みは llama の 1 本だけである。
+- 対象は英文の 5 本の論文（上の「ベンチマークの一覧」）に限られており、和文論文とスキャンされた PDF は含まない。
+  2 段組みは llama と rememsplat の 2 本だけである。
 - ケースの範囲は手動で決めているため、ケース外の崩れ（対象に含めていない段落の欠落など）は捉えられない。
   ページ全体の崩れは、`npm run e2e:real` による表示崩れ検査で確認する。
 - `text` のケースでは行を組み直すため、行間や段落の間隔は比較しない。

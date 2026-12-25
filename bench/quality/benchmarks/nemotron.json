@@ -1,0 +1,40 @@
+{
+  "name": "nemotron",
+  "title": "Nemotron-Cascade: Scaling Cascaded Reinforcement Learning for General-Purpose Reasoning Models (arXiv 2512.13607v2)",
+  "source": {
+    "url": "https://arxiv.org/pdf/2512.13607v2",
+    "sha256": "03b5fa9d42e80ab0bc1c438e241d6df53635c1602f4c4518d9828343f6b04402",
+    "fileName": "2512.13607v2.pdf"
+  },
+  "viewport": { "width": 1280, "height": 800 },
+  "cases": [
+    { "id": "text-abstract", "category": "text", "subcategory": "概要（崩れていない箇所）", "mode": "text", "page": 1, "clip": [60, 190, 536, 390],
+      "render": { "selector": "p", "hasText": "Building general-purpose reasoning models" } },
+    { "id": "text-heading-intro", "category": "text", "subcategory": "刷られた目次のある論文の、本文の節の見出し", "mode": "text", "page": 4, "clip": [60, 389, 157, 405],
+      "render": { "selector": "h2, h3, h4", "hasText": "Introduction" } },
+    { "id": "text-heading-appendix", "category": "text", "subcategory": "参考文献より前の付録の節の見出し", "mode": "text", "page": 39, "clip": [60, 424, 192, 440],
+      "render": { "selector": "h2, h3, h4", "hasText": "Acknowledgments" } },
+    { "id": "text-bold-phrase", "category": "text", "subcategory": "途中の太字の語句が 2 行にまたがる段落", "mode": "text", "page": 21, "clip": [60, 466, 536, 575],
+      "render": { "selector": "p", "hasText": "Our goal is to develop a general math RL recipe" } },
+    { "id": "math-inline-policy", "category": "math", "subcategory": "インライン数式：数学用の英字の ToUnicode（G、π_θ）", "mode": "text", "page": 15, "clip": [60, 86, 536, 167],
+      "render": { "selector": "p", "hasText": "At each iteration, we generate a group" } },
+    { "id": "math-display-bradley-terry", "category": "math", "subcategory": "別行数式（分数、数学用の英字の ToUnicode、番号なし）", "mode": "math", "page": 15, "clip": [180, 715, 416, 745],
+      "render": { "selector": "div.equation", "hasText": "exp" } },
+    { "id": "math-display-rm-loss", "category": "math", "subcategory": "別行数式（0 から始まる異体字セレクターの \\bigl[、添字の中の上付き）", "mode": "math", "page": 16, "clip": [198, 124, 396, 144],
+      "render": { "selector": "div.equation", "hasText": "log" } },
+    { "id": "math-display-swe-reward", "category": "math", "subcategory": "4 行の場合分け（部品を積んだ波括弧、式の番号）", "mode": "math", "page": 26, "clip": [150, 660, 536, 730],
+      "render": { "selector": "#eq-2" } },
+    { "id": "math-display-grpo", "category": "math", "subcategory": "段の幅いっぱいの別行数式（分数の中の ∑、語を挟んだ 2 つの式）", "mode": "math", "page": 15, "clip": [68, 176, 536, 214],
+      "render": { "selector": "#eq-1, p", "hasText": "for all" } },
+    { "id": "math-display-if-reward", "category": "math", "subcategory": "段の幅いっぱいの別行数式（2 行の場合分けと分数を語でつないだ式）", "mode": "math", "page": 20, "clip": [66, 134, 530, 174],
+      "render": { "selector": "div.equation, p", "hasText": "therein" } },
+    { "id": "table-repair-length", "category": "table", "subcategory": "列にまたがる見出しと縦の罫線のある表（崩れていない箇所）", "mode": "table", "page": 36, "clip": [60, 85, 536, 212],
+      "render": { "selector": "figure#tab-13" } },
+    { "id": "table-codeforces", "category": "table", "subcategory": "行の中に小さい行のある 1 ページの表（画像にする）", "mode": "raster", "page": 51, "clip": [60, 88, 536, 754],
+      "visualClip": [62, 154, 534, 754], "render": { "selector": "figure#tab-21", "visualSelector": ".figure-frame" } },
+    { "id": "figure-results-overview", "category": "figure", "subcategory": "キャプションのないベクターのグラフ（1 ページ目の結果の一覧）", "mode": "raster", "page": 1, "clip": [75, 395, 521, 613],
+      "render": { "selector": ".figure-frame[data-figure=\"0\"]" } },
+    { "id": "figure-1", "category": "figure", "subcategory": "ベクターのグラフ（太字の目盛りの数字）とキャプション", "mode": "raster", "page": 4, "clip": [60, 64, 536, 370],
+      "visualClip": [62, 65, 533, 320], "render": { "selector": "figure#fig-1", "visualSelector": ".figure-frame" } }
+  ]
+}

@@ -952,6 +952,48 @@ fn 太字だけの行の後ろの太字でない行は別の段落にする() {
 }
 
 #[test]
+fn 段落の途中から始まる太字の語句が次の行に続いても段落を分けない() {
+    // Nemotron-Cascade の 4.5.2 節：太字の語句が 2 行目の半分を超え、3 行目まで続く。
+    let input = styled_rows(&[
+        ("", "We build on the training strategy which"),
+        ("combines length extension training", "with"),
+        ("", "Filtering to stabilize optimization."),
+    ]);
+    assert_eq!(
+        block_texts(&input, &test_flow::blocks(&input)),
+        vec![
+            "We build on the training strategy which combines length extension training with Filtering to stabilize optimization."
+        ]
+    );
+    let input = styled_rows(&[
+        ("", "We build on the training strategy which"),
+        ("combines length extension training", ""),
+        ("", "Filtering to stabilize optimization."),
+    ]);
+    assert_eq!(test_flow::blocks(&input).len(), 1);
+}
+
+#[test]
+fn 等幅のフォントの小文字で始まる太字の行は前の行とつながない() {
+    // プログラムの `x = 1` の次の行の、太字の予約語 `except:`。
+    let rows = [("", "x = 1"), ("except:", "")];
+    let mut input = styled_rows(&rows);
+    assert_eq!(test_flow::blocks(&input).len(), 1);
+    input.fonts[BOLD].name = b"SFTT1000".to_vec();
+    assert_eq!(test_flow::blocks(&input).len(), 2);
+}
+
+#[test]
+fn 太字でない行の後ろの大文字で始まる太字の行は別の段落にする() {
+    let input = styled_rows(&[
+        ("", "body line one without a period"),
+        ("Bold heading", ""),
+        ("", "Body line two"),
+    ]);
+    assert_eq!(test_flow::blocks(&input).len(), 3);
+}
+
+#[test]
 fn 右肩に太字でない記号の付いた太字の行も太字の行として次の太字でない行と分ける() {
     // Transformer の論文の PDF の著者の欄の `Łukasz Kaiser∗` と、その下の所属の行。
     let mut d = Doc::new();

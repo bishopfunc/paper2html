@@ -917,3 +917,95 @@ fn 字下げした太字の大きい行は仕切りの行にせず図の範囲�
     assert_eq!(figs.len(), 1);
     assert!(figs[0].rect.y < 82 * PT, "{:?}", figs[0].rect);
 }
+
+/// 枠の PathBox（x = 90、y = 180、300 × 150 pt）の中に、目盛りの Rule を `bars` 個置く。
+/// 抽出 Worker は重なる PathBox を 1 つにまとめて渡すので、枠の中に残る要素は主に Rule である（設計書 5 章）。
+fn push_chart(b: &mut PageBuilder, bars: i32) {
+    b.path(0, rect_pt(90, 180, 300, 150));
+    for k in 0..bars {
+        b.rule(0, rect_pt(100 + 4 * k, 260, 1, 40));
+    }
+}
+
+/// 本文の段落の下に、グラフの枠と、枠の中の行 `inside` を置いたページ。
+fn chart_page(
+    bars: i32,
+    inside: &[(i32, i32, i32, &str, usize)],
+    caption: bool,
+) -> (Input, ReadingOrder) {
+    let mut b = PageBuilder::new(1);
+    let mut lines = body_lines(&mut b, 0, 100, 5);
+    for &(x, y, size, text, font) in inside {
+        lines.push(b.line_runs(0, x, y, size, &[(text, font)]));
+    }
+    if caption {
+        lines.push(b.line(0, 72, 350, 10, "Figure 1: Scores."));
+    }
+    lines.extend(body_lines(&mut b, 0, 400, 5));
+    b.column(0, lines);
+    push_chart(&mut b, bars);
+    b.finish()
+}
+
+#[test]
+fn グラフの枠の中の太字の番号のような行で図の範囲を切らない() {
+    // Nemotron-Cascade（arXiv 2512.13607v2）の図 1：棒の上の太字の `76 74` が見出しになり、図が途中で切れた。
+    let (input, order) = chart_page(60, &[(80, 230, 12, "76 Models", BOLD)], true);
+    let figs = find_figures(&input, &order, BODY);
+    assert_eq!(figs.len(), 1);
+    assert!(figs[0].rect.y <= 185 * PT, "{:?}", figs[0].rect);
+    // 枠の中の要素が少なければグラフの枠ではなく、太字の番号つきの行は見出しなので、図の範囲をそこで切る。
+    let (input, order) = chart_page(20, &[(80, 230, 12, "76 Models", BOLD)], true);
+    let figs = find_figures(&input, &order, BODY);
+    assert!(figs[0].rect.y >= 230 * PT, "{:?}", figs[0].rect);
+}
+
+#[test]
+fn キャプションのないグラフの枠は番号のない図にする() {
+    let (input, order) = chart_page(60, &[(120, 320, 6, "AIME", REGULAR)], false);
+    let figs = find_figures(&input, &order, BODY);
+    assert_eq!(figs.len(), 1);
+    assert_eq!(figs[0].number, None);
+    assert_eq!(figs[0].rect, rect_pt(90, 180, 300, 150));
+    let (input, order) = chart_page(20, &[(120, 320, 6, "AIME", REGULAR)], false);
+    assert!(find_figures(&input, &order, BODY).is_empty());
+}
+
+#[test]
+fn 文章の行が続く枠はグラフの枠にしない() {
+    // 付録のプロンプトの例を囲む枠。枠の幅の半分以上の、空きのない行が 2 行続く。
+    let prose = "y".repeat(50);
+    let (input, order) = chart_page(
+        60,
+        &[
+            (100, 200, 8, &prose, REGULAR),
+            (100, 210, 8, &prose, REGULAR),
+        ],
+        false,
+    );
+    assert!(find_figures(&input, &order, BODY).is_empty());
+}
+
+#[test]
+fn 段の行の多くが小さい字の表でもキャプションの_2_行目以降を続きにする() {
+    // Nemotron-Cascade（arXiv 2512.13607v2）の表 21：行間の中央値が表の行間（5 pt）になる。
+    let mut b = PageBuilder::new(1);
+    let long = "x".repeat(60);
+    let mut lines = vec![
+        b.line(0, 72, 100, 10, &format!("Table 1: {long}")),
+        b.line(0, 72, 114, 10, &"x".repeat(69)),
+        b.line(0, 72, 128, 10, &"x".repeat(69)),
+    ];
+    for k in 0..12 {
+        lines.push(b.line_runs(0, 80, 150 + 5 * k, 4, &[("A B C", BOLD)]));
+    }
+    b.column(0, lines);
+    b.rule(0, rect_pt(72, 140, 345, 1));
+    b.rule(0, rect_pt(72, 210, 345, 1));
+    let (input, order) = b.finish();
+    let tables = crate::tables::find_tables(&input, &order, &[], BODY);
+    assert_eq!(tables.len(), 1);
+    assert_eq!(tables[0].caption.len(), 3);
+    assert_eq!(tables[0].rect.y, 140 * PT);
+    assert_eq!(tables[0].rect.bottom(), 211 * PT);
+}
