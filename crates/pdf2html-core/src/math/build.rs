@@ -500,7 +500,8 @@ impl<'a> Builder<'a> {
 
     /// 2 の但し書き（cases）：対になる右の区切りのない CMEX の左の `\{` の右の要素が、ベースラインの違う 2 本以上の行に
     /// 分かれるなら、`\begin{cases}` にする。各行は、本文のフォントサイズの 0.8 倍以上の横の隙間で 2 つの列に分ける。
-    /// `\{` より左の要素は、cases の前に置く。cases にしたら真を返す。
+    /// `\{` より左の要素は cases の前に、cases の右に続く要素（[`Builder::split_cases_tail`]）は後ろに置く。
+    /// cases にしたら真を返す。
     fn take_cases(
         &mut self,
         items: &[Item],
@@ -535,6 +536,7 @@ impl<'a> Builder<'a> {
                 head.push(*it);
             }
         }
+        let tail = self.split_cases_tail(&head, &mut inside);
         // 区切りの中の区切りは、行ごとの対を確かめていないので扱わない（失敗にする）。
         if inside
             .iter()
@@ -577,8 +579,59 @@ impl<'a> Builder<'a> {
             children.push(self.child(head, depth));
         }
         children.push(cases);
+        if !tail.is_empty() {
+            children.push(self.child(tail, depth));
+        }
         self.set(target, Node::Row(children));
         Ok(true)
+    }
+
+    /// cases の波括弧より右の要素 `inside` から、cases の右に続く式の要素を外して返す。
+    ///
+    /// cases の右の式は、波括弧の左の要素 `head` と同じベースラインに並ぶ。行が偶数本の cases では、そのベースラインに行がない。
+    /// そこで、そのベースラインにある、添字でない最も左の要素（字形か、分数などの箱）から右を、cases の右の式とする。
+    /// 行が奇数本なら真ん中の行が波括弧のすぐ右から始まり、左に 2 本以上の行が残らないので、外さない
+    /// （Nemotron-Cascade の 4.4.2 節の `r_i = \begin{cases}…\end{cases}, \text{therein } …`、2026-12-26）。
+    fn split_cases_tail(&self, head: &[Item], inside: &mut Vec<Item>) -> Vec<Item> {
+        if !head.iter().any(|it| self.glyph_of(it).is_some()) {
+            return Vec::new();
+        }
+        let (base_y, base_size) = self.reference(head);
+        let near = thresholds::SUPERSCRIPT_RAISE.of(base_size);
+        // cmex10 の ∑ などは、行のベースラインより上から下へ伸びる字形なので、縦の範囲がベースラインにかかるかで見る。
+        let on_base = |it: &Item| match (self.sym(it), self.glyph_of(it)) {
+            (Some(Sym::LargeOp(_)), Some(g)) if g.kind == FontKind::LargeSymbol => {
+                g.y <= base_y && base_y <= g.y.saturating_add(g.size)
+            }
+            _ => (i64::from(it.baseline) - i64::from(base_y)).abs() < near,
+        };
+        let cut = inside
+            .iter()
+            .filter(|it| {
+                // 分数と根号の箱は、中の字形が小さくても行の先頭になる（`\frac{1}{2} & x = 0` の行）。
+                (self.glyph_of(it).is_none() || !detect::smaller(it.size, base_size)) && on_base(it)
+            })
+            .map(|it| it.rect.x)
+            .min();
+        let Some(cut) = cut else { return Vec::new() };
+        let (left, right): (Vec<Item>, Vec<Item>) =
+            inside.iter().partition(|it| it.center_x() < cut);
+        // 外すのは、cases の 2 本以上の行がどれも切れ目の左に収まり、右が 1 本の行のときだけにする。
+        // 右に別の行が残るなら、切れ目は cases の中（真ん中の行の途中）にある（PR #101 のレビュー、2026-12-26）。
+        let left_ends = left
+            .iter()
+            .all(|it| i64::from(it.rect.right()) <= i64::from(cut) + near);
+        // 右の基準のベースラインも確かめる。2 行目の途中の大きな ∑ は、`f =` の高さにもかかって切れ目に選ばれるため。
+        let right_on_base = (i64::from(self.reference(&right).0) - i64::from(base_y)).abs() < near;
+        if !right_on_base
+            || self.split_rows(&left).len() < 2
+            || self.split_rows(&right).len() > 1
+            || !left_ends
+        {
+            return Vec::new();
+        }
+        *inside = left;
+        right
     }
 
     /// 3 の前（横に置いた波括弧）：CMEX の部品の並び（[`detect::brace_spans`]）を `\underbrace{…}_{…}` か
@@ -1678,6 +1731,25 @@ impl<'a> Builder<'a> {
         }
         // 添字の続き：同じベースラインで、隙間が本文のフォントサイズの 0.5 倍以内のものも入れる。
         // 選んだ要素を 1 回ずつ取り出して隣を探すので、要素の数の 2 乗の手間で済む。
+        // ただし、別の大きな演算子の横の範囲に中央がある要素は、その演算子の添字なので入れない。TeX は幅の広い添字の分だけ
+        // 隣の演算子を離すので、添字が隣の演算子の下まで伸びることはない
+        // （Nemotron-Cascade の式 (1) の `\sum_{i=1}^{G}\sum_{t=1}^{|o_i|}`、2026-12-26）。
+        let others: Vec<Rect> = items
+            .iter()
+            .enumerate()
+            .filter(|&(j, x)| {
+                // 添字の中の小さい ∑（`\max_{p:\sum p=1}`）は、添字の一部である。
+                j != k
+                    && matches!(self.sym(x), Some(Sym::LargeOp(_)))
+                    && !detect::smaller(x.size, size)
+            })
+            .map(|(_, x)| x.rect)
+            .collect();
+        let under_other = |x: &Item| {
+            others
+                .iter()
+                .any(|r| x.center_x() >= r.x && x.center_x() <= r.right())
+        };
         while let Some(s) = queue.pop() {
             let (Some(y), Some(&mark)) = (items.get(s).copied(), side_of.get(s)) else {
                 continue;
@@ -1688,6 +1760,7 @@ impl<'a> Builder<'a> {
                 }
                 let joined = (i64::from(x.baseline) - i64::from(y.baseline)).abs() <= raise
                     && detect::smaller(x.size, size)
+                    && !under_other(x)
                     && i64::from(x.rect.x) - i64::from(y.rect.right()) <= near
                     && i64::from(y.rect.x) - i64::from(x.rect.right()) <= near;
                 if joined && let Some(slot) = side_of.get_mut(j) {

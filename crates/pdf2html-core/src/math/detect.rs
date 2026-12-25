@@ -807,9 +807,9 @@ pub(crate) fn find_inline(input: &Input, group: &LineGroup, body: Coord) -> Vec<
     out
 }
 
-/// 行の右端の式の番号の候補（`(3)`、`(3a)`、`(A.1)`）。前の字形から本文のフォントサイズの 1.0 倍を超えて離れたもの。
+/// 行の右端の式の番号の候補（`(3)`、`(3a)`、`(A.1)`）。前の字形から `min_gap` を超えて離れたもの。
 /// 戻り値は `(` の位置と、括弧の中の文字列。
-fn equation_number(glyphs: &[G<'_>], body: Coord) -> Option<(usize, Vec<u8>)> {
+fn equation_number(glyphs: &[G<'_>], min_gap: i64) -> Option<(usize, Vec<u8>)> {
     let n = glyphs.len();
     let last = glyphs.last()?;
     if last.ch != Some(')') || n < 4 {
@@ -834,7 +834,7 @@ fn equation_number(glyphs: &[G<'_>], body: Coord) -> Option<(usize, Vec<u8>)> {
     }
     let before = glyphs.get(open - 1)?;
     let paren = glyphs.get(open)?;
-    if gap(before, paren) <= thresholds::EQUATION_NUMBER_GAP.of(body) {
+    if gap(before, paren) <= min_gap {
         return None;
     }
     let mut number = Vec::new();
@@ -1201,7 +1201,7 @@ pub(crate) fn find_display(
         .into_iter()
         .map(|glyphs| {
             let math = line_math(&glyphs, body, cmr_math).math;
-            let number = equation_number(&glyphs, body);
+            let number = equation_number(&glyphs, thresholds::EQUATION_NUMBER_GAP.of(body));
             let body_len = number.as_ref().map_or(glyphs.len(), |(p, _)| *p);
             let members: Vec<&G<'_>> = glyphs.iter().take(body_len).collect();
             let bbox = bbox(&members);
@@ -1563,6 +1563,26 @@ pub(crate) fn find_display(
         thresholds::DISPLAY_ISOLATION.ge(y - above, p)
             && below.is_none_or(|b| thresholds::DISPLAY_ISOLATION.ge(b - y, p))
     };
+    // 候補の上下に、本文の行の間より広い空きがあるか（段の上端と下端では、行のある側だけを見る。どちらにも行がなければ偽）。
+    let set_apart = |g: &[usize], rect: &Rect| {
+        let mut above = None;
+        let mut below = None;
+        for (li, info) in infos.iter().enumerate() {
+            let Some(b) = info.bbox.filter(|_| !g.contains(&li)) else {
+                continue;
+            };
+            if i64::from(b.y) + i64::from(b.bottom()) < i64::from(rect.y) + i64::from(rect.bottom())
+            {
+                let d = i64::from(rect.y) - i64::from(b.bottom());
+                above = Some(above.map_or(d, |a: i64| a.min(d)));
+            } else {
+                let d = i64::from(b.y) - i64::from(rect.bottom());
+                below = Some(below.map_or(d, |a: i64| a.min(d)));
+            }
+        }
+        let wide = |d: i64| thresholds::DISPLAY_SKIP.ge(d, i64::from(body));
+        (above.is_some() || below.is_some()) && above.is_none_or(wide) && below.is_none_or(wide)
+    };
     // 候補の右に、式の番号だけの行（`(3)`）があるか（[`number_beside`]）。
     let number_gap = thresholds::EQUATION_NUMBER_GAP.of(body);
     let beside_number = |rect: &Rect| {
@@ -1651,7 +1671,13 @@ pub(crate) fn find_display(
         // 式の番号が行と同じ行にならない別行数式（2 行の式の行の間の番号と、段の幅いっぱいの式の下の行の番号）も、
         // 番号のある候補として中央揃えを問わない（ReMemSplat、arXiv 2612.17335v1 の式 (11) と (12)、2026-12-12）。
         has_number |= beside_number(&rect);
-        if (has_number || centered || has_brace) && enough_math || spaced_relation {
+        // 段の幅いっぱいに組んだ、番号も余白もない別行数式（語で 2 つの式をつないだものなど）。
+        let wide_isolated = g.len() > 1
+            && math * 2 >= total
+            && thresholds::DISPLAY_WIDE_LINE.ge(i64::from(rect.w), width)
+            && set_apart(g, &rect);
+        if (has_number || centered || has_brace) && enough_math || spaced_relation || wide_isolated
+        {
             displays.push(g.clone());
         }
     }
@@ -1704,6 +1730,23 @@ pub(crate) fn find_display(
         if d.iter()
             .any(|&li| infos.get(li).is_some_and(|i| i.number.is_some()))
         {
+            continue;
+        }
+        // 段の幅いっぱいの式では、同じ行の番号の前の空きが 1.0 倍に足りないことがある。別行数式と決まった後なので、
+        // 番号の右端が段の右端にそろえば、空きが 0.5 倍を超えるだけで番号にする（Nemotron-Cascade の式 (1)、2026-12-26）。
+        let tight = d.iter().find_map(|&li| {
+            let glyphs = &infos.get(li)?.glyphs;
+            let flush =
+                (i64::from(col_right) - i64::from(glyphs.last()?.right)).abs() <= i64::from(body);
+            let min_gap = thresholds::EQUATION_NUMBER_TIGHT_GAP.of(body);
+            equation_number(glyphs, min_gap)
+                .filter(|_| flush)
+                .map(|number| (li, number))
+        });
+        if let Some((li, number)) = tight {
+            if let Some(info) = infos.get_mut(li) {
+                info.number = Some(number);
+            }
             continue;
         }
         let rect = d

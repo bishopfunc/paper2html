@@ -37,6 +37,7 @@ npm run e2e:real -- ~/Downloads/3505246.pdf  # 手元の実在の論文で、表
 | `paper.pdf` を開き、目次の「3 Experiments」を押す | 目次の項目の文字列と並び、押した節へ移ること | headings | [paper.spec.ts](paper.spec.ts) |
 | `paper.pdf` を開く | 左の段、右の段、次のページの順に段落が並ぶ | readingOrder | [paper.spec.ts](paper.spec.ts) |
 | `paper.pdf` を開く | 数式が KaTeX で描かれ、別行数式に式の番号が付く | math | [paper.spec.ts](paper.spec.ts) |
+| `paper.pdf` を開き、別行数式の列の幅を、式とボタンが 1 行に入らない幅に縮める | 番号とボタンが次の行に移り、式の右端が隠れない | math | [paper.spec.ts](paper.spec.ts) |
 | `paper.pdf` を開き、別行数式の「TeX をコピー」を押す | 描いた TeX がクリップボードに入り、「コピーしました」が出る | math | [paper.spec.ts](paper.spec.ts) |
 | `paper.pdf` を開く | 図の枠とキャプション | figures | [paper.spec.ts](paper.spec.ts) |
 | `paper.pdf` を開く | booktabs の表が、見出しの行とデータの行をもつ HTML の表になる | tables | [paper.spec.ts](paper.spec.ts) |

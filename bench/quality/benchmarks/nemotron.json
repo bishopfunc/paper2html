@@ -16,6 +16,8 @@
       "render": { "selector": "h2, h3, h4", "hasText": "Acknowledgments" } },
     { "id": "text-bold-phrase", "category": "text", "subcategory": "途中の太字の語句が 2 行にまたがる段落", "mode": "text", "page": 21, "clip": [60, 466, 536, 575],
       "render": { "selector": "p", "hasText": "Our goal is to develop a general math RL recipe" } },
+    { "id": "text-numbered-list", "category": "text", "subcategory": "項目が 2 行にまたがる番号つきの箇条書き", "mode": "text", "page": 12, "clip": [60, 490, 536, 520],
+      "render": { "selector": "p, li", "hasText": "Code localization: Given a problem statement" } },
     { "id": "math-inline-policy", "category": "math", "subcategory": "インライン数式：数学用の英字の ToUnicode（G、π_θ）", "mode": "text", "page": 15, "clip": [60, 86, 536, 167],
       "render": { "selector": "p", "hasText": "At each iteration, we generate a group" } },
     { "id": "math-display-bradley-terry", "category": "math", "subcategory": "別行数式（分数、数学用の英字の ToUnicode、番号なし）", "mode": "math", "page": 15, "clip": [180, 715, 416, 745],

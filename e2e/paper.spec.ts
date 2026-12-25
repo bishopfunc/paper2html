@@ -193,6 +193,37 @@ test.describe('viewer（2 段組みの論文）', () => {
     }
   });
 
+  test('別行数式と番号とボタンが 1 行に入らなければ、ボタンを次の行に送り、式の右端を隠さない', async ({ page, viewerUrl }) => {
+    expectPending('math');
+    await openPaper(page, viewerUrl);
+
+    // 設計書 9 章「表示の状態」の「数式」。列の幅を式より 20 px だけ広くすると、ボタン（約 80 px）は式の右に入らない。
+    const equation = page.locator('.equation').first();
+    const measure = (width: string): Promise<{ hidden: number; below: boolean; formula: number }> =>
+      equation.evaluate((el, w) => {
+        (el as HTMLElement).style.width = w;
+        const display = el.querySelector('.math-display');
+        const katex = el.querySelector('.katex-html');
+        const button = el.querySelector('.copy-tex');
+        if (display === null || katex === null || button === null) throw new Error('別行数式の部品がない');
+        // .katex-html は列の幅いっぱいのブロックなので、中身の範囲で式の幅を測る。
+        const range = document.createRange();
+        range.selectNodeContents(katex);
+        return {
+          hidden: display.scrollWidth - display.clientWidth,
+          below: button.getBoundingClientRect().top >= display.getBoundingClientRect().bottom,
+          formula: range.getBoundingClientRect().width,
+        };
+      }, width);
+    const wide = await measure('');
+    expect(wide.below).toBe(false);
+    expect(wide.formula).toBeGreaterThan(50);
+    expect(wide.formula).toBeLessThan(600);
+    const narrow = await measure(`${String(Math.ceil(wide.formula) + 20)}px`);
+    expect(narrow.below).toBe(true);
+    expect(narrow.hidden).toBeLessThanOrEqual(1);
+  });
+
   test('別行数式の「TeX をコピー」を押すと、その数式の TeX がクリップボードに入り、「コピーしました」と出る', async ({
     page,
     context,
