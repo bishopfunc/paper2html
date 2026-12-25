@@ -29,6 +29,38 @@
         "math-display-refine-loss",
         "math-display-stream-loss"
       ]
+    },
+    {
+      "id": "20261225-nemotron-structure",
+      "title": "刷られた目次とグラフのある論文で、節の見出し、数式、図、表が崩れる",
+      "status": "fixed",
+      "reported": "2026-12-25",
+      "benchmark": "nemotron",
+      "benchCases": [
+        "text-abstract",
+        "text-heading-intro",
+        "text-heading-appendix",
+        "text-bold-phrase",
+        "math-inline-policy",
+        "math-display-bradley-terry",
+        "math-display-rm-loss",
+        "math-display-swe-reward",
+        "table-repair-length",
+        "table-codeforces",
+        "figure-results-overview",
+        "figure-1"
+      ]
+    },
+    {
+      "id": "20261225-nemotron-rest",
+      "title": "Nemotron-Cascade で残った崩れ（語を挟んだ段の幅いっぱいの別行数式、番号つき箇条書き、プログラムの行）",
+      "status": "open",
+      "reported": "2026-12-25",
+      "benchmark": "nemotron",
+      "benchCases": [
+        "math-display-grpo",
+        "math-display-if-reward"
+      ]
     }
   ]
 }
