@@ -76,3 +76,46 @@ fn 目次の見出しがなければ番号で終わる行を除かない() {
     let input = d.build();
     assert_eq!(after(&input).1, 0);
 }
+
+/// 目次の後ろに本文の見出しと、右端がページ番号とそろう年号で終わる行を置く。`next_page` なら次のページに置く。
+fn contents_then_body(next_page: bool) -> Input {
+    let mut d = Doc::new();
+    d.page(400, 600);
+    d.styled("Contents", 50 * PT, 60 * PT, 14 * PT, BOLD);
+    entry(&mut d, "1 Introduction", "3", 100);
+    entry(&mut d, "2 Method", "5", 114);
+    entry(&mut d, "3 Results", "12", 128);
+    if next_page {
+        d.page(400, 600);
+    }
+    d.text("1 Introduction", 50, 142);
+    let line = "Language models have improved very quickly since year 2023";
+    d.text(line, 350 - 5 * line.len() as i32, 156);
+    d.text("and more", 50, 170);
+    d.build()
+}
+
+#[test]
+fn 目次の後ろの本文の年号で終わる行とその前の見出しを除かない() {
+    for next_page in [false, true] {
+        let (texts, removed) = after(&contents_then_body(next_page));
+        let text = texts.join(" ");
+        assert!(text.contains("1 Introduction"), "{next_page}: {texts:?}");
+        assert!(text.contains("since year 2023"), "{next_page}: {texts:?}");
+        assert_eq!(removed, 40, "{next_page}");
+    }
+}
+
+#[test]
+fn 点線がページ番号のすぐ前まで続く項目も除く() {
+    let mut d = Doc::new();
+    d.page(400, 600);
+    d.styled("Contents", 50 * PT, 60 * PT, 14 * PT, BOLD);
+    for (k, n) in ["3", "5", "7"].iter().enumerate() {
+        // 点線の最後の点とページ番号の間は、語の間と同じ 1 字分だけ空く。
+        let title = format!("1 Method{}", " .".repeat(25));
+        d.text(&format!("{title} {n}"), 50, 100 + 14 * k as i32);
+    }
+    let (texts, _) = after(&d.build());
+    assert!(texts.is_empty(), "{texts:?}");
+}

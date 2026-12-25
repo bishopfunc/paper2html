@@ -242,3 +242,5 @@ pub const AUTHOR_SUP_SIZE: Ratio = Ratio::new(4, 5);
 pub const AUTHOR_SUP_RAISE: Ratio = Ratio::new(1, 10);
 /// 刷られた目次とみなす項目の行の最小の数（7 章「刷られた目次」）。
 pub const CONTENTS_MIN_ENTRIES: usize = 3;
+/// 刷られた目次のページ番号の前の広い空き：番号のフォントサイズの 1.0 倍以上（7 章「刷られた目次」）。
+pub const CONTENTS_NUMBER_GAP: Ratio = Ratio::new(1, 1);

@@ -12,7 +12,7 @@ const NAMES: [&str; 3] = ["contents", "table of contents", "目次"];
 /// 刷られた目次（見出しと項目の行）を除いたブロックの列と、除いた字形の数を返す。
 ///
 /// 名前が [`NAMES`] に合う 1 行のブロックのすぐ後ろに、項目の行が [`thresholds::CONTENTS_MIN_ENTRIES`] 本以上続くときだけ除く。
-/// 項目の行は、行末がページ番号で、その右端が同じページの項目の間でそろい、ページ番号が減らない行とする。
+/// 項目の行は、行末がページ番号で、その前に点線か広い空きがあり、番号の右端が同じページの項目の間でそろい、ページ番号が減らない行とする。
 /// 2 行に折り返した項目の 1 行目は、すぐ下の行が項目なら一緒に除く。
 pub fn remove(input: &Input, blocks: Vec<DraftBlock>, body_size: i32) -> (Vec<DraftBlock>, u64) {
     let mut out: Vec<DraftBlock> = Vec::with_capacity(blocks.len());
@@ -90,7 +90,13 @@ fn entry_lines(input: &Input, blocks: &[DraftBlock], body_size: i32) -> usize {
     // 今のページの、ページ番号の右端。
     let mut right: Option<(usize, Coord)> = None;
     let mut wrapped = false;
+    let mut prev_page = None;
     for (k, line) in lines.iter().enumerate() {
+        // 折り返した項目の 1 行目と 2 行目は同じページにある。
+        if wrapped && prev_page != Some(line.page) {
+            break;
+        }
+        prev_page = Some(line.page);
         let aligned = right.is_none_or(|(page, x)| {
             page != line.page
                 || !thresholds::PARAGRAPH_INDENT.ge(
@@ -98,7 +104,7 @@ fn entry_lines(input: &Input, blocks: &[DraftBlock], body_size: i32) -> usize {
                     i64::from(body_size),
                 )
         });
-        match page_number(&text_of(input, line)) {
+        match page_number(input, line) {
             Some(n) if aligned && n >= last_number => {
                 last_number = n;
                 right = Some((line.page, line.bbox.right()));
@@ -118,8 +124,12 @@ fn entry_lines(input: &Input, blocks: &[DraftBlock], body_size: i32) -> usize {
     }
 }
 
-/// 目次の項目の行の、行末のページ番号。題の部分に文字がなければ `None`。
-fn page_number(text: &str) -> Option<u32> {
+/// 目次の項目の行の、行末のページ番号。題の部分に文字がないか、番号の前に点線も広い空きもなければ `None`。
+///
+/// 点線か空きを求めるのは、両端をそろえた本文の行が年号や表の番号で終わると、右端も番号の順も項目と同じになり、
+/// 本文が消えるためである（PR #99 のレビュー、2026-12-26）。
+fn page_number(input: &Input, line: &Line) -> Option<u32> {
+    let text = text_of(input, line);
     let (title, number) = text.trim().rsplit_once(' ')?;
     if number.len() > 4 || !number.bytes().all(|b| b.is_ascii_digit()) {
         return None;
@@ -127,7 +137,24 @@ fn page_number(text: &str) -> Option<u32> {
     if !title.chars().any(char::is_alphabetic) {
         return None;
     }
+    let dotted = title.ends_with("..") || title.ends_with(". .");
+    if !dotted && !wide_gap_before(input, line, number.len()) {
+        return None;
+    }
     number.parse().ok()
+}
+
+/// 行末の `digits` 個の字形の前に、広い空き（[`thresholds::CONTENTS_NUMBER_GAP`]）があるか。
+fn wide_gap_before(input: &Input, line: &Line, digits: usize) -> bool {
+    let Some(at) = line.glyphs.len().checked_sub(digits) else {
+        return false;
+    };
+    let glyph = |k: usize| line.glyphs.get(k).and_then(|&gi| input.glyphs.get(gi));
+    let (Some(prev), Some(first)) = (at.checked_sub(1).and_then(glyph), glyph(at)) else {
+        return false;
+    };
+    let gap = i64::from(first.x) - i64::from(prev.x) - i64::from(prev.w);
+    thresholds::CONTENTS_NUMBER_GAP.ge(gap, i64::from(first.size))
 }
 
 #[cfg(test)]
