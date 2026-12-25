@@ -800,6 +800,8 @@ pub struct ExcludedCounts {
     pub outside_page: u64,
     /// ヘッダー、フッター、ページ番号。
     pub furniture: u64,
+    /// 論文に刷られた目次（設計書 7 章「刷られた目次」）。
+    pub contents: u64,
     /// 図、画像にする表、TeX の組み立てに失敗した数式の範囲にある字形。
     pub in_regions: u64,
 }
@@ -810,6 +812,7 @@ impl ExcludedCounts {
         self.skipped_by_extractor
             .saturating_add(self.outside_page)
             .saturating_add(self.furniture)
+            .saturating_add(self.contents)
             .saturating_add(self.in_regions)
     }
 }

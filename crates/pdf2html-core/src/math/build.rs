@@ -83,7 +83,7 @@ pub(crate) fn build(
         .filter_map(|&id| detect::glyph(input, id))
         .filter(|g| !g.is_space() && !g.text.is_empty())
         .collect();
-    let (glyphs, bars) = merge_bar_stacks(glyphs, body);
+    let (glyphs, bars) = merge_bar_stacks(merge_brace_stacks(glyphs, body), body);
     let rules: Vec<Rect> = span
         .rules
         .iter()
@@ -1790,16 +1790,28 @@ impl<'a> Builder<'a> {
                 i = j.max(i + 1);
                 continue;
             }
-            let sup: Vec<Item> = scripts
-                .iter()
-                .copied()
-                .filter(|s| s.baseline < base_ref)
-                .collect();
-            let sub: Vec<Item> = scripts
-                .iter()
-                .copied()
-                .filter(|s| s.baseline >= base_ref)
-                .collect();
+            // 添字の側（上付きなら真）。基準のベースラインの近くにあって上下を決められない字形は、それより大きい直前の添字と
+            // 同じ側に入れる。添字の中の上付き（`E_{(x,y^+)}` の `+`）は基準とほぼ同じ高さに戻り、
+            // 基準の高さだけで分けると外側の上付きになったため（Nemotron-Cascade、arXiv 2512.13607v2 の 16 ページ、2026-12-26）。
+            let mut sup: Vec<Item> = Vec::new();
+            let mut sub: Vec<Item> = Vec::new();
+            let mut host: Option<(Coord, bool)> = None;
+            for s in &scripts {
+                let offset = self.script_offset(s, base_ref, base_sz);
+                let up = match (offset, host) {
+                    (Some(up), _) => up,
+                    (None, Some((size, up))) if detect::smaller(s.size, size) => up,
+                    _ => s.baseline < base_ref,
+                };
+                if offset.is_some() {
+                    host = Some((s.size, up));
+                }
+                if up {
+                    sup.push(*s);
+                } else {
+                    sub.push(*s);
+                }
+            }
             let mut parts = scripts.clone();
             let base_id = match base {
                 Some(b) if !b.closed => {
@@ -2140,6 +2152,35 @@ const BAR_PIECES: &[(&[u8], Delim)] = &[
     ("\u{20E6}".as_bytes(), Delim::DoubleVert),
     ("\u{20D3}".as_bytes(), Delim::Vert),
 ];
+
+/// 「TeX の組み立て」の 0：cases の波括弧の部品（⎧、⎪、⎨、⎩）を縦に積んだ列を、いちばん大きい CMEX の `{` の
+/// 1 つの字形にまとめる。縦の範囲は列全体に広げる。⎩ のない列はまとめず、補正表にない字形として失敗にする（ADR-0004）。
+/// TeX は、3 行以上の cases の波括弧をこの部品で描く（Nemotron-Cascade、arXiv 2512.13607v2 の式 (2)、2026-12-26）。
+fn merge_brace_stacks(mut glyphs: Vec<G<'_>>, body: Coord) -> Vec<G<'_>> {
+    let mut k = 0;
+    while let Some(top) = glyphs.get(k).cloned() {
+        if detect::is_brace_top(&top)
+            && let Some((upper, lower)) = detect::brace_stack(glyphs.iter(), &top, body)
+        {
+            let member = |g: &G<'_>| {
+                g.id != top.id
+                    && detect::in_brace_stack(g, &top, body)
+                    && (upper..=lower).contains(&g.y)
+            };
+            // 除く字形のうち `top` より前にある数だけ、位置が前にずれる。
+            k -= glyphs.iter().take(k).filter(|g| member(g)).count();
+            glyphs.retain(|g| !member(g));
+            if let Some(g) = glyphs.get_mut(k) {
+                g.text = "{\u{FE04}".as_bytes();
+                g.ch = Some('{');
+                g.top = upper;
+                g.bottom = lower;
+            }
+        }
+        k += 1;
+    }
+    glyphs
+}
 
 /// 「TeX の組み立て」の 0：縦線の部品（[`BAR_PIECES`]）を縦に積んだ列を、1 つの区切りの字形にまとめる。
 /// 列ごとに最も上の部品を残して縦の範囲を列全体に広げ、ほかの部品は除く。

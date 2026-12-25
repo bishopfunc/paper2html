@@ -970,6 +970,32 @@ impl LineInfo<'_> {
     }
 }
 
+/// cases の波括弧の部品の上の端（⎧）か。
+pub(crate) fn is_brace_top(g: &G<'_>) -> bool {
+    g.kind == FontKind::LargeSymbol && g.text == "⎧".as_bytes()
+}
+
+/// `g` が、上の端が `top` の波括弧の部品（⎧、⎪、⎨、⎩）と同じ列にあるか。
+pub(crate) fn in_brace_stack(g: &G<'_>, top: &G<'_>, body: Coord) -> bool {
+    g.kind == FontKind::LargeSymbol
+        && ["⎧", "⎪", "⎨", "⎩"].iter().any(|t| t.as_bytes() == g.text)
+        && (i64::from(g.x) - i64::from(top.x)).abs() <= thresholds::DELIM_STACK_DX.of(body)
+}
+
+/// 上の端が `top` の、部品を積んだ波括弧の縦の範囲（上端、下端）。すぐ下の ⎩ までとし、⎩ がなければ `None`。
+/// ⎩ の前に別の ⎧ があるときは、別の波括弧の ⎩ なので `None` にする。
+pub(crate) fn brace_stack<'g, 'a: 'g>(
+    glyphs: impl Iterator<Item = &'g G<'a>>,
+    top: &G<'_>,
+    body: Coord,
+) -> Option<(Coord, Coord)> {
+    let first = glyphs
+        .filter(|g| g.y > top.y && in_brace_stack(g, top, body))
+        .filter(|g| is_brace_top(g) || g.text == "⎩".as_bytes())
+        .min_by_key(|g| g.y)?;
+    (!is_brace_top(first)).then_some((top.top.min(top.y), first.bottom.max(first.y)))
+}
+
 fn find(parent: &mut [usize], mut a: usize) -> usize {
     while let Some(&p) = parent.get(a) {
         if p == a {
@@ -1316,6 +1342,30 @@ pub(crate) fn find_display(
         // 行列と cases の各行は、区切りの内側に縦に並ぶ別々の行になるため、区切りの行と同じ候補にまとめる。
         // (区切りの右端, 対になる右の区切りの左端, 区切りの縦の範囲の上端と下端（分からなければ None）)
         let mut paired: Vec<(Coord, Coord, Option<Extent>)> = Vec::new();
+        // 部品を積んだ cases の波括弧（⎧⎪⎨⎩）は、部品がいくつもの行に分かれるので、部品のある行をどれもまとめ、
+        // 波括弧の縦の範囲に中央のある、波括弧より右の行もまとめる。
+        // 4 行の cases が行ごとに別の式と段落に分かれたため（Nemotron-Cascade、arXiv 2512.13607v2 の式 (2)、2026-12-26）。
+        for g in info.glyphs.iter().filter(|g| is_brace_top(g)) {
+            let all = infos.iter().flat_map(|i| i.glyphs.iter());
+            let Some((top, bottom)) = brace_stack(all, g, body) else {
+                continue;
+            };
+            for (mi, other) in infos.iter().enumerate() {
+                let Some(ob) = other.bbox else { continue };
+                let piece = other
+                    .glyphs
+                    .iter()
+                    .any(|h| in_brace_stack(h, g, body) && h.y >= top && h.y <= bottom);
+                let cy = mid(ob.y, ob.bottom());
+                let row = ob.x >= g.x
+                    && cy >= top
+                    && cy <= bottom
+                    && any_center_within(other, g.right, col_right);
+                if mi != li && (piece || row) {
+                    union(&mut parent, li, mi);
+                }
+            }
+        }
         // 対になる右の区切りが同じ行にない左の区切り：(区切りの右端, 区切りの左端, 縦の範囲)
         let mut unpaired: Vec<(Coord, Coord, Rect)> = Vec::new();
         for (k, g) in info.glyphs.iter().enumerate().take(info.body_len()) {
@@ -1552,7 +1602,9 @@ pub(crate) fn find_display(
             math += info.math_count();
             has_number |= info.number.is_some();
             has_fraction |= fraction.get(li).copied().unwrap_or(false);
-            has_brace |= !brace_spans(&info.glyphs, body).is_empty();
+            // 部品を積んだ cases の波括弧も、別行数式にしか現れず、条件の語（`if …`、`otherwise`）は本文の英字になる。
+            has_brace |=
+                !brace_spans(&info.glyphs, body).is_empty() || info.glyphs.iter().any(is_brace_top);
         }
         let Some(rect) = rect else { continue };
         let left = i64::from(rect.x) - i64::from(col_left);

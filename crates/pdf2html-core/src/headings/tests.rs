@@ -112,6 +112,46 @@ fn 参考文献の後ろの英字の番号を付録の見出しにする() {
 }
 
 #[test]
+fn 参考文献より前でも付録の表題の後ろの英字の番号を付録の見出しにする() {
+    // Nemotron-Cascade（arXiv 2512.13607v2）は、付録の後ろに参考文献がある。
+    let input = page_of(&[
+        (14, BOLD, "1 Introduction"),
+        BODY,
+        (14, BOLD, "Appendix"),
+        BODY,
+        (14, BOLD, "A. Proofs"),
+        BODY,
+        (12, BOLD, "A.1. Lemma"),
+        BODY,
+        BODY,
+    ]);
+    assert_eq!(
+        headings_of(&input)[1..],
+        [
+            h(1, "", "Appendix"),
+            h(1, "A", "Proofs"),
+            h(2, "A.1", "Lemma"),
+        ]
+    );
+}
+
+#[test]
+fn 本文より_1_pt_以上小さい太字の行は番号のない見出しにしない() {
+    let input = page_of(&[
+        (14, BOLD, "1 Introduction"),
+        BODY,
+        (8, BOLD, "Contest Name"),
+        BODY,
+        (10, BOLD, "Setup"),
+        BODY,
+    ]);
+    assert_eq!(
+        headings_of(&input),
+        vec![h(1, "1", "Introduction"), h(2, "", "Setup")]
+    );
+}
+
+#[test]
 fn 本文と同じフォントサイズで太字でない番号つきの箇条書きは見出しにしない() {
     let input = page_of(&[
         (14, BOLD, "1 Introduction"),

@@ -199,6 +199,14 @@ pub const FIGURE_CLIP_TEXT_MARGIN: Ratio = Ratio::new(1, 10);
 pub const FIGURE_LABEL_PASSES: usize = 2;
 /// キャプションのない図にする画像の大きさ：本文のフォントサイズの 3 倍以上（提案）。
 pub const UNCAPTIONED_IMAGE_MIN: Ratio = Ratio::new(3, 1);
+/// 段の行間の中央値によらず、キャプションの続きとみなす行間：フォントサイズの 1.5 倍以内（「図の範囲」）。
+pub const CAPTION_LINE_SPACING: Ratio = Ratio::new(3, 2);
+/// グラフの枠とみなす PathBox の中にある、Rule と PathBox の最小の数（「図の範囲」の「グラフの枠」）。
+pub const CHART_FRAME_MIN_ELEMENTS: usize = 50;
+/// グラフの枠の中の、文章とみなす行の幅：枠の幅の 50% 以上（同上）。
+pub const PROSE_LINE_WIDTH: Ratio = Ratio::new(1, 2);
+/// 1 ページで、グラフの枠かを調べる PathBox の最大の数（大きいものから）。
+pub const CHART_FRAME_MAX_BOXES: usize = 64;
 /// 図の範囲と画像の矩形の差：本文のフォントサイズの 0.5 倍以内（設計書 7 章「描く画素数」）。
 pub const IMAGE_FIT_TOLERANCE: Ratio = Ratio::new(1, 2);
 /// 表の範囲に使う横長の Rule：表の範囲の幅の 80% 以上（提案）。
@@ -232,3 +240,5 @@ pub const AUTHOR_BAND_SPACING: Ratio = Ratio::new(8, 5);
 pub const AUTHOR_SUP_SIZE: Ratio = Ratio::new(4, 5);
 /// 著者の欄の上付きとみなすベースラインの上がり：行のフォントサイズの 0.1 倍以上。
 pub const AUTHOR_SUP_RAISE: Ratio = Ratio::new(1, 10);
+/// 刷られた目次とみなす項目の行の最小の数（7 章「刷られた目次」）。
+pub const CONTENTS_MIN_ENTRIES: usize = 3;

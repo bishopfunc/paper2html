@@ -12,6 +12,7 @@
 //! | 順 | 関数 | 設計書 | 担当 |
 //! |---|---|---|---|
 //! | 1 | [`validate::validate`] | 6 章「viewer とコア」 | 土台 |
+//! | 1a | [`math::unify::unify`]（数式のフォントの字形の文字列をそろえる） | 7 章「数式の字形の見分け方」 | 数式 |
 //! | 2 | [`lines::body_font_size`] | 7 章「本文のフォントサイズ」 | コアの文字の流れ |
 //! | 3 | [`lines::build_page_lines`]（ページごと） | 7 章「段組みと読み順の復元」の 1、2 | コアの文字の流れ |
 //! | 4 | [`layout::layout_page`]（ページごと） | 同 3〜5 | コアの文字の流れ |
@@ -20,6 +21,7 @@
 //! | 7 | [`figures::remove_region_glyphs`] | 同 7 | 図・表・参考文献 |
 //! | 8 | [`tables::build_table`]（図と表は段落より先に Document に入れる。キャプションと表のセルのインライン数式も、ここで 11 の関数で組み立てる） | 7 章「HTML の表にする条件」 | 図・表・参考文献 |
 //! | 9 | [`paragraph::group_blocks`]（中で [`math::find_display`]） | 同 8、9、7 章「別行数式とインライン数式」 | コアの文字の流れ、数式 |
+//! | 9a | [`contents::remove`]（刷られた目次を除く） | 7 章「刷られた目次」 | コアの文字の流れ |
 //! | 10 | [`headings::join_wrapped`]、[`headings::detect`]、[`headings::front_matter`]、[`headings::assign_ids`] | 7 章「目次と見出し」 | コアの文字の流れ |
 //! | 10a | [`refs::find_references`]（参考文献の節の行を項目に分ける。項目の本文も 11 の関数で組み立てる。見出しと最後の項目の間の図と表は、見出しの直前の節の末尾に移す） | 7 章「参考文献の一覧」 | 図・表・参考文献 |
 //! | 11 | [`math::find_inline`]、[`math::assemble`]、[`paragraph::inlines`]（段落ごと） | 7 章「数式の TeX 化」、「段組みと読み順の復元」の 10 | 数式、コアの文字の流れ |
@@ -39,6 +41,7 @@
 //!   ほかのモジュールは普通の safe Rust で書いてよい。
 
 pub mod authors;
+pub mod contents;
 pub mod figures;
 pub mod headings;
 pub mod html;
@@ -171,6 +174,7 @@ pub enum ConvertError {
 /// 入力を確かめ直してから処理し、panic しない。流れはこのクレートの先頭の表のとおり。
 pub fn convert(input: &Input) -> Result<ConvertOutput, ConvertError> {
     validate::validate(input)?;
+    let input = &*math::unify::unify(input);
     let body_size = lines::body_font_size(input);
 
     let mut pages = Vec::with_capacity(input.pages.len());
@@ -216,6 +220,7 @@ pub fn convert(input: &Input) -> Result<ConvertOutput, ConvertError> {
                     .fold(0u64, u64::saturating_add),
                 outside_page: order.outside.len() as u64,
                 furniture: order.furniture.len() as u64,
+                contents: 0,
                 in_regions: removed_figures
                     .iter()
                     .copied()
@@ -259,6 +264,8 @@ pub fn convert(input: &Input) -> Result<ConvertOutput, ConvertError> {
     }
 
     let drafts = paragraph::group_blocks(input, &order, &figure_regions, &table_regions, body_size);
+    let (drafts, contents_glyphs) = contents::remove(input, drafts, body_size);
+    b.doc.excluded.contents = contents_glyphs;
     let drafts = headings::join_wrapped(input, drafts, body_size);
     let headings_found = headings::detect(input, &drafts, body_size);
     let front = headings::front_matter(input, &drafts, &headings_found, body_size);
