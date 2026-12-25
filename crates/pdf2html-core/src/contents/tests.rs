@@ -119,3 +119,18 @@ fn 点線がページ番号のすぐ前まで続く項目も除く() {
     let (texts, _) = after(&d.build());
     assert!(texts.is_empty(), "{texts:?}");
 }
+
+#[test]
+fn ページの最後の番号のない行を次のページの項目の_1_行目とみなさない() {
+    let mut d = Doc::new();
+    d.page(400, 600);
+    d.styled("Contents", 50 * PT, 60 * PT, 14 * PT, BOLD);
+    entry(&mut d, "1 Introduction", "3", 100);
+    entry(&mut d, "2 Method", "5", 114);
+    entry(&mut d, "3 Data", "7", 128);
+    d.text("Preface", 50, 142);
+    d.page(400, 600);
+    entry(&mut d, "4 Results", "12", 100);
+    let (texts, _) = after(&d.build());
+    assert!(texts.join(" ").contains("Preface"), "{texts:?}");
+}
