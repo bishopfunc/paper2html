@@ -53,9 +53,19 @@
     },
     {
       "id": "20261225-nemotron-rest",
-      "title": "Nemotron-Cascade で残った崩れ（語を挟んだ段の幅いっぱいの別行数式、番号つき箇条書き、プログラムの行）",
+      "title": "Nemotron-Cascade で残った崩れ（番号つき箇条書き、プログラムの行、小さい行のある表）",
       "status": "open",
       "reported": "2026-12-25",
+      "benchmark": "nemotron",
+      "benchCases": [
+        "text-numbered-list"
+      ]
+    },
+    {
+      "id": "20261226-nemotron-wide-math",
+      "title": "本文の語で 2 つの式をつないだ、段の幅いっぱいの別行数式が段落に流れ込む",
+      "status": "fixed",
+      "reported": "2026-12-26",
       "benchmark": "nemotron",
       "benchCases": [
         "math-display-grpo",

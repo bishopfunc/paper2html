@@ -1,7 +1,7 @@
 # 見た目のベンチマーク：nemotron
 
 刷られた目次、ベクターのグラフ、本文に並ぶ大きな表のある 60 ページの技術報告で、節の見出し、数式、図、表が元の PDF と同じに見えるかを比べるベンチマークである（ADR-0016、設計書 14 章「見た目」）。
-[cases/](../../cases/README.md) の `20261225-nemotron-structure` と `20261225-nemotron-rest` の崩れを捉えるために足した。
+[cases/](../../cases/README.md) の `20261225-nemotron-structure`、`20261226-nemotron-wide-math`、`20261225-nemotron-rest` の崩れを捉えるために足した。
 評価の流れ、採点の方法、ケースの切り方の決まりは attention と同じで、[BENCHMARK.md](BENCHMARK.md) に書く。
 この文書には、論文、ケース、基準の点だけを書く。
 
@@ -30,13 +30,13 @@ npm run bench:quality -- --benchmark nemotron
 
 ## ケース
 
-カテゴリは文字（4）、数式（6）、表（2）、図（2）の 14 ケース。
+カテゴリは文字（5）、数式（6）、表（2）、図（2）の 15 ケース。
 
 対象の選定方針は次のとおりである。
 
 - **直した崩れを、崩れ方ごとに 1 つ以上のケースにする。**
-  直していない崩れは、段落に流れ込む 2 つの式だけをケースにした。
-  残り（箇条書きの割れ、プログラムの字下げ）は `cases/20261225-nemotron-rest/README.md` に記録し、直すときにケースを足す。
+  直していない崩れは、番号つきの箇条書きの割れだけをケースにした（`text-numbered-list`）。
+  残り（プログラムの字下げなど）は `cases/20261225-nemotron-rest/README.md` に記録し、直すときにケースを足す。
 - **崩れていない箇所も入れる**（`text-abstract`、`table-repair-length`）。
   直したときに、ほかを崩していないかを見るため。
 
@@ -46,6 +46,7 @@ npm run bench:quality -- --benchmark nemotron
 | `text-heading-intro` | 4 | text | 刷られた目次のある論文の、本文の節の見出し |
 | `text-heading-appendix` | 39 | text | 参考文献より前の付録の節の見出し |
 | `text-bold-phrase` | 21 | text | 途中の太字の語句が 2 行にまたがる段落 |
+| `text-numbered-list` | 12 | text | 項目が 2 行にまたがる番号つきの箇条書き |
 | `math-inline-policy` | 15 | text | インライン数式：数学用の英字の ToUnicode（G、π_θ） |
 | `math-display-bradley-terry` | 15 | math | 別行数式（分数、数学用の英字の ToUnicode、番号なし） |
 | `math-display-rm-loss` | 16 | math | 別行数式（0 から始まる異体字セレクターの \bigl[、添字の中の上付き） |
@@ -57,31 +58,34 @@ npm run bench:quality -- --benchmark nemotron
 | `figure-results-overview` | 1 | raster | キャプションのないベクターのグラフ（1 ページ目の結果の一覧） |
 | `figure-1` | 4 | raster | ベクターのグラフ（太字の目盛りの数字）とキャプション |
 
-別行数式にならずに段落へ流し込まれる式（`math-display-grpo`、`math-display-if-reward`）は、`p` も探し、段落になっても採点する。
+別行数式にならずに段落へ流し込まれることのあった式（`math-display-grpo`、`math-display-if-reward`）は、`p` も探し、段落になっても採点する。
 
 ## 基準の点
 
 2026-12-26 に手元の Mac（Chrome for Testing 159.0.8154.6）で `--no-vlm` で流した、ルールの点である（RUBRIC.md 版 5）。
 VLM の点は測っていない。
-「直す前」は main の f2b1c4a、「直した後」は cases/ の `20261225-nemotron-structure` を直した変更である。
+「直す前」は main の f2b1c4a、「structure」と「wide-math」は、cases/ の `20261225-nemotron-structure` と `20261226-nemotron-wide-math` を順に直した変更である。
+`text-numbered-list` は wide-math と一緒に足したので、それより前の点はなく、全体の点もこのケースを除いた 14 ケースと、入れた 15 ケースを分けて書く。
 
-| ケース | 直す前 | 直した後 |
-|---|---:|---:|
-| `text-abstract` | 99.9 | 99.9 |
-| `text-heading-intro` | 77.6 | 83.8 |
-| `text-heading-appendix` | 77.1 | 84.2 |
-| `text-bold-phrase` | 63.3 | 100.0 |
-| `math-inline-policy` | 99.1 | 98.8 |
-| `math-display-bradley-terry` | 0.0 | 95.6 |
-| `math-display-rm-loss` | 0.0 | 90.7 |
-| `math-display-swe-reward` | 7.7 | 70.9 |
-| `math-display-grpo` | 41.3 | 39.8 |
-| `math-display-if-reward` | 44.2 | 55.5 |
-| `table-repair-length` | 88.0 | 88.0 |
-| `table-codeforces` | 0.0 | 89.1 |
-| `figure-results-overview` | 35.0 | 92.2 |
-| `figure-1` | 34.2 | 95.5 |
-| 全体 | 47.5 | 87.4 |
+| ケース | 直す前 | structure | wide-math |
+|---|---:|---:|---:|
+| `text-abstract` | 99.9 | 99.9 | 99.9 |
+| `text-heading-intro` | 77.6 | 83.8 | 83.8 |
+| `text-heading-appendix` | 77.1 | 84.2 | 84.2 |
+| `text-bold-phrase` | 63.3 | 100.0 | 100.0 |
+| `math-inline-policy` | 99.1 | 98.8 | 98.8 |
+| `math-display-bradley-terry` | 0.0 | 95.6 | 94.9 |
+| `math-display-rm-loss` | 0.0 | 90.7 | 90.3 |
+| `math-display-swe-reward` | 7.7 | 70.9 | 70.9 |
+| `math-display-grpo` | 41.3 | 39.8 | 78.8 |
+| `math-display-if-reward` | 44.2 | 55.5 | 88.1 |
+| `table-repair-length` | 88.0 | 88.0 | 88.0 |
+| `table-codeforces` | 0.0 | 89.1 | 89.1 |
+| `figure-results-overview` | 35.0 | 92.2 | 92.2 |
+| `figure-1` | 34.2 | 95.5 | 95.5 |
+| `text-numbered-list` | — | — | 75.7 |
+| 全体（14 ケース） | 47.5 | 87.4 | 90.3 |
+| 全体（15 ケース） | — | — | 89.5 |
 
 0 点は、表示にその要素が見つからなかったことを表す。
 `math-inline-policy` は、直す前も点が高い。
