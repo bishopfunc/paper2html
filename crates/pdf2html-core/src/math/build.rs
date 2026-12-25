@@ -598,19 +598,30 @@ impl<'a> Builder<'a> {
         }
         let (base_y, base_size) = self.reference(head);
         let near = thresholds::SUPERSCRIPT_RAISE.of(base_size);
+        // cmex10 の ∑ などは、行のベースラインより上から下へ伸びる字形なので、縦の範囲がベースラインにかかるかで見る。
+        let on_base = |it: &Item| match (self.sym(it), self.glyph_of(it)) {
+            (Some(Sym::LargeOp(_)), Some(g)) if g.kind == FontKind::LargeSymbol => {
+                g.y <= base_y && base_y <= g.y.saturating_add(g.size)
+            }
+            _ => (i64::from(it.baseline) - i64::from(base_y)).abs() < near,
+        };
         let cut = inside
             .iter()
             .filter(|it| {
                 // 分数と根号の箱は、中の字形が小さくても行の先頭になる（`\frac{1}{2} & x = 0` の行）。
-                (self.glyph_of(it).is_none() || !detect::smaller(it.size, base_size))
-                    && (i64::from(it.baseline) - i64::from(base_y)).abs() < near
+                (self.glyph_of(it).is_none() || !detect::smaller(it.size, base_size)) && on_base(it)
             })
             .map(|it| it.rect.x)
             .min();
         let Some(cut) = cut else { return Vec::new() };
         let (left, right): (Vec<Item>, Vec<Item>) =
             inside.iter().partition(|it| it.center_x() < cut);
-        if self.split_rows(&left).len() < 2 {
+        // 外すのは、cases の 2 本以上の行がどれも切れ目の左に収まり、右が 1 本の行のときだけにする。
+        // 右に別の行が残るなら、切れ目は cases の中（真ん中の行の途中）にある（PR #101 のレビュー、2026-12-26）。
+        let left_ends = left
+            .iter()
+            .all(|it| i64::from(it.rect.right()) <= i64::from(cut) + near);
+        if self.split_rows(&left).len() < 2 || self.split_rows(&right).len() > 1 || !left_ends {
             return Vec::new();
         }
         *inside = left;

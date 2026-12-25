@@ -2258,3 +2258,52 @@ fn 段の先頭の段幅いっぱいの数式の行も下に広い空きがあ�
     let (b, lines) = wide_rows(900, 1450, false);
     assert!(find_display_in_column(&b.input, &lines[1..3], d(1340), d(4750), d(100)).is_empty());
 }
+
+/// 3 行の cases（行の間は 17 pt）。1 行目は 1、3 行目は 0 で、真ん中の行は `mid` が置く。`cond` なら条件の列を付ける。
+fn three_row_cases(cond: bool, mid: impl Fn(&mut B)) -> Result<String, MathError> {
+    let mut b = B::new();
+    b.g("f", CMMI, 800, 1075, 100);
+    b.g("=", CMR, 880, 1075, 100);
+    b.g("(", CMEX, 1000, 900, 100);
+    b.g("1", CMR, 1080, 905, 100);
+    mid(&mut b);
+    b.g("0", CMR, 1080, 1245, 100);
+    if cond {
+        for (y, rel) in [(905, ">"), (1075, "="), (1245, "<")] {
+            b.g("x", CMMI, 1400, y, 100);
+            b.g(rel, CMMI, 1480, y, 100);
+            b.g("0", CMR, 1560, y, 100);
+        }
+    }
+    b.assemble(true)
+}
+
+#[test]
+fn 真ん中の行が総和で始まる_3_行の_cases_の中身を_cases_の外に出さない() {
+    // cmex10 の ∑ の字形は、ベースラインが行のベースラインより 7.5 pt 上にある（PR #101 のレビュー）。
+    let sum = |b: &mut B| {
+        b.g("P", CMEX, 1080, 1000, 100);
+        b.g("a", CMMI, 1190, 1075, 100);
+    };
+    assert_eq!(
+        three_row_cases(true, sum).as_deref(),
+        Ok("f = \\begin{cases} 1 & x > 0 \\\\ \\sum a & x = 0 \\\\ 0 & x < 0 \\end{cases}")
+    );
+    // 条件の列がなくても同じ。
+    assert_eq!(
+        three_row_cases(false, sum).as_deref(),
+        Ok("f = \\begin{cases} 1 \\\\ \\sum a \\\\ 0 \\end{cases}")
+    );
+}
+
+#[test]
+fn 真ん中の行の先頭が字下げされた_3_行の_cases_の条件を_cases_の外に出さない() {
+    // 幅の広い下の添字のある演算子のように、真ん中の行の先頭の字が、ほかの行の 1 字目より右から始まる。
+    assert_eq!(
+        three_row_cases(true, |b| {
+            b.g("a", CMMI, 1140, 1075, 100);
+        })
+        .as_deref(),
+        Ok("f = \\begin{cases} 1 & x > 0 \\\\ a & x = 0 \\\\ 0 & x < 0 \\end{cases}")
+    );
+}
