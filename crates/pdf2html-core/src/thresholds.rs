@@ -141,8 +141,12 @@ pub const DISPLAY_MARGIN: Ratio = Ratio::new(10, 100);
 pub const DISPLAY_ISOLATION: Ratio = Ratio::new(3, 2);
 /// 中央揃えでない 1 本の行を別行数式とみなす、行の幅：段の幅の半分以上。
 pub const DISPLAY_WIDE_LINE: Ratio = Ratio::new(1, 2);
+/// 段の幅いっぱいの別行数式の上下の空き：本文のフォントサイズの 0.75 倍以上（7 章「別行数式とインライン数式」）。
+pub const DISPLAY_SKIP: Ratio = Ratio::new(3, 4);
 /// 式の番号の前の隙間：本文のフォントサイズの 1.0 倍を超える。
 pub const EQUATION_NUMBER_GAP: Ratio = Ratio::new(1, 1);
+/// 別行数式と決まった後の、段の右端にそろう式の番号の前の空き：本文のフォントサイズの 0.5 倍を超える。
+pub const EQUATION_NUMBER_TIGHT_GAP: Ratio = Ratio::new(1, 2);
 /// 別行数式にまとめる行の縦の隙間：本文のフォントサイズの 0.5 倍以内（提案）。
 pub const DISPLAY_MERGE_GAP: Ratio = Ratio::new(1, 2);
 /// 大きな演算子の上下の添字の縦の隙間：本文のフォントサイズの 1.0 倍以内（提案）。

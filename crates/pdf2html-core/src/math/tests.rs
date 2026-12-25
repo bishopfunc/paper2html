@@ -2096,3 +2096,113 @@ fn 下の端のない波括弧の部品の列は数式を失敗にする() {
     stacked_cases(&mut b, false);
     assert!(b.assemble(true).is_err());
 }
+
+// --- Nemotron-Cascade（arXiv 2512.13607v2）の段の幅いっぱいの別行数式（issue #100、2026-12-26） ---
+
+#[test]
+fn 隣り合う大きな演算子の下の添字を隙間が狭くてもそれぞれの演算子に付ける() {
+    // GRPO の式 (1) の `\sum_{i=1}^{G}\sum_{t=1}`：下の添字 `i=1` と `t=1` の間は 0.3 em しか空かない。
+    let mut b = B::new();
+    b.g("P", CMEX, 1000, 925, 100);
+    b.g("i", CMMI, 975, 1130, 70);
+    b.g("=", CMR, 1010, 1130, 70);
+    b.g("1", CMR, 1045, 1130, 70);
+    b.g("P", CMEX, 1110, 925, 100);
+    b.g("t", CMMI, 1110, 1130, 70);
+    b.g("=", CMR, 1145, 1130, 70);
+    b.g("1", CMR, 1180, 1130, 70);
+    b.g("a", CMMI, 1250, 1000, 100);
+    assert_eq!(
+        b.assemble(true).as_deref(),
+        Ok("\\sum_{i = 1}\\sum_{t = 1}a")
+    );
+}
+
+#[test]
+fn cases_の右に同じ高さで続く式を_cases_の外に置く() {
+    // 4.4.2 節の報酬の式：2 行の cases の右に、`f =` と同じベースラインの `, g = h` が続く。
+    let mut b = B::new();
+    b.g("f", CMMI, 800, 1075, 100);
+    b.g("=", CMR, 880, 1075, 100);
+    b.g("(", CMEX, 1000, 960, 100);
+    b.g("a", CMMI, 1080, 1000, 100);
+    b.g("b", CMMI, 1300, 1000, 100);
+    b.g("c", CMMI, 1080, 1150, 100);
+    b.g("d", CMMI, 1300, 1150, 100);
+    b.g("g", CMMI, 1450, 1075, 100);
+    b.g("=", CMR, 1530, 1075, 100);
+    b.g("h", CMMI, 1610, 1075, 100);
+    assert_eq!(
+        b.assemble(true).as_deref(),
+        Ok("f = \\begin{cases} a & b \\\\ c & d \\end{cases}g = h")
+    );
+}
+
+#[test]
+fn 行が_3_本の_cases_の真ん中の行は_cases_の外に出さない() {
+    // 真ん中の行のベースラインは `f =` と同じになる。
+    let mut b = B::new();
+    b.g("f", CMMI, 800, 1075, 100);
+    b.g("=", CMR, 880, 1075, 100);
+    b.g("(", CMEX, 1000, 900, 100);
+    for (k, (l, r)) in [("a", "b"), ("c", "d"), ("u", "v")].iter().enumerate() {
+        let y = 925 + 150 * k as i32;
+        b.g(l, CMMI, 1080, y, 100);
+        b.g(r, CMMI, 1300, y, 100);
+    }
+    assert_eq!(
+        b.assemble(true).as_deref(),
+        Ok("f = \\begin{cases} a & b \\\\ c & d \\\\ u & v \\end{cases}")
+    );
+}
+
+/// 本文の行（ベースライン `above`）、段の幅いっぱいの 2 行の数式（1150 と 1270）、本文の行（`below`）を並べる。
+/// `number` なら、数式の 1 行目の右端に、0.7 em だけ空けて式の番号 `(3)` を置く。
+fn wide_rows(above: i32, below: i32, number: bool) -> (B, Vec<Line>) {
+    let mut b = B::new();
+    let mut rows = Vec::new();
+    let text = "Thetextaroundtheequationisherenow1";
+    let s = b.input.glyphs.len();
+    put(&mut b, text, CMR, 1340, above, 100);
+    rows.push(s..b.input.glyphs.len());
+    for y in [1150, 1270] {
+        let s = b.input.glyphs.len();
+        for k in 0..32 {
+            let (t, f) = if k % 2 == 0 { ("a", CMMI) } else { ("+", CMR) };
+            b.g(t, f, 1380 + k * 100, y, 100);
+        }
+        if number && y == 1150 {
+            for (k, c) in "(3)".chars().enumerate() {
+                b.g(&c.to_string(), CMR, 4600 + k as i32 * 50, y, 100);
+            }
+        }
+        rows.push(s..b.input.glyphs.len());
+    }
+    let s = b.input.glyphs.len();
+    put(&mut b, text, CMR, 1340, below, 100);
+    rows.push(s..b.input.glyphs.len());
+    let lines = rows_of(&b, &rows);
+    (b, lines)
+}
+
+#[test]
+fn 上下に広い空きのある段の幅いっぱいの数式の行は番号も余白もなくても別行数式にする() {
+    let displays = |above, below| {
+        let (b, lines) = wide_rows(above, below, false);
+        find_display_in_column(&b.input, &lines, d(1340), d(4750), d(100))
+            .iter()
+            .map(|dm| dm.lines.clone())
+            .collect::<Vec<_>>()
+    };
+    // 式の上端は 108.0 pt、下端は 129.0 pt で、上下の行との空きが 0.75 em（7.5 pt）以上。
+    assert_eq!(displays(900, 1450), vec![vec![1, 2]]);
+    // 上か下の空きが本文の行の間ほどなら、数式の多い本文の行とみなす。
+    assert!(displays(1010, 1450).is_empty());
+    assert!(displays(900, 1410).is_empty());
+}
+
+#[test]
+fn 段の幅いっぱいの別行数式の右端の番号は前の空きが狭くても式の番号にする() {
+    let (b, lines) = wide_rows(900, 1450, true);
+    assert_eq!(display_numbers(&b, &lines), vec![Some("3".to_string())]);
+}
