@@ -2206,3 +2206,55 @@ fn 段の幅いっぱいの別行数式の右端の番号は前の空きが狭�
     let (b, lines) = wide_rows(900, 1450, true);
     assert_eq!(display_numbers(&b, &lines), vec![Some("3".to_string())]);
 }
+
+#[test]
+fn 真ん中の行が分数で始まる_3_行の_cases_の条件を_cases_の外に出さない() {
+    // f = 1 (x > 0)、1/2 (x = 0)、0 (x < 0)。分数は先に箱になる（PR #101 のレビュー）。
+    let mut b = B::new();
+    b.g("f", CMMI, 800, 1075, 100);
+    b.g("=", CMR, 880, 1075, 100);
+    b.g("(", CMEX, 1000, 900, 100);
+    b.g("1", CMR, 1080, 905, 100);
+    b.g("1", CMR, 1085, 1030, 70);
+    b.rule(1080, 1048, 45);
+    b.g("2", CMR, 1085, 1110, 70);
+    b.g("0", CMR, 1080, 1245, 100);
+    for (y, rel) in [(905, ">"), (1075, "="), (1245, "<")] {
+        b.g("x", CMMI, 1300, y, 100);
+        b.g(rel, CMMI, 1380, y, 100);
+        b.g("0", CMR, 1460, y, 100);
+    }
+    assert_eq!(
+        b.assemble(true).as_deref(),
+        Ok("f = \\begin{cases} 1 & x > 0 \\\\ \\frac{1}{2} & x = 0 \\\\ 0 & x < 0 \\end{cases}")
+    );
+}
+
+#[test]
+fn 添字の中の小さい総和で演算子の添字を切らない() {
+    // `\max_{p:\sum p=1} f`：添字の中の ∑ は、別の演算子とみなさない（PR #101 のレビュー）。
+    let mut b = B::new();
+    for (k, c) in ["m", "a", "x"].iter().enumerate() {
+        b.g(c, CMR, 1000 + 50 * k as i32, 1000, 100);
+    }
+    // ∑ と q は `\max` の真下から右に外れ、添字の続きとしてだけ拾われる。
+    b.g("p", CMMI, 1080, 1080, 70);
+    b.g(":", CMR, 1120, 1080, 70);
+    b.g("∑", SYMBOL, 1170, 1080, 70);
+    b.g("q", CMMI, 1210, 1080, 70);
+    b.g("f", CMMI, 1300, 1000, 100);
+    assert_eq!(b.assemble(true).as_deref(), Ok("\\max_{p:\\sum q}f"));
+}
+
+#[test]
+fn 段の先頭の段幅いっぱいの数式の行も下に広い空きがあれば別行数式にする() {
+    for (below, expected) in [(1450, vec![vec![0, 1]]), (1410, vec![])] {
+        let (b, lines) = wide_rows(900, below, false);
+        let found = find_display_in_column(&b.input, &lines[1..], d(1340), d(4750), d(100));
+        let got: Vec<_> = found.iter().map(|dm| dm.lines.clone()).collect();
+        assert_eq!(got, expected, "{below}");
+    }
+    // 上にも下にも行がなければ、空きを確かめられないので別行数式にしない。
+    let (b, lines) = wide_rows(900, 1450, false);
+    assert!(find_display_in_column(&b.input, &lines[1..3], d(1340), d(4750), d(100)).is_empty());
+}

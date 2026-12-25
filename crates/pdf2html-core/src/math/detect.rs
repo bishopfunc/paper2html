@@ -1563,7 +1563,7 @@ pub(crate) fn find_display(
         thresholds::DISPLAY_ISOLATION.ge(y - above, p)
             && below.is_none_or(|b| thresholds::DISPLAY_ISOLATION.ge(b - y, p))
     };
-    // 候補の上下に、本文の行の間より広い空きがあるか（段の上端の候補は除き、下端の候補は下を問わない）。
+    // 候補の上下に、本文の行の間より広い空きがあるか（段の上端と下端では、行のある側だけを見る。どちらにも行がなければ偽）。
     let set_apart = |g: &[usize], rect: &Rect| {
         let mut above = None;
         let mut below = None;
@@ -1581,7 +1581,7 @@ pub(crate) fn find_display(
             }
         }
         let wide = |d: i64| thresholds::DISPLAY_SKIP.ge(d, i64::from(body));
-        above.is_some_and(wide) && below.is_none_or(wide)
+        (above.is_some() || below.is_some()) && above.is_none_or(wide) && below.is_none_or(wide)
     };
     // 候補の右に、式の番号だけの行（`(3)`）があるか（[`number_beside`]）。
     let number_gap = thresholds::EQUATION_NUMBER_GAP.of(body);

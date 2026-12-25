@@ -589,7 +589,7 @@ impl<'a> Builder<'a> {
     /// cases の波括弧より右の要素 `inside` から、cases の右に続く式の要素を外して返す。
     ///
     /// cases の右の式は、波括弧の左の要素 `head` と同じベースラインに並ぶ。行が偶数本の cases では、そのベースラインに行がない。
-    /// そこで、そのベースラインにある、添字でない最も左の字形から右を、cases の右の式とする。
+    /// そこで、そのベースラインにある、添字でない最も左の要素（字形か、分数などの箱）から右を、cases の右の式とする。
     /// 行が奇数本なら真ん中の行が波括弧のすぐ右から始まり、左に 2 本以上の行が残らないので、外さない
     /// （Nemotron-Cascade の 4.4.2 節の `r_i = \begin{cases}…\end{cases}, \text{therein } …`、2026-12-26）。
     fn split_cases_tail(&self, head: &[Item], inside: &mut Vec<Item>) -> Vec<Item> {
@@ -601,8 +601,8 @@ impl<'a> Builder<'a> {
         let cut = inside
             .iter()
             .filter(|it| {
-                self.glyph_of(it).is_some()
-                    && !detect::smaller(it.size, base_size)
+                // 分数と根号の箱は、中の字形が小さくても行の先頭になる（`\frac{1}{2} & x = 0` の行）。
+                (self.glyph_of(it).is_none() || !detect::smaller(it.size, base_size))
                     && (i64::from(it.baseline) - i64::from(base_y)).abs() < near
             })
             .map(|it| it.rect.x)
@@ -1720,7 +1720,12 @@ impl<'a> Builder<'a> {
         let others: Vec<Rect> = items
             .iter()
             .enumerate()
-            .filter(|&(j, x)| j != k && matches!(self.sym(x), Some(Sym::LargeOp(_))))
+            .filter(|&(j, x)| {
+                // 添字の中の小さい ∑（`\max_{p:\sum p=1}`）は、添字の一部である。
+                j != k
+                    && matches!(self.sym(x), Some(Sym::LargeOp(_)))
+                    && !detect::smaller(x.size, size)
+            })
             .map(|(_, x)| x.rect)
             .collect();
         let under_other = |x: &Item| {
