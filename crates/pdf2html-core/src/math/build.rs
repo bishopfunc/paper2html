@@ -621,7 +621,13 @@ impl<'a> Builder<'a> {
         let left_ends = left
             .iter()
             .all(|it| i64::from(it.rect.right()) <= i64::from(cut) + near);
-        if self.split_rows(&left).len() < 2 || self.split_rows(&right).len() > 1 || !left_ends {
+        // 右の基準のベースラインも確かめる。2 行目の途中の大きな ∑ は、`f =` の高さにもかかって切れ目に選ばれるため。
+        let right_on_base = (i64::from(self.reference(&right).0) - i64::from(base_y)).abs() < near;
+        if !right_on_base
+            || self.split_rows(&left).len() < 2
+            || self.split_rows(&right).len() > 1
+            || !left_ends
+        {
             return Vec::new();
         }
         *inside = left;
